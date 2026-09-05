@@ -8,3 +8,10 @@ Problem: a previously normalized JPEG or MP4 could be encoded again after scanni
 Cause: the marker lookup did not recognize the ExifIFD/ItemList groups returned by ExifTool with `-G1`.
 Fix: accept the actual readback groups while retaining the older group aliases.
 Checks: grouped-marker planning tests and a real JPEG/MOV scan → apply → scan roundtrip; processed files are `DONE` and have no conversion/transcode action. Real-tool tests skip when the required media CLIs are unavailable.
+
+**Run settings**
+
+Problem: changing workflow controls could alter backup or quality settings inside a running job.
+Cause: workers shared the GUI's mutable settings object, and workflow refreshes could rebuild a live plan.
+Fix: snapshot settings when constructing every pipeline worker, disable workflow controls while busy, and ignore delayed workflow refreshes until processing is idle.
+Checks: mutate both top-level and nested GUI settings after worker creation, verify the pipeline receives the original values, and exercise busy controls and delayed refreshes in Qt.

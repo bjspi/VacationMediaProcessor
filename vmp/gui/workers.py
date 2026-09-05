@@ -34,7 +34,7 @@ class ScanWorker(QObject):
     def __init__(self, root: Path, settings: AppSettings, items: list[MediaItem] | None = None) -> None:
         super().__init__()
         self._root = root
-        self._settings = settings
+        self._settings = copy.deepcopy(settings)
         self._items = items
 
     @pyqtSlot()
@@ -90,7 +90,7 @@ class ApplyWorker(QObject):
         super().__init__()
         self._root = root
         self._plans = plans
-        self._settings = settings
+        self._settings = copy.deepcopy(settings)
 
     @pyqtSlot()
     def run(self) -> None:
@@ -150,7 +150,7 @@ class JpegMaintenanceWorker(QObject):
     def __init__(self, root: Path, settings: AppSettings) -> None:
         super().__init__()
         self._root = root
-        self._settings = settings
+        self._settings = copy.deepcopy(settings)
 
     @pyqtSlot()
     def run(self) -> None:
@@ -200,7 +200,7 @@ class GpsRepairWorker(QObject):
     ) -> None:
         super().__init__()
         self._assignments = assignments
-        self._settings = settings
+        self._settings = copy.deepcopy(settings)
         self._create_backups = create_backups
 
     @pyqtSlot()

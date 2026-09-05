@@ -103,6 +103,7 @@ class WorkerLifecycleMixin:
 
     def _set_busy(self, busy: bool) -> None:
         """Enable or disable controls during long-running work."""
+        self.workflow_box.setEnabled(not busy)
         if hasattr(self, "open_action"):
             self.open_action.setEnabled(not busy)
         self.scan_button.setEnabled(not busy)

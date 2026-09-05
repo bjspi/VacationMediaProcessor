@@ -384,6 +384,8 @@ class WorkflowSettingsMixin:
 
     def _apply_workflow_refresh(self) -> None:
         """Apply the latest workflow settings to the current plan list."""
+        if self._has_running_work():
+            return
         self._sync_settings_from_ui()
         if self._analysis_refresh_pending:
             self._reanalyze_results_for_current_settings()

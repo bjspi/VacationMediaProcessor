@@ -163,7 +163,8 @@ def build_side_panel(window: MainWindow) -> QWidget:
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(6)
 
-    layout.addWidget(build_workflow_section(window))
+    window.workflow_box = build_workflow_section(window)
+    layout.addWidget(window.workflow_box)
 
     window.preview = AspectRatioPreview()
     layout.addWidget(window.preview, 3)
