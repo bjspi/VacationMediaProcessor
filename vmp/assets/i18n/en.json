@@ -190,6 +190,8 @@
   "Medien scannen und Plan bauen": "Scan media and build the plan",
   "Medienordner öffnen": "Open media folder",
   "Metadaten normalisieren und Junk-Tags bereinigen.": "Normalize capture metadata and cleanup tags.",
+  "Nur Samsung-Metadaten bereinigen; Dateiname und Dateisystemzeiten erhalten.": "Clean up Samsung metadata only; preserve the filename and filesystem times.",
+  "Nur Samsung-Metadaten und GPS-Zeitstempel bereinigen; Dateiname und Dateisystemzeiten erhalten.": "Clean up Samsung metadata and GPS timestamps only; preserve the filename and filesystem times.",
   "Metadaten normalisieren, Dateisystem-Zeitstempel setzen, Junk-Tags bereinigen.": "Normalize capture metadata, filesystem timestamps, and cleanup tags.",
   "Metadaten-Checks": "Metadata checks",
   "Nach Apply die finalen Dateien erneut lesen und vergleichbare Before/After-JSONs schreiben.": "After Apply, read the final files again and write comparable Before/After JSONs.",

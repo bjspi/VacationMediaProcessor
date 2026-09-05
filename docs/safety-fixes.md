@@ -50,3 +50,10 @@ Problem: a later CreateDate or a video filename could override the actual DateTi
 Cause: generic candidate scores and alphabetical ties outranked capture semantics; fallback inference could also move the chosen capture time.
 Fix: prefer subsecond original capture tags, then DateTimeOriginal, then recognized creation tags before generic scores and filename fallbacks. Evaluate all merged tag sources. Cross-value and spread heuristics cannot change the chosen real local capture time, even within the warning tolerance.
 Checks: both EXIF group formats, ISO/EXIF dates, video tags without offsets, subsecond and merged sources, and both inference paths. Existing filename-only Samsung start/end-time and UTC-filename tests remain applicable.
+
+**Cleanup and rename mode boundaries**
+
+Problem: cleanup-only could rename files and set their filesystem dates; rename-only could also set dates.
+Cause: all modes shared timestamp renaming and the filesystem-date toggle without checking the selected mode.
+Fix: cleanup plans retain the exact source path and describe only their cleanup work. Capture filesystem dates are set only by Full normalize. Restore original access, modification and Windows creation times on cleanup working copies after validation. Correct the Windows creation-time helper so it does not also overwrite modification time. Rename-only moves the unchanged source without a metadata rewrite or media decode. Date-only rename remains a no-op.
+Checks: image/video/DONE planning, mode-specific writes, byte-for-byte rename with backups on/off, date-only protection, and real ExifTool cleanup preserving capture tags, comments, pixels and filesystem times while removing only the selected GPS time tags.

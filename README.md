@@ -238,9 +238,9 @@ Double‑click a row to open the file; double‑click the size column to launch 
 | Mode | What it does |
 | --- | --- |
 | **Full normalize** | Image conversion (HEIC/HEIF & PNG only if their toggles are on), video transcode, metadata normalization, and timestamp rename. |
-| **Rename only** | Keep encoding/extension; only rename when the timestamp is usable. |
-| **Samsung cleanup only** | Remove Samsung trailer/cleanup metadata, nothing else. |
-| **Samsung + GPS cleanup** | Samsung cleanup plus GPS datetime cleanup. |
+| **Rename only** | Only rename when the timestamp is usable; preserve file contents, extension and filesystem times. |
+| **Samsung cleanup only** | Remove Samsung trailer/cleanup metadata; preserve the filename, extension and filesystem times. |
+| **Samsung + GPS cleanup** | Samsung cleanup plus GPS datetime cleanup; preserve the filename, extension and filesystem times. |
 
 ## Safety model
 

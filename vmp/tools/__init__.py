@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ..core.logging_config import get_logger
-from ..core.models import AnalysisResult, AppSettings, MediaKind
+from ..core.models import AnalysisResult, ApplyMode, AppSettings, MediaKind
 from ..core.processes import run_process
 from ..metadata import metadata_write_tags
 from .image import (  # noqa: F401
@@ -52,7 +52,8 @@ def write_metadata(result: AnalysisResult, path: Path, settings: AppSettings) ->
 def _should_set_filesystem_dates(result: AnalysisResult, settings: AppSettings) -> bool:
     """Return whether filesystem timestamps should be applied from local capture time."""
     return (
-        settings.metadata.set_filesystem_dates
+        settings.metadata.apply_mode == ApplyMode.FULL_NORMALIZE
+        and settings.metadata.set_filesystem_dates
         and result.resolved.local_dt is not None
         and not result.resolved.local_date_only
     )
@@ -117,7 +118,7 @@ def _set_windows_creation_time(path: Path, timestamp: float) -> None:
     if handle == invalid_handle or handle is None:
         raise OSError(f"Could not open file handle for creation time (error {ctypes.get_last_error()}): {path}")
     try:
-        if not kernel32.SetFileTime(handle, ctypes.byref(filetime), None, ctypes.byref(filetime)):
+        if not kernel32.SetFileTime(handle, ctypes.byref(filetime), None, None):
             raise OSError(f"Could not set Windows creation time (error {ctypes.get_last_error()}): {path}")
     finally:
         kernel32.CloseHandle(handle)

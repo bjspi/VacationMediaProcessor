@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +19,7 @@ from ..core.logging_config import (
 from ..core.models import (
     ActionKind,
     ApplyItemUpdate,
+    ApplyMode,
     AppSettings,
     MediaItem,
     MediaKind,
@@ -35,6 +37,7 @@ from ..planner import (
     video_fps_limit,
 )
 from ..tools import (
+    _set_windows_creation_time,
     convert_image,
     copy_all_metadata,
     embed_gdepth,
@@ -156,10 +159,8 @@ def _apply_one_plan(
         if cancel_callback is not None and cancel_callback():
             outcome.skipped = True
             return outcome
-        try:
-            outcome.original_size = source.stat().st_size
-        except OSError:
-            outcome.original_size = None
+        source_stat = source.stat()
+        outcome.original_size = source_stat.st_size
         LOGGER.info(
             "Apply item %s/%s source=%s final=%s actions=%s item_root=%s",
             index,
@@ -172,6 +173,9 @@ def _apply_one_plan(
         final_path = plan.final_path
         if final_path is None:
             LOGGER.info("Apply item skipped because final_path is None: %s", source)
+            outcome.skipped = True
+            return outcome
+        if settings.metadata.apply_mode == ApplyMode.RENAME_ONLY and _same_path(final_path, source):
             outcome.skipped = True
             return outcome
         if not _same_path(final_path, source) and final_path.exists():
@@ -212,6 +216,14 @@ def _apply_one_plan(
                 output.unlink(missing_ok=True)
             outcome.skipped = True
             return outcome
+        if settings.metadata.apply_mode == ApplyMode.RENAME_ONLY:
+            # A same-folder rename preserves the file itself, including metadata
+            # and filesystem dates; there is no new media output to validate.
+            move_no_replace(source, final_path)
+            outcome.final_path = final_path
+            outcome.changed = True
+            outcome.current_size = outcome.original_size
+            return outcome
         if output == source:
             # ExifTool may be interrupted during its in-place rewrite. Keep
             # that rewrite off the original even when persistent backups are off.
@@ -242,6 +254,12 @@ def _apply_one_plan(
             output.unlink(missing_ok=True)
             outcome.skipped = True
             return outcome
+        if settings.metadata.apply_mode in {ApplyMode.SAMSUNG_CLEANUP, ApplyMode.GPS_CLEANUP}:
+            # Metadata rewrites and working-copy creation must not stamp cleanup
+            # outputs with today's filesystem times or the capture time.
+            os.utime(output, ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns))
+            if os.name == "nt":
+                _set_windows_creation_time(output, getattr(source_stat, "st_birthtime", source_stat.st_ctime))
         if _same_path(final_path, source):
             LOGGER.info("Replacing original with output: %s -> %s", output, final_path)
             output.replace(final_path)
@@ -589,7 +607,9 @@ def _preflight_apply_tools(plans: list[MediaPlan], settings: AppSettings) -> Non
     _resolve_required_tool("ExifTool", settings.tools.exiftool)
     action_kinds = {action.kind for plan in plans for action in plan.actions if action.enabled}
     LOGGER.info("Apply preflight action kinds=%s", sorted(action.value for action in action_kinds))
-    if any(plan.analysis.item.kind == MediaKind.VIDEO and plan.final_path is not None for plan in plans):
+    if settings.metadata.apply_mode != ApplyMode.RENAME_ONLY and any(
+        plan.analysis.item.kind == MediaKind.VIDEO and plan.final_path is not None for plan in plans
+    ):
         _resolve_required_tool("FFmpeg", settings.tools.ffmpeg)
         _resolve_required_tool("FFprobe", settings.tools.ffprobe)
     if ActionKind.IMAGE_CONVERT in action_kinds:

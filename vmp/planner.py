@@ -113,6 +113,10 @@ def _image_conversion_description(result: AnalysisResult, settings: AppSettings)
 
 def _metadata_normalize_description(settings: AppSettings) -> str:
     """Return the metadata-normalization action text for current settings."""
+    if settings.metadata.apply_mode == ApplyMode.SAMSUNG_CLEANUP:
+        return tr("Nur Samsung-Metadaten bereinigen; Dateiname und Dateisystemzeiten erhalten.")
+    if settings.metadata.apply_mode == ApplyMode.GPS_CLEANUP:
+        return tr("Nur Samsung-Metadaten und GPS-Zeitstempel bereinigen; Dateiname und Dateisystemzeiten erhalten.")
     if settings.metadata.set_filesystem_dates:
         return tr("Metadaten normalisieren, Dateisystem-Zeitstempel setzen, Junk-Tags bereinigen.")
     return tr("Metadaten normalisieren und Junk-Tags bereinigen.")
@@ -266,9 +270,14 @@ def build_plans(results: list[AnalysisResult], settings: AppSettings) -> list[Me
     """Build dry-run media plans."""
     reserved: set[Path] = set()
     plans: list[MediaPlan] = []
+    mode = settings.metadata.apply_mode
     for result in results:
         extension = final_extension(result, settings)
-        target = rename_target(result, settings, extension, reserved)
+        target = (
+            result.item.path
+            if mode in {ApplyMode.SAMSUNG_CLEANUP, ApplyMode.GPS_CLEANUP}
+            else rename_target(result, settings, extension, reserved)
+        )
         actions: list[PlannedAction] = []
 
         if result.status == PlanStatus.SKIP:
@@ -282,6 +291,19 @@ def build_plans(results: list[AnalysisResult], settings: AppSettings) -> list[Me
                 )
             )
             plans.append(MediaPlan(analysis=result, actions=actions, final_path=None))
+            continue
+
+        if mode == ApplyMode.RENAME_ONLY:
+            if target is not None and target != result.item.path:
+                actions.append(
+                    PlannedAction(
+                        kind=ActionKind.RENAME,
+                        description=tr("Umbenennen zu {name}.").format(name=target.name),
+                        source=result.item.path,
+                        target=target,
+                    )
+                )
+            plans.append(MediaPlan(analysis=result, actions=actions, final_path=target))
             continue
 
         if result.resolved.local_date_only:
@@ -305,7 +327,7 @@ def build_plans(results: list[AnalysisResult], settings: AppSettings) -> list[Me
             plans.append(MediaPlan(analysis=result, actions=actions, final_path=result.item.path))
             continue
 
-        if result.status == PlanStatus.DONE:
+        if result.status == PlanStatus.DONE and mode == ApplyMode.FULL_NORMALIZE:
             actions.append(
                 PlannedAction(
                     kind=ActionKind.METADATA_NORMALIZE,
