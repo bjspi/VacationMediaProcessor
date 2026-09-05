@@ -212,54 +212,50 @@ def _apply_one_plan(
             outcome.skipped = True
             return outcome
         if output == source:
-            if video_state is None:
-                emit(callback, Phase.METADATA_WRITE, index, total, f"Writing metadata: {source.name}")
-            LOGGER.info("Writing metadata in-place source=%s final=%s", source, final_path)
-            write_metadata(plan.analysis, source, settings)
-            if not _same_path(final_path, source):
-                final_path.parent.mkdir(parents=True, exist_ok=True)
-                if final_path.exists():
-                    raise PipelineError(f"Final path already exists, refusing to overwrite: {final_path}")
-                LOGGER.info("Moving source to final path: %s -> %s", source, final_path)
-                move_no_replace(source, final_path)
+            # ExifTool may be interrupted during its in-place rewrite. Keep
+            # that rewrite off the original even when persistent backups are off.
+            relative = plan.analysis.item.relative_path
+            output = work / relative.with_name(f"{relative.name}.metadata{source.suffix}")
+            copy_no_replace(source, output)
         else:
-            if video_state is None:
-                emit(callback, Phase.METADATA_WRITE, index, total, f"Copying/writing metadata: {source.name}")
             LOGGER.info("Copying metadata source=%s output=%s", source, output)
             copy_all_metadata(source, output, settings, plan.analysis.item.kind)
-            LOGGER.info("Writing metadata output=%s", output)
-            write_metadata(plan.analysis, output, settings)
-            if (
-                settings.images.preserve_depth_as_gdepth
-                and plan.analysis.has_depth
-                and source.suffix.lower() in {".heic", ".heif"}
-                and output.suffix.lower() in {".jpg", ".jpeg"}
-            ):
-                embed_gdepth(source, output, settings)
-            final_path.parent.mkdir(parents=True, exist_ok=True)
-            if _same_path(final_path, source):
-                LOGGER.info("Replacing original with output: %s -> %s", output, final_path)
-                output.replace(final_path)
-            else:
-                if final_path.exists():
-                    # Give an early, readable error; publication below also
-                    # rejects targets that appear after this check.
-                    raise PipelineError(f"Final path already exists, refusing to overwrite: {final_path}")
-                LOGGER.info("Moving output to final path: %s -> %s", output, final_path)
-                move_no_replace(output, final_path)
-                if not final_path.exists():
-                    raise PipelineError(f"Expected final file was not created: {final_path}")
-                if source.exists():
-                    LOGGER.info("Removing original source after replacement: %s", source)
-                    try:
-                        source.unlink()
-                    except OSError as exc:
-                        # The intended final file is already complete. Keeping an
-                        # extra original is recoverable and safer than reporting
-                        # the whole transformed item as if it had failed.
-                        warning = f"Could not remove replaced original {source}: {exc}"
-                        LOGGER.warning(warning)
-                        outcome.warnings.append(warning)
+        if video_state is None:
+            emit(callback, Phase.METADATA_WRITE, index, total, f"Writing metadata: {source.name}")
+        LOGGER.info("Writing metadata output=%s", output)
+        write_metadata(plan.analysis, output, settings)
+        if (
+            settings.images.preserve_depth_as_gdepth
+            and plan.analysis.has_depth
+            and source.suffix.lower() in {".heic", ".heif"}
+            and output.suffix.lower() in {".jpg", ".jpeg"}
+        ):
+            embed_gdepth(source, output, settings)
+        if cancel_callback is not None and cancel_callback():
+            output.unlink(missing_ok=True)
+            outcome.skipped = True
+            return outcome
+        final_path.parent.mkdir(parents=True, exist_ok=True)
+        if _same_path(final_path, source):
+            LOGGER.info("Replacing original with output: %s -> %s", output, final_path)
+            output.replace(final_path)
+        else:
+            if final_path.exists():
+                # Publication also rejects targets appearing after this check.
+                raise PipelineError(f"Final path already exists, refusing to overwrite: {final_path}")
+            LOGGER.info("Moving output to final path: %s -> %s", output, final_path)
+            move_no_replace(output, final_path)
+            if not final_path.exists():
+                raise PipelineError(f"Expected final file was not created: {final_path}")
+            if source.exists():
+                LOGGER.info("Removing original source after replacement: %s", source)
+                try:
+                    source.unlink()
+                except OSError as exc:
+                    # Publishing succeeded; retaining an extra original is safe.
+                    warning = f"Could not remove replaced original {source}: {exc}"
+                    LOGGER.warning(warning)
+                    outcome.warnings.append(warning)
         outcome.final_path = final_path
         outcome.changed = True
         try:

@@ -29,3 +29,10 @@ Problem: a file appearing between the target check and the move could be overwri
 Cause: Windows `shutil.move` falls back to an overwriting copy when rename fails.
 Fix: share no-replace publication helpers across Apply, backups, Lasso and Pair Cleanup. Windows uses no-replace rename; POSIX uses exclusive link creation. Cross-volume moves copy to a unique destination sibling and publish it before deleting the source. Existing targets and failed copies leave originals intact.
 Checks: destination races in helpers and Apply, existing file/directory targets, simulated cross-volume moves and interrupted copies, plus existing transfer and GPS backup regressions.
+
+**Interrupted metadata writes**
+
+Problem: a failed in-place metadata rewrite could leave a partial original while reporting the item as unchanged.
+Cause: the metadata-only branch passed the source directly to ExifTool and did not restore it on error.
+Fix: write to a working copy and use the existing publication path only after success and a final cancellation check. This protects the original even when persistent backups are disabled; no repair of a partially modified original is needed.
+Checks: writer failures after a partial write, cancellation immediately after writing, and successful same-name/renamed publication with backups both enabled and disabled. Existing scheduling tests now create the source fixtures required by real file staging.

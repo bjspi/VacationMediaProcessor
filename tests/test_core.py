@@ -1737,6 +1737,8 @@ class ApplyParallelismTests(unittest.TestCase):
 
     def _make_plan(self, root: Path, name: str, kind: MediaKind) -> MediaPlan:
         source = root / name
+        if not source.exists():
+            source.write_bytes(b"original fixture")
         item = MediaItem(source, root, kind)
         analysis = analyze_item(
             item,
