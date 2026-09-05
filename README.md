@@ -191,7 +191,7 @@ _Click any image to open it full size._
 - **Images:** `.jpg`, `.jpeg`, `.png`, `.heic`, `.heif`
 - **Videos:** `.mp4`, `.mov`, `.m4v`
 
-App-generated folders (`_VacationMediaProcessor_*`) and dot-directories are always excluded from scans.
+App-generated folders (`_VacationMediaProcessor_*`, including Pair Cleanup backups) and dot-directories are always excluded from scans. Name matching is case-insensitive; selecting one of these folders or its subfolders directly does not bypass the exclusion.
 
 ## Quick start
 

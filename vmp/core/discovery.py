@@ -13,15 +13,6 @@ from .models import (
     MediaKind,
 )
 
-IGNORED_DIR_NAMES: frozenset[str] = frozenset(
-    {
-        "_VacationMediaProcessor_Work",
-        "_VacationMediaProcessor_Backup",
-        "_VacationMediaProcessor_Manifest",
-        "_VacationMediaProcessor_Temp",
-    }
-)
-
 
 def normalize_root(path: Path) -> Path:
     """Resolve and validate a user-selected media root."""
@@ -45,7 +36,7 @@ def classify_media(path: Path) -> MediaKind | None:
 
 def _is_ignored_dir(name: str) -> bool:
     """Return True for generated/backup and hidden directories."""
-    return name in IGNORED_DIR_NAMES or name.startswith(".")
+    return name.casefold().startswith(("_vacationmediaprocessor_", "."))
 
 
 def discover_media(root: Path, recursive: bool = True) -> list[MediaItem]:
@@ -56,6 +47,9 @@ def discover_media(root: Path, recursive: bool = True) -> list[MediaItem]:
     cheap suffix check before touching the filesystem again.
     """
     normalized_root = normalize_root(root)
+    # Selecting a run subfolder directly must not bypass backup protection.
+    if any(_is_ignored_dir(part) for part in normalized_root.parts):
+        return []
     items: list[MediaItem] = []
 
     def _append_candidates(directory: str, filenames: list[str]) -> None:

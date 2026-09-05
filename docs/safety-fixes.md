@@ -15,3 +15,10 @@ Problem: changing workflow controls could alter backup or quality settings insid
 Cause: workers shared the GUI's mutable settings object, and workflow refreshes could rebuild a live plan.
 Fix: snapshot settings when constructing every pipeline worker, disable workflow controls while busy, and ignore delayed workflow refreshes until processing is idle.
 Checks: mutate both top-level and nested GUI settings after worker creation, verify the pipeline receives the original values, and exercise busy controls and delayed refreshes in Qt.
+
+**Backup discovery**
+
+Problem: Pair Cleanup backups were included in subsequent processing scans.
+Cause: discovery excluded a fixed list of four generated directory names.
+Fix: exclude the entire generated-folder prefix case-insensitively, including when a backup subfolder is selected as the scan root. The same discovery path protects JPG Fix.
+Checks: recursive pruning, mixed-case and future generated folder names, direct backup/subfolder selection in both scan modes, and ordinary media filenames containing the prefix.
