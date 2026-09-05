@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from PIL import Image
+
 from vmp.core import file_ops
 from vmp.core.models import ApplyMode, AppSettings, MediaItem, MediaKind, RawMetadata
 from vmp.metadata import analyze_item
@@ -86,7 +88,8 @@ class NoReplaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "IMG_1234.jpg"
-            source.write_bytes(b"original")
+            Image.new("RGB", (32, 32), "red").save(source)
+            original = source.read_bytes()
             settings = AppSettings()
             settings.metadata.apply_mode = ApplyMode.RENAME_ONLY
             settings.metadata.set_filesystem_dates = False
@@ -102,6 +105,6 @@ class NoReplaceTests(unittest.TestCase):
                 outcome = _apply_one_plan(plan, settings, "test", None, 1, 1)
             self.assertFalse(outcome.changed)
             self.assertTrue(outcome.errors)
-            self.assertEqual(source.read_bytes(), b"original")
+            self.assertEqual(source.read_bytes(), original)
             self.assertEqual(plan.final_path.read_bytes(), b"unrelated")
-            self.assertEqual(outcome.backup_path.read_bytes(), b"original")
+            self.assertEqual(outcome.backup_path.read_bytes(), original)

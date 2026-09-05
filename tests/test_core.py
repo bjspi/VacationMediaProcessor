@@ -1735,6 +1735,13 @@ class ManifestSnapshotTests(unittest.TestCase):
 class ApplyParallelismTests(unittest.TestCase):
     """Apply orchestration regression tests."""
 
+    def setUp(self) -> None:
+        # These tests stub media tools to exercise scheduling/reporting only.
+        # Real output integrity is covered by test_media_validation and roundtrips.
+        validation = patch("vmp.pipeline.apply.validate_media_output")
+        validation.start()
+        self.addCleanup(validation.stop)
+
     def _make_plan(self, root: Path, name: str, kind: MediaKind) -> MediaPlan:
         source = root / name
         if not source.exists():
@@ -2037,6 +2044,11 @@ class ApplyParallelismTests(unittest.TestCase):
 
 class JpegMaintenanceTests(unittest.TestCase):
     """JPEG maintenance command regression tests."""
+
+    def setUp(self) -> None:
+        validation = patch("vmp.pipeline.apply.validate_media_output")
+        validation.start()
+        self.addCleanup(validation.stop)
 
     def test_maintenance_uses_lossless_nconvert_flags(self) -> None:
         """Thumbnail/orientation maintenance must not add re-encode quality flags."""

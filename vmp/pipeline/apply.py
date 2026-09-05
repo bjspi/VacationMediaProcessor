@@ -43,6 +43,7 @@ from ..tools import (
     transcode_video,
     write_metadata,
 )
+from ..tools.validation import validate_media_output
 from .shared import (
     ApplyItemCallback,
     CancelCallback,
@@ -236,6 +237,11 @@ def _apply_one_plan(
             outcome.skipped = True
             return outcome
         final_path.parent.mkdir(parents=True, exist_ok=True)
+        validate_media_output(source, output, settings, plan.analysis.item.kind)
+        if cancel_callback is not None and cancel_callback():
+            output.unlink(missing_ok=True)
+            outcome.skipped = True
+            return outcome
         if _same_path(final_path, source):
             LOGGER.info("Replacing original with output: %s -> %s", output, final_path)
             output.replace(final_path)
@@ -541,6 +547,7 @@ def maintain_jpegs(
             maintain_jpeg(source, target, settings)
             if not target.exists():
                 raise PipelineError(f"NConvert did not create expected file: {target}")
+            validate_media_output(source, target, settings, MediaKind.IMAGE)
             if settings.skip_backup:
                 LOGGER.warning("Backup skipped by user setting for JPEG source=%s", source)
             else:
@@ -582,8 +589,9 @@ def _preflight_apply_tools(plans: list[MediaPlan], settings: AppSettings) -> Non
     _resolve_required_tool("ExifTool", settings.tools.exiftool)
     action_kinds = {action.kind for plan in plans for action in plan.actions if action.enabled}
     LOGGER.info("Apply preflight action kinds=%s", sorted(action.value for action in action_kinds))
-    if ActionKind.VIDEO_TRANSCODE in action_kinds or ActionKind.VIDEO_DOWNSCALE in action_kinds:
+    if any(plan.analysis.item.kind == MediaKind.VIDEO and plan.final_path is not None for plan in plans):
         _resolve_required_tool("FFmpeg", settings.tools.ffmpeg)
+        _resolve_required_tool("FFprobe", settings.tools.ffprobe)
     if ActionKind.IMAGE_CONVERT in action_kinds:
         _resolve_required_tool("XnConvert/NConvert", settings.tools.xnconvert)
     LOGGER.info("Apply preflight completed")

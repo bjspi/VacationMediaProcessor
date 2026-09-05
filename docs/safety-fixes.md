@@ -36,3 +36,10 @@ Problem: a failed in-place metadata rewrite could leave a partial original while
 Cause: the metadata-only branch passed the source directly to ExifTool and did not restore it on error.
 Fix: write to a working copy and use the existing publication path only after success and a final cancellation check. This protects the original even when persistent backups are disabled; no repair of a partially modified original is needed.
 Checks: writer failures after a partial write, cancellation immediately after writing, and successful same-name/renamed publication with backups both enabled and disabled. Existing scheduling tests now create the source fixtures required by real file staging.
+
+**Output validation**
+
+Problem: a valid but shortened video, or a damaged image, could replace its complete original.
+Cause: the pipeline checked output existence and relative file size without checking media completeness.
+Fix: validate final working files after metadata writes and before publication. Images must fully decode with unchanged display dimensions; videos must keep video/audio/subtitle stream counts, comparable container and timed video/audio stream durations, and pass a full FFmpeg video/audio decode. Duration tolerance is 100 ms or two video frames, whichever is larger. JPG Fix uses the same image check. Unknown durations fail closed. This adds a decode pass, not a second encode.
+Checks: empty/truncated/wrong-sized images, orientation-aware dimensions, shortened videos, missing audio, invalid duration values, decode errors, and a real shortened FFmpeg output rejected by Apply while preserving the source without a backup.
