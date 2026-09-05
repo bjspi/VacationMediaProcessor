@@ -270,7 +270,7 @@ def resolve_timestamp(
         and best_local is not None
         and best_local.dt is not None
         and best_local.label != "filename_datetime"
-        and seconds_between(inferred_all[0], best_local.dt) > tolerance_seconds
+        and inferred_all[0] != best_local.dt
     ):
         evidence.notes.append(
             "Ignored cross-value LOCAL/UTC inference because it contradicts a real capture-time tag."
@@ -339,7 +339,9 @@ def resolve_timestamp(
     spread_inference = infer_local_utc_offset_from_spread(candidates, tolerance_seconds)
     if spread_inference is not None:
         inferred_local, inferred_utc, inferred_offset, inferred_local_sources, inferred_utc_sources, inferred_offset_sources = spread_inference
-        if local_dt is None or utc_dt is None or offset is None or not is_plausible_timezone_offset(offset):
+        if best_local is not None and best_local.label != "filename_datetime" and inferred_local != best_local.dt:
+            evidence.notes.append("Ignored datetime spread inference because it contradicts a real capture-time tag.")
+        elif local_dt is None or utc_dt is None or offset is None or not is_plausible_timezone_offset(offset):
             local_dt = inferred_local
             utc_dt = inferred_utc
             offset = inferred_offset

@@ -299,13 +299,24 @@ def build_time_candidates(metadata: RawMetadata, kind: MediaKind) -> list[TimeCa
 
 
 def choose_best_local(candidates: Sequence[TimeCandidate], kind: MediaKind) -> TimeCandidate | None:
-    """Select the best local datetime candidate."""
+    """Prefer capture semantics before scores, offsets or alphabetical ties."""
     local_candidates = [c for c in candidates if c.role == TimeRole.LOCAL and c.dt is not None]
-    if kind == MediaKind.VIDEO:
-        embedded = [c for c in local_candidates if c.offset is not None or c.is_embedded_offset]
-        if embedded:
-            return max(embedded, key=lambda item: item.score)
-    return max(local_candidates, key=lambda item: item.score) if local_candidates else None
+
+    def priority(candidate: TimeCandidate) -> tuple[int, bool, int]:
+        # Inspect all merged sources, not just the first candidate's label.
+        names = {tag.rsplit(":", 1)[-1] for tag in candidate.source_tags}
+        if "SubSecDateTimeOriginal" in names:
+            capture_rank = 3
+        elif "DateTimeOriginal" in names:
+            capture_rank = 2
+        elif any(tag in LOCAL_EXIF_KEYS and tag != "IFD0:ModifyDate" for tag in candidate.source_tags):
+            capture_rank = 1
+        else:
+            capture_rank = 0
+        embedded = kind == MediaKind.VIDEO and (candidate.offset is not None or candidate.is_embedded_offset)
+        return capture_rank, embedded, candidate.score
+
+    return max(local_candidates, key=priority) if local_candidates else None
 
 
 

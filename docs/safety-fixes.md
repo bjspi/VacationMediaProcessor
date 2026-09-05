@@ -43,3 +43,10 @@ Problem: a valid but shortened video, or a damaged image, could replace its comp
 Cause: the pipeline checked output existence and relative file size without checking media completeness.
 Fix: validate final working files after metadata writes and before publication. Images must fully decode with unchanged display dimensions; videos must keep video/audio/subtitle stream counts, comparable container and timed video/audio stream durations, and pass a full FFmpeg video/audio decode. Duration tolerance is 100 ms or two video frames, whichever is larger. JPG Fix uses the same image check. Unknown durations fail closed. This adds a decode pass, not a second encode.
 Checks: empty/truncated/wrong-sized images, orientation-aware dimensions, shortened videos, missing audio, invalid duration values, decode errors, and a real shortened FFmpeg output rejected by Apply while preserving the source without a backup.
+
+**Capture-time priority**
+
+Problem: a later CreateDate or a video filename could override the actual DateTimeOriginal.
+Cause: generic candidate scores and alphabetical ties outranked capture semantics; fallback inference could also move the chosen capture time.
+Fix: prefer subsecond original capture tags, then DateTimeOriginal, then recognized creation tags before generic scores and filename fallbacks. Evaluate all merged tag sources. Cross-value and spread heuristics cannot change the chosen real local capture time, even within the warning tolerance.
+Checks: both EXIF group formats, ISO/EXIF dates, video tags without offsets, subsecond and merged sources, and both inference paths. Existing filename-only Samsung start/end-time and UTC-filename tests remain applicable.
