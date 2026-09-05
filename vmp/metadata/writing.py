@@ -33,7 +33,13 @@ def build_normalizer_note(resolved: ResolvedTimestamp) -> str:
 
 def has_existing_normalizer_comment(tags: dict[str, Any], kind: MediaKind) -> bool:
     """Return True when a normalizer comment already exists."""
-    keys = ("EXIF:UserComment", "File:Comment") if kind == MediaKind.IMAGE else ("QuickTime:Comment", "Keys:Comment")
+    # Scans use -G1: EXIF comments are grouped under ExifIFD and the
+    # QuickTime comment written to MP4 normally comes back under ItemList.
+    keys = (
+        ("EXIF:UserComment", "ExifIFD:UserComment", "File:Comment")
+        if kind == MediaKind.IMAGE
+        else ("QuickTime:Comment", "Keys:Comment", "ItemList:Comment", "UserData:Comment")
+    )
     return any("VacationMediaProcessor" in str(tags.get(key, "")) for key in keys)
 
 
