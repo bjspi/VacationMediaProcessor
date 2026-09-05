@@ -10,6 +10,7 @@ from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
+from ..core.file_ops import copy_no_replace
 from ..core.logging_config import get_logger
 from ..core.models import AppSettings, MediaItem, Phase, PipelineProgress
 from ..core.processes import run_process
@@ -169,7 +170,7 @@ def apply_gps_assignments(
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 if destination.exists():
                     raise RuntimeError(f"Backup-Ziel existiert bereits: {destination}")
-                shutil.copy2(path, destination)
+                copy_no_replace(path, destination)
                 entry.backup_path = destination
 
             args = [settings.tools.exiftool, "-m", "-P", "-overwrite_original_in_place"]

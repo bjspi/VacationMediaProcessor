@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import shutil
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 
 from ..core.discovery import discover_media, normalize_root
+from ..core.file_ops import copy_no_replace, move_no_replace
 from ..core.i18n import tr
 from ..core.logging_config import (
     add_run_file_handler,
@@ -221,7 +221,7 @@ def _apply_one_plan(
                 if final_path.exists():
                     raise PipelineError(f"Final path already exists, refusing to overwrite: {final_path}")
                 LOGGER.info("Moving source to final path: %s -> %s", source, final_path)
-                shutil.move(str(source), str(final_path))
+                move_no_replace(source, final_path)
         else:
             if video_state is None:
                 emit(callback, Phase.METADATA_WRITE, index, total, f"Copying/writing metadata: {source.name}")
@@ -242,12 +242,11 @@ def _apply_one_plan(
                 output.replace(final_path)
             else:
                 if final_path.exists():
-                    # shutil.move silently overwrites on Windows; a stale file at
-                    # the target (e.g. from an earlier additive session) must not
-                    # be clobbered — fail this item and keep the original.
+                    # Give an early, readable error; publication below also
+                    # rejects targets that appear after this check.
                     raise PipelineError(f"Final path already exists, refusing to overwrite: {final_path}")
                 LOGGER.info("Moving output to final path: %s -> %s", output, final_path)
-                shutil.move(str(output), str(final_path))
+                move_no_replace(output, final_path)
                 if not final_path.exists():
                     raise PipelineError(f"Expected final file was not created: {final_path}")
                 if source.exists():
@@ -760,6 +759,6 @@ def _backup_source(source: Path, root: Path, backup: Path) -> Path:
                 break
             index += 1
     LOGGER.info("Backing up source %s -> %s", source, target)
-    shutil.copy2(source, target)
+    copy_no_replace(source, target)
     return target
 

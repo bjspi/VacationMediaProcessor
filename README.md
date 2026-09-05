@@ -248,6 +248,7 @@ Double‑click a row to open the file; double‑click the size column to launch 
 - **No fabricated times.** Date‑only files are never renamed or stamped with a fake `00:00:00`; they're held for review, cleanup‑only.
 - **One run at a time.** While a scan/apply/JPG‑Fix is running, opening a folder or starting another run is blocked, so a second run can never orphan the first (or its `ffmpeg`/`nconvert` processes).
 - **Fixed run settings.** Each worker uses its own settings snapshot. Workflow controls are disabled during processing, so backup and quality choices cannot change halfway through a run.
+- **No clobbering new targets.** Apply, backups, Trip Lasso and Pair Cleanup reject a destination that becomes occupied after planning. Cross-volume transfers finish a temporary copy before publishing it and removing the source.
 - **Safe to re‑run.** Files already normalized by this app are marked (a small VMP comment) and shown as `DONE`, so re‑scanning a folder never re‑converts or re‑transcodes them — only idempotent cleanup is re‑applied.
 - **Explicit confirmation.** Every apply/JPG‑Fix asks first and states whether backups will be created or skipped.
 - **Optional filesystem dates.** Can set the real file access/modify (and, on Windows, creation) time to the resolved local capture time.

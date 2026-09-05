@@ -22,3 +22,10 @@ Problem: Pair Cleanup backups were included in subsequent processing scans.
 Cause: discovery excluded a fixed list of four generated directory names.
 Fix: exclude the entire generated-folder prefix case-insensitively, including when a backup subfolder is selected as the scan root. The same discovery path protects JPG Fix.
 Checks: recursive pruning, mixed-case and future generated folder names, direct backup/subfolder selection in both scan modes, and ordinary media filenames containing the prefix.
+
+**Destination collisions**
+
+Problem: a file appearing between the target check and the move could be overwritten without a backup.
+Cause: Windows `shutil.move` falls back to an overwriting copy when rename fails.
+Fix: share no-replace publication helpers across Apply, backups, Lasso and Pair Cleanup. Windows uses no-replace rename; POSIX uses exclusive link creation. Cross-volume moves copy to a unique destination sibling and publish it before deleting the source. Existing targets and failed copies leave originals intact.
+Checks: destination races in helpers and Apply, existing file/directory targets, simulated cross-volume moves and interrupted copies, plus existing transfer and GPS backup regressions.

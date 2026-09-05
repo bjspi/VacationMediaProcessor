@@ -5,11 +5,12 @@ from __future__ import annotations
 import logging
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from ...core.file_ops import copy_no_replace, move_no_replace
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..lasso.trip_selection import TripRecord
@@ -54,9 +55,9 @@ def perform_transfer(sources: list[Path], dest_dir: Path, copy: bool) -> tuple[l
         try:
             target = unique_target(dest_dir, source.name)
             if copy:
-                shutil.copy2(str(source), str(target))
+                copy_no_replace(source, target)
             else:
-                shutil.move(str(source), str(target))
+                move_no_replace(source, target)
             moved.append(source)
             LOGGER.info("%s %s -> %s", "Copied" if copy else "Moved", source, target)
         except Exception as exc:  # noqa: BLE001

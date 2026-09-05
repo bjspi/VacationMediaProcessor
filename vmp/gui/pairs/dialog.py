@@ -14,7 +14,6 @@ responsive while it fills in.
 from __future__ import annotations
 
 import logging
-import shutil
 from pathlib import Path
 
 from PyQt6.QtCore import QByteArray, Qt, QThread
@@ -31,6 +30,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from ...core.file_ops import move_no_replace
 from ...core.i18n import tr
 from ...pair_cleanup import PairCandidate
 from ..common.file_transfer import unique_target
@@ -231,7 +231,7 @@ class PairCleanupDialog(QDialog):
         for row, source in jobs:
             try:
                 target = self._backup_target(source)
-                shutil.move(str(source), str(target))
+                move_no_replace(source, target)
                 moved.append(source)
                 touched_rows.add(row)
                 LOGGER.info("Moved pair duplicate %s -> %s", source, target)
