@@ -2,6 +2,12 @@ Safety fixes
 
 These notes describe the individual processing fixes and their regression coverage.
 
+Complete-series validation on Windows (2026-09-05): `python -m pytest -q` passed
+277 tests and 69 subtests with `QT_QPA_PLATFORM=offscreen` and
+`QTWEBENGINE_DISABLE_SANDBOX=1`. ExifTool, NConvert, FFmpeg and FFprobe were
+installed, so the real-tool tests ran. `python -m ruff check .` and the cumulative
+`git diff --check` also passed. Test media were generated in temporary folders.
+
 **Repeated processing**
 
 Problem: a previously normalized JPEG or MP4 could be encoded again after scanning the folder.
@@ -57,3 +63,10 @@ Problem: cleanup-only could rename files and set their filesystem dates; rename-
 Cause: all modes shared timestamp renaming and the filesystem-date toggle without checking the selected mode.
 Fix: cleanup plans retain the exact source path and describe only their cleanup work. Capture filesystem dates are set only by Full normalize. Restore original access, modification and Windows creation times on cleanup working copies after validation. Correct the Windows creation-time helper so it does not also overwrite modification time. Rename-only moves the unchanged source without a metadata rewrite or media decode. Date-only rename remains a no-op.
 Checks: image/video/DONE planning, mode-specific writes, byte-for-byte rename with backups on/off, date-only protection, and real ExifTool cleanup preserving capture tags, comments, pixels and filesystem times while removing only the selected GPS time tags.
+
+**Required depth preservation**
+
+Problem: a JPEG could replace a depth-bearing HEIC even when requested depth preservation failed.
+Cause: Apply ignored the embed helper's False return, and tool success alone did not prove that the depth tag was written.
+Fix: require successful embedding when GDepth preservation is enabled for a detected depth-bearing conversion. Read back the depth tag through ExifTool JSON/base64 and compare it byte-for-byte with the extracted PNG. Abort publication on extraction, write or readback failure, retaining the original even without backups.
+Checks: missing/unreadable depth, write errors, absent/mismatched/malformed readback, original retention with backups on/off, and a real ExifTool embed/readback roundtrip using synthetic depth pixels. No native Portrait fixture is available; the decoder is mocked in this integration test. GDepth preserves the primary depth raster, not all native Portrait editing features.

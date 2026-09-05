@@ -49,6 +49,8 @@ Converts HEIC/HEIF (and optionally PNG) to JPEG, and transcodes videos to modern
 
 **Portrait/depth photos are handled with care.** Optionally **keep depth‑bearing HEICs as HEIC** (still renamed/normalized) so the iPhone Portrait depth map survives, or convert them and **embed the depth map into the JPEG as Google GDepth** so later bokeh edits stay possible.
 
+When GDepth preservation is enabled for a detected depth-bearing HEIC/HEIF, the embedded depth PNG is read back and compared before replacing the original. Extraction, write or verification failures leave the original in place and report an error, even with backups disabled. GDepth stores the primary depth image; it does not preserve every native Portrait editing feature.
+
 ### 🌍 "The timestamps are just wrong"
 A dedicated timestamp resolver cross‑checks every date source, derives the timezone offset, and even corrects Samsung clips that store the *end* of the recording in UTC. Real capture tags always win over guesses, each result carries a **confidence** rating (high/medium/low), and any conflict is flagged for you. It even **warns when your trip spans more weeks than expected**, so a single file with a wrong year stands out instead of scattering your library across the calendar.
 
@@ -250,7 +252,7 @@ Double‑click a row to open the file; double‑click the size column to launch 
 - **Fixed run settings.** Each worker uses its own settings snapshot. Workflow controls are disabled during processing, so backup and quality choices cannot change halfway through a run.
 - **No clobbering new targets.** Apply, backups, Trip Lasso and Pair Cleanup reject a destination that becomes occupied after planning. Cross-volume transfers finish a temporary copy before publishing it and removing the source.
 - **Metadata writes use working copies.** Apply writes metadata to a temporary file even when conversion and backups are disabled. A failed or cancelled metadata write leaves the original in place; replacement happens only after the write succeeds.
-- **Validate before replacement.** Images must decode completely and retain their display dimensions. Videos must retain their video/audio/subtitle stream counts and durations (allowing frame rounding and audio padding), then pass a full video/audio decode check. Failed validation keeps the original, even with backups disabled. Video validation adds a decoding pass, including for metadata-only video changes.
+- **Validate before replacement.** Images must decode completely and retain their display dimensions. Videos must retain their video/audio/subtitle stream counts and comparable container and timed video/audio stream durations (allowing frame rounding and audio padding), then pass a full video/audio decode check. Unverifiable durations or failed validation keep the original, even with backups disabled. Video validation adds a decoding pass, including for metadata-only video changes.
 - **Safe to re‑run.** Files already normalized by this app are marked (a small VMP comment) and shown as `DONE`, so re‑scanning a folder never re‑converts or re‑transcodes them — only idempotent cleanup is re‑applied.
 - **Explicit confirmation.** Every apply/JPG‑Fix asks first and states whether backups will be created or skipped.
 - **Optional filesystem dates.** Can set the real file access/modify (and, on Windows, creation) time to the resolved local capture time.

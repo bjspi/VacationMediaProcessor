@@ -242,8 +242,9 @@ def _apply_one_plan(
             and plan.analysis.has_depth
             and source.suffix.lower() in {".heic", ".heif"}
             and output.suffix.lower() in {".jpg", ".jpeg"}
+            and not embed_gdepth(source, output, settings)
         ):
-            embed_gdepth(source, output, settings)
+            raise PipelineError(f"Could not preserve the depth map; original kept: {source}")
         if cancel_callback is not None and cancel_callback():
             output.unlink(missing_ok=True)
             outcome.skipped = True

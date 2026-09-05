@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 from pathlib import Path
 
@@ -190,9 +192,9 @@ def embed_gdepth(source: Path, target_jpg: Path, settings: AppSettings) -> bool:
     "Lens Blur"/depth format). This keeps the depth pixels recoverable/re-editable in
     Google Photos and depth-aware editors after the HEIC has been flattened to JPEG.
 
-    Best-effort: returns True on success, False (with a logged warning) if the source
-    has no readable depth image or a step fails, so a failure never aborts the
-    conversion of the primary image.
+    Returns True only after reading back the exact embedded depth PNG. Returns
+    False if the source has no readable depth image, writing fails, or readback
+    differs. The caller must then keep the original when preservation is required.
     """
     import tempfile
 
@@ -228,6 +230,12 @@ def embed_gdepth(source: Path, target_jpg: Path, settings: AppSettings) -> bool:
                 str(target_jpg),
             ]
         )
+        readback = run_process([
+            settings.tools.exiftool, "-j", "-b", "-G1", "-XMP-GDepth:DepthImage", str(target_jpg),
+        ])
+        encoded = json.loads(readback.stdout)[0].get("XMP-GDepth:DepthImage", "")
+        if not encoded.startswith("base64:") or base64.b64decode(encoded[7:], validate=True) != tmp_png.read_bytes():
+            raise ValueError(f"Embedded depth map readback does not match the source depth PNG: {target_jpg}")
         return True
     except Exception:
         LOGGER.warning("Failed to embed GDepth depth map for %s", source, exc_info=True)
