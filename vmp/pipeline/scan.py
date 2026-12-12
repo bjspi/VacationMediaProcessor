@@ -82,7 +82,10 @@ def scan_items_and_plan(
     parallel = parallel_batches > 1 and len(chunks) > 1
     if chunks:
         emit(
-            callback, Phase.METADATA_SCAN, 0, total,
+            callback,
+            Phase.METADATA_SCAN,
+            0,
+            total,
             tr("ExifTool liest Metadaten in {count} Batches ({parallel} parallel)...").format(
                 count=len(chunks), parallel=min(len(chunks), parallel_batches)
             ),
@@ -120,15 +123,11 @@ def _analyze_metadata_chunk(
             continue
         result = analyze_item(item, raw, settings.metadata)
         if item.kind == MediaKind.VIDEO and (
-            result.width is None
-            or result.height is None
-            or result.codec is None
-            or result.fps is None
+            result.width is None or result.height is None or result.codec is None or result.fps is None
         ):
             _enrich_video_with_ffprobe(result, settings)
         results.append(result)
     return results
-
 
 
 def _missing_metadata_result(item: MediaItem) -> AnalysisResult:
@@ -142,7 +141,6 @@ def _missing_metadata_result(item: MediaItem) -> AnalysisResult:
         status=PlanStatus.SKIP,
         warnings=["ExifTool returned no metadata."],
     )
-
 
 
 def _enrich_video_with_ffprobe(result: AnalysisResult, settings: AppSettings) -> None:
@@ -171,7 +169,6 @@ def _enrich_video_with_ffprobe(result: AnalysisResult, settings: AppSettings) ->
         return
 
 
-
 def _safe_int(value: object) -> int | None:
     """Convert an object to int when possible."""
     try:
@@ -197,5 +194,3 @@ def _safe_frame_rate(*values: object) -> float | None:
         if rate > 0 and isfinite(rate):
             return rate
     return None
-
-

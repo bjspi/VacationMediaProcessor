@@ -90,13 +90,19 @@ class WorkerLifecycleMixin:
         total = max(event.total, 1)
         self.progress.setValue(int(event.current / total * 100))
         self.status_label.setText(f"{event.phase.value}: {event.message}")
-        LOGGER.info("Progress phase=%s current=%s total=%s message=%s", event.phase.value, event.current, event.total, event.message)
+        LOGGER.info(
+            "Progress phase=%s current=%s total=%s message=%s",
+            event.phase.value,
+            event.current,
+            event.total,
+            event.message,
+        )
 
     def on_worker_failed(self, message: str) -> None:
         """Show worker failure."""
         if isinstance(self.worker, ScanWorker):
             # Drop unfinished placeholders before a later additive scan.
-            del self.plans[len(self.results):]
+            del self.plans[len(self.results) :]
             self._scan_merge = False
             self.populate_table()
         self._set_busy(False)
@@ -116,12 +122,15 @@ class WorkerLifecycleMixin:
         self.jpeg_fix_button.setEnabled(not busy and self.root is not None)
         actionable_plans = [plan for plan in self.plans if plan.actions]
         self.run_button.setEnabled(not busy and bool(actionable_plans))
-        self.run_images_button.setEnabled(not busy and any(plan.analysis.item.kind == MediaKind.IMAGE for plan in actionable_plans))
-        self.run_videos_button.setEnabled(not busy and any(plan.analysis.item.kind == MediaKind.VIDEO for plan in actionable_plans))
+        self.run_images_button.setEnabled(
+            not busy and any(plan.analysis.item.kind == MediaKind.IMAGE for plan in actionable_plans)
+        )
+        self.run_videos_button.setEnabled(
+            not busy and any(plan.analysis.item.kind == MediaKind.VIDEO for plan in actionable_plans)
+        )
         self.run_selected_button.setEnabled(not busy and bool(actionable_plans))
         self.export_button.setEnabled(not busy and bool(actionable_plans))
         self.missing_button.setEnabled(not busy and bool(actionable_plans))
         self.lasso_button.setEnabled(not busy and bool(self.results))
         self.pairs_button.setEnabled(not busy and bool(self.results))
         self.gps_repair_button.setEnabled(not busy and bool(self.results))
-

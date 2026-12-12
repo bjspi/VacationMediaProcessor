@@ -44,7 +44,6 @@ def _parse_position(value: str | None) -> tuple[float, float] | None:
     return None
 
 
-
 def _parse_coordinate(value: str | None, fallback_ref: str | None = None) -> float | None:
     """Parse a single GPS coordinate (decimal or 'D deg M' S" H') into a float."""
     if value is None:
@@ -69,7 +68,6 @@ def _parse_coordinate(value: str | None, fallback_ref: str | None = None) -> flo
     ref = (match.group("ref") or fallback_ref or "")[:1].upper()
     negative = degrees < 0 or ref in ("S", "W")
     return -decimal if negative else decimal
-
 
 
 def gps_coordinates(tags: dict[str, Any]) -> tuple[float, float] | None:
@@ -123,9 +121,6 @@ def gps_coordinates(tags: dict[str, Any]) -> tuple[float, float] | None:
     return (latitude, longitude)
 
 
-
 def has_gps(tags: dict[str, Any]) -> bool:
     """Return True when the tags contain usable GPS coordinates."""
     return gps_coordinates(tags) is not None
-
-

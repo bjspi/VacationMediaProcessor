@@ -28,7 +28,10 @@ def synthetic_depth():
 
 class DepthSafetyTests(unittest.TestCase):
     def test_missing_depth_and_decoder_failures_are_reported(self) -> None:
-        with patch("pillow_heif.open_heif", return_value=SimpleNamespace(info={})), patch("vmp.tools.image.run_process") as run:
+        with (
+            patch("pillow_heif.open_heif", return_value=SimpleNamespace(info={})),
+            patch("vmp.tools.image.run_process") as run,
+        ):
             self.assertFalse(embed_gdepth(Path("portrait.heic"), Path("portrait.jpg"), AppSettings()))
         run.assert_not_called()
         with patch("pillow_heif.open_heif", side_effect=ValueError("Cannot decode depth")):
@@ -39,12 +42,19 @@ class DepthSafetyTests(unittest.TestCase):
         results = (
             RuntimeError("Write failed"),
             SimpleNamespace(stdout="[{}]"),
-            SimpleNamespace(stdout=json.dumps([{"XMP-GDepth:DepthImage": "base64:" + base64.b64encode(b"wrong depth").decode()}])),
+            SimpleNamespace(
+                stdout=json.dumps([{"XMP-GDepth:DepthImage": "base64:" + base64.b64encode(b"wrong depth").decode()}])
+            ),
             SimpleNamespace(stdout="invalid JSON"),
         )
         for result in results:
-            with self.subTest(result=result), patch("pillow_heif.open_heif", return_value=heif), patch(
-                "vmp.tools.image.run_process", side_effect=[result] if isinstance(result, Exception) else [None, result]
+            with (
+                self.subTest(result=result),
+                patch("pillow_heif.open_heif", return_value=heif),
+                patch(
+                    "vmp.tools.image.run_process",
+                    side_effect=[result] if isinstance(result, Exception) else [None, result],
+                ),
             ):
                 self.assertFalse(embed_gdepth(Path("portrait.heic"), Path("portrait.jpg"), AppSettings()))
 
@@ -58,7 +68,11 @@ class DepthSafetyTests(unittest.TestCase):
                 settings = AppSettings(skip_backup=skip_backup)
                 settings.images.preserve_depth_as_gdepth = True
                 item = MediaItem(source, root, MediaKind.IMAGE)
-                analysis = analyze_item(item, RawMetadata(str(source), {"ExifIFD:DateTimeOriginal": "2024:07:12 14:15:16"}), settings.metadata)
+                analysis = analyze_item(
+                    item,
+                    RawMetadata(str(source), {"ExifIFD:DateTimeOriginal": "2024:07:12 14:15:16"}),
+                    settings.metadata,
+                )
                 analysis.has_depth = True
                 plan = build_plans([analysis], settings)[0]
 
@@ -66,9 +80,13 @@ class DepthSafetyTests(unittest.TestCase):
                     target.parent.mkdir(parents=True, exist_ok=True)
                     Image.new("RGB", (32, 24), "red").save(target)
 
-                with patch("vmp.pipeline.apply.convert_image", side_effect=convert), patch("vmp.pipeline.apply.copy_all_metadata"), patch(
-                    "vmp.pipeline.apply.write_metadata"
-                ), patch("vmp.pipeline.apply.embed_gdepth", return_value=False) as embed, patch("vmp.pipeline.apply.validate_media_output") as validate:
+                with (
+                    patch("vmp.pipeline.apply.convert_image", side_effect=convert),
+                    patch("vmp.pipeline.apply.copy_all_metadata"),
+                    patch("vmp.pipeline.apply.write_metadata"),
+                    patch("vmp.pipeline.apply.embed_gdepth", return_value=False) as embed,
+                    patch("vmp.pipeline.apply.validate_media_output") as validate,
+                ):
                     outcome = _apply_one_plan(plan, settings, "test", None, 1, 1)
                 embed.assert_called_once()
                 validate.assert_not_called()

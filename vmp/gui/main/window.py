@@ -291,8 +291,7 @@ class MainWindow(
         refreshed_results: list[AnalysisResult] = []
         for previous in self.results:
             if previous.status == PlanStatus.DONE or (
-                previous.status == PlanStatus.SKIP
-                and "ExifTool returned no metadata." in previous.warnings
+                previous.status == PlanStatus.SKIP and "ExifTool returned no metadata." in previous.warnings
             ):
                 refreshed_results.append(previous)
                 continue
@@ -305,7 +304,6 @@ class MainWindow(
     def _apply_style(self) -> None:
         """Apply the application stylesheet."""
         self.setStyleSheet(main_window_stylesheet())
-
 
     # ── GUI Log Panel ──────────────────────────────────────────────────
 
@@ -321,17 +319,17 @@ class MainWindow(
         """Check required external tools and warn if missing."""
         missing = _missing_pipeline_tools(self.settings_model)
         if not missing:
-            self.status_label.setText(
-                tr("Bereit. Pipeline-Tools gefunden – Ordner öffnen und loslegen.")
-            )
+            self.status_label.setText(tr("Bereit. Pipeline-Tools gefunden – Ordner öffnen und loslegen."))
             return
 
         body_lines = [tr("Diese Pipeline-Tools wurden nicht gefunden:"), ""]
         body_lines.extend(f"- {display_name}: {configured}" for display_name, configured in missing)
-        body_lines.extend([
-            "",
-            tr("Bitte installieren, in PATH legen oder unter Settings > Settings öffnen ... konfigurieren."),
-        ])
+        body_lines.extend(
+            [
+                "",
+                tr("Bitte installieren, in PATH legen oder unter Settings > Settings öffnen ... konfigurieren."),
+            ]
+        )
         message = "\n".join(body_lines)
         missing_names = ", ".join(display_name for display_name, _configured in missing)
         self.status_label.setText(tr("⚠️ Pipeline-Tools fehlen: {missing_names}.").format(missing_names=missing_names))
@@ -360,14 +358,19 @@ class MainWindow(
         executable = executable.strip()
         LOGGER.info(
             "Launch requested display_name=%s executable=%s pass_root=%s root=%s",
-            display_name, executable, pass_root, self.root,
+            display_name,
+            executable,
+            pass_root,
+            self.root,
         )
         if not executable:
             LOGGER.warning("Optional helper not configured: %s", display_name)
             QMessageBox.warning(
                 self,
                 display_name,
-                tr("{display_name} wurde nicht gefunden. Bitte in Settings konfigurieren oder installieren.").format(display_name=display_name),
+                tr("{display_name} wurde nicht gefunden. Bitte in Settings konfigurieren oder installieren.").format(
+                    display_name=display_name
+                ),
             )
             return
 
@@ -377,7 +380,9 @@ class MainWindow(
             QMessageBox.warning(
                 self,
                 display_name,
-                tr("{display_name} wurde nicht gefunden. Bitte in Settings konfigurieren oder installieren.").format(display_name=display_name),
+                tr("{display_name} wurde nicht gefunden. Bitte in Settings konfigurieren oder installieren.").format(
+                    display_name=display_name
+                ),
             )
             return
 
@@ -388,8 +393,11 @@ class MainWindow(
         except OSError as exc:
             LOGGER.exception("%s could not be launched", display_name)
             QMessageBox.critical(
-                self, display_name,
-                tr("{display_name} konnte nicht gestartet werden:\n{error}").format(display_name=display_name, error=exc),
+                self,
+                display_name,
+                tr("{display_name} konnte nicht gestartet werden:\n{error}").format(
+                    display_name=display_name, error=exc
+                ),
             )
 
     def open_logfile(self) -> None:
@@ -399,7 +407,11 @@ class MainWindow(
             path.touch(exist_ok=True)
             os.startfile(path)  # type: ignore[attr-defined]
         except OSError as exc:
-            QMessageBox.critical(self, "Logfile", tr("Logfile konnte nicht geöffnet werden:\n{path}\n\n{error}").format(path=path, error=exc))
+            QMessageBox.critical(
+                self,
+                "Logfile",
+                tr("Logfile konnte nicht geöffnet werden:\n{path}\n\n{error}").format(path=path, error=exc),
+            )
 
     def open_settings_dialog(self) -> None:
         """Open the separate tool-path settings dialog."""
@@ -442,7 +454,9 @@ class MainWindow(
             QMessageBox.information(
                 self,
                 tr("Sprache"),
-                tr("Der Sprachwechsel wird übernommen, sobald die laufende Verarbeitung abgeschlossen und die Anwendung neu gestartet ist."),
+                tr(
+                    "Der Sprachwechsel wird übernommen, sobald die laufende Verarbeitung abgeschlossen und die Anwendung neu gestartet ist."
+                ),
             )
             return
         LOGGER.info("Switching UI language live to %s (window rebuild)", new_language)

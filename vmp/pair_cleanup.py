@@ -32,6 +32,7 @@ def _suffix_family(path: Path) -> str:
     suffix = path.suffix.lower()
     return ".jpg" if suffix == ".jpeg" else suffix
 
+
 # Above this normalized-cross-correlation score the smaller image is considered
 # to be contained (a crop) of the larger. True crop pairs empirically score
 # >= 0.98; 0.9 keeps headroom for resampling/JPEG artefacts without admitting

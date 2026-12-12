@@ -38,6 +38,7 @@ vmp = ["assets/*.svg", "assets/*.png", "assets/i18n/*.json"]
 
 [tool.ruff]
 target-version = "py311"
+line-length = 120
 
 [tool.ruff.lint]
 # EXIF and container timestamps are intentionally represented as naive wall-clock

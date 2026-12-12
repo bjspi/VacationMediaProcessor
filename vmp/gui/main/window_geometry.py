@@ -71,4 +71,3 @@ class WindowGeometryMixin:
         self.settings_model.window_y = position.y()
         self.settings_model.window_width = max(640, size.width())
         self.settings_model.window_height = max(480, size.height())
-

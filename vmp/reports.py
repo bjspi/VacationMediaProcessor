@@ -187,6 +187,7 @@ def export_excel_report(plans: list[MediaPlan], output_path: Path, settings: App
     output_path.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(output_path)
 
+
 def resolution_class(width: int | None, height: int | None) -> str:
     """Return a coarse, settings-independent resolution label for display.
 
@@ -206,6 +207,8 @@ def resolution_class(width: int | None, height: int | None) -> str:
     if long_edge >= 1120:
         return "HD"
     return "SD"
+
+
 def display_video_codec(codec: str | None) -> str:
     """Normalize a raw codec / compressor id to a friendly display name.
 

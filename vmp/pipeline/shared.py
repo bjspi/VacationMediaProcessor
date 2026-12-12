@@ -92,4 +92,3 @@ def _resolve_required_tool(label: str, executable: str) -> str:
         raise PipelineError(f"{label} was not found: {executable}")
     LOGGER.info("Resolved required tool %s -> %s", label, resolved)
     return resolved
-

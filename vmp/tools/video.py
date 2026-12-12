@@ -37,7 +37,6 @@ _PROBE_CACHE_LOCK = Lock()
 _PROBE_CACHE_MAX_ENTRIES = 4096
 
 
-
 def _probe_cache_key(path: Path) -> tuple[str, int, int] | None:
     """Return a cache key that changes whenever the file content changes."""
     try:
@@ -47,15 +46,11 @@ def _probe_cache_key(path: Path) -> tuple[str, int, int] | None:
     return (str(path.resolve()), stat.st_mtime_ns, stat.st_size)
 
 
-
 # Audio codecs that play back reliably inside an MP4 container, so a stream copy
 # is safe. Anything else (PCM, FLAC, Vorbis, ...) muxes into MP4 without ffmpeg
 # erroring but plays back broken/silently in QuickTime/browsers, so it must be
 # re-encoded instead of copied.
-MP4_COPY_SAFE_AUDIO_CODECS: frozenset[str] = frozenset(
-    {"aac", "ac3", "eac3", "mp3", "alac"}
-)
-
+MP4_COPY_SAFE_AUDIO_CODECS: frozenset[str] = frozenset({"aac", "ac3", "eac3", "mp3", "alac"})
 
 
 def _audio_transcode_args(source: Path, settings: AppSettings) -> list[str]:
@@ -123,7 +118,6 @@ def probe_video(path: Path, settings: AppSettings) -> dict[str, object]:
                 _PROBE_CACHE.pop(next(iter(_PROBE_CACHE)))
             _PROBE_CACHE[key] = payload
     return payload
-
 
 
 def transcode_video(
@@ -269,8 +263,4 @@ def transcode_video(
     if proc.returncode != 0:
         command = " ".join(args)
         LOGGER.error("External process failed (%s): %s", proc.returncode, command)
-        raise ExternalToolError(
-            f"Command failed ({proc.returncode}): {command}\n{stderr_tail}"
-        )
-
-
+        raise ExternalToolError(f"Command failed ({proc.returncode}): {command}\n{stderr_tail}")

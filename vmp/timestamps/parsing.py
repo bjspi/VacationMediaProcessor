@@ -106,9 +106,7 @@ def parse_iso_datetime(value: str) -> tuple[datetime, timedelta | None] | None:
         return None
     subsec = match.group("subsec") or ""
     try:
-        dt = datetime.fromisoformat(
-            f"{match.group('date')}T{match.group('time')}.{(subsec + '000000')[:6]}"
-        )
+        dt = datetime.fromisoformat(f"{match.group('date')}T{match.group('time')}.{(subsec + '000000')[:6]}")
     except ValueError:
         return None
     tz_part = match.group("tz")

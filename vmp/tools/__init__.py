@@ -31,6 +31,7 @@ from .video import (  # noqa: F401
 
 LOGGER = get_logger(__name__)
 
+
 def write_metadata(result: AnalysisResult, path: Path, settings: AppSettings) -> None:
     """Apply metadata normalization and cleanup to a media file."""
     set_tags, delete_tags = metadata_write_tags(result, settings.metadata)
@@ -149,4 +150,3 @@ def copy_all_metadata(source: Path, target: Path, settings: AppSettings, kind: M
         args.extend(["-IFD0:Orientation=", "-XMP-tiff:Orientation="])
     args.append(str(target))
     run_process(args)
-

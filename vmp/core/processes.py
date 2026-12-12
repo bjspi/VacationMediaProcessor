@@ -125,9 +125,7 @@ def run_process(args: list[str], *, check: bool = True) -> ProcessResult:
     if check and proc.returncode != 0:
         command = " ".join(shlex.quote(part) for part in args)
         LOGGER.error("External process failed (%s): %s", proc.returncode, command)
-        raise ExternalToolError(
-            f"Command failed ({proc.returncode}): {command}\n{stderr.strip()}"
-        )
+        raise ExternalToolError(f"Command failed ({proc.returncode}): {command}\n{stderr.strip()}")
     return result
 
 
@@ -187,7 +185,9 @@ def launch_command_template(template: str, *, source: Path, target: Path) -> sub
     os.close(stderr_fd)
     stdout_path = Path(stdout_name)
     stderr_path = Path(stderr_name)
-    LOGGER.info("Launching command template: %s cwd=%s stdout=%s stderr=%s", command_text, cwd, stdout_path, stderr_path)
+    LOGGER.info(
+        "Launching command template: %s cwd=%s stdout=%s stderr=%s", command_text, cwd, stdout_path, stderr_path
+    )
     stdout_file = stdout_path.open("w", encoding="utf-8", errors="replace")
     stderr_file = stderr_path.open("w", encoding="utf-8", errors="replace")
     try:

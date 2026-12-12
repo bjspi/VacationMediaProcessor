@@ -20,14 +20,12 @@ def human_size(size: float) -> str:
     return f"{size:.1f} PB"
 
 
-
 def file_size_text(path: Path) -> str:
     """Return a human-readable size for a file, or empty when unreadable."""
     try:
         return human_size(path.stat().st_size)
     except OSError:
         return ""
-
 
 
 def details_markdown(plan: MediaPlan, bucket: str) -> str:
@@ -57,8 +55,7 @@ def details_markdown(plan: MediaPlan, bucket: str) -> str:
     ]
     if plan.actions:
         lines += [
-            f"{idx}. **{action.kind.value}** — {action.description}"
-            for idx, action in enumerate(plan.actions, start=1)
+            f"{idx}. **{action.kind.value}** — {action.description}" for idx, action in enumerate(plan.actions, start=1)
         ]
     else:
         lines.append(tr("_Keine Aktionen geplant._"))
@@ -103,5 +100,3 @@ def video_bucket_label_text(result: AnalysisResult, settings: AppSettings) -> st
     bucket = video_bucket_label(result, settings)
     crf = crf_for_video(result, settings)
     return f"{bucket} / CRF {crf}"
-
-

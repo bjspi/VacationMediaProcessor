@@ -204,7 +204,9 @@ def analyze_item(item: MediaItem, raw: RawMetadata, settings: MetadataSettings) 
         status = PlanStatus.DONE
     tags = raw.tags
     width = _int_tag(tags, ("File:ImageWidth", "Composite:ImageWidth", "QuickTime:ImageWidth", "EXIF:ExifImageWidth"))
-    height = _int_tag(tags, ("File:ImageHeight", "Composite:ImageHeight", "QuickTime:ImageHeight", "EXIF:ExifImageHeight"))
+    height = _int_tag(
+        tags, ("File:ImageHeight", "Composite:ImageHeight", "QuickTime:ImageHeight", "EXIF:ExifImageHeight")
+    )
     # Only accept a real video compressor id/name here; the container type
     # (File:FileType, e.g. "MOV") is not a codec. When absent, codec stays None
     # so the pipeline enriches it with FFprobe's actual stream codec_name.
@@ -281,7 +283,13 @@ def _str_tag(tags: dict[str, Any], keys: tuple[str, ...]) -> str | None:
 
 def has_exif_datetime_values(metadata: RawMetadata) -> bool:
     """Return True if raw metadata contains core EXIF capture dates."""
-    return has_any_tag(metadata.tags, "Composite:SubSecDateTimeOriginal", "ExifIFD:DateTimeOriginal", "EXIF:DateTimeOriginal", "EXIF:CreateDate")
+    return has_any_tag(
+        metadata.tags,
+        "Composite:SubSecDateTimeOriginal",
+        "ExifIFD:DateTimeOriginal",
+        "EXIF:DateTimeOriginal",
+        "EXIF:CreateDate",
+    )
 
 
 def missing_exif_suggestion(result: AnalysisResult) -> str:

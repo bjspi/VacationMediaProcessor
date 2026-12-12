@@ -29,7 +29,9 @@ class ApplyFlowMixin:
         if self.settings_model.skip_backup:
             return (
                 tr("{title} ohne Backup").format(title=title),
-                tr("{question}\nACHTUNG: Backup ist deaktiviert. Originaldateien können {scope} ohne Sicherung ersetzt, verschoben oder gelöscht werden.").format(question=question, scope=scope),
+                tr(
+                    "{question}\nACHTUNG: Backup ist deaktiviert. Originaldateien können {scope} ohne Sicherung ersetzt, verschoben oder gelöscht werden."
+                ).format(question=question, scope=scope),
             )
         return title, tr("{question}\nOriginale werden vorher in den Backup-Ordner kopiert.").format(question=question)
 
@@ -54,7 +56,9 @@ class ApplyFlowMixin:
         ]
         LOGGER.info("Run images requested image_plans=%s total_plans=%s", len(plans), len(self.plans))
         if not plans:
-            QMessageBox.information(self, tr("Nichts zu tun"), tr("Alle Bild-Dateien wurden bereits verarbeitet (DONE)."))
+            QMessageBox.information(
+                self, tr("Nichts zu tun"), tr("Alle Bild-Dateien wurden bereits verarbeitet (DONE).")
+            )
             return
         self.run_plans(plans, tr("Alle geplanten Bild-Schritte ausführen?"))
 
@@ -67,7 +71,9 @@ class ApplyFlowMixin:
         ]
         LOGGER.info("Run videos requested video_plans=%s total_plans=%s", len(plans), len(self.plans))
         if not plans:
-            QMessageBox.information(self, tr("Nichts zu tun"), tr("Alle Video-Dateien wurden bereits verarbeitet (DONE)."))
+            QMessageBox.information(
+                self, tr("Nichts zu tun"), tr("Alle Video-Dateien wurden bereits verarbeitet (DONE).")
+            )
             return
         self.run_plans(plans, tr("Alle geplanten Video-Schritte ausführen?"))
 
@@ -88,9 +94,16 @@ class ApplyFlowMixin:
             return
         self._sync_settings_from_ui()
         LOGGER.info("JPEG maintenance requested root=%s xnconvert=%s", self.root, self.settings_model.tools.xnconvert)
-        if not self.settings_model.images.jpeg_rotate_by_exif and not self.settings_model.images.jpeg_rebuild_exif_thumbnail:
+        if (
+            not self.settings_model.images.jpeg_rotate_by_exif
+            and not self.settings_model.images.jpeg_rebuild_exif_thumbnail
+        ):
             LOGGER.warning("JPEG maintenance blocked because no option is enabled")
-            QMessageBox.information(self, "JPG Fix", tr("Bitte mindestens eine JPG-Fix-Option für JPG Fix (EXIF-Rotation/Thumbnail) aktivieren."))
+            QMessageBox.information(
+                self,
+                "JPG Fix",
+                tr("Bitte mindestens eine JPG-Fix-Option für JPG Fix (EXIF-Rotation/Thumbnail) aktivieren."),
+            )
             return
         title, message = self._backup_confirmation(
             "JPG Fix",
@@ -226,11 +239,7 @@ class ApplyFlowMixin:
         )
         self.status_label.setText(tr("Apply abgeschlossen."))
         message = tr(
-            "Run: {run_id}\n"
-            "Geändert: {changed}\n"
-            "Übersprungen: {skipped}\n"
-            "Warnungen: {warnings}\n"
-            "Fehler: {errors}"
+            "Run: {run_id}\nGeändert: {changed}\nÜbersprungen: {skipped}\nWarnungen: {warnings}\nFehler: {errors}"
         ).format(
             run_id=report.run_id,
             changed=report.changed,
@@ -252,12 +261,7 @@ class ApplyFlowMixin:
         """Show the JPEG maintenance report."""
         self._set_busy(False)
         self.status_label.setText(tr("JPG Fix (EXIF-Rotation/Thumbnail) abgeschlossen."))
-        message = tr(
-            "Run: {run_id}\n"
-            "Bearbeitet: {changed}\n"
-            "Übersprungen: {skipped}\n"
-            "Fehler: {errors}"
-        ).format(
+        message = tr("Run: {run_id}\nBearbeitet: {changed}\nÜbersprungen: {skipped}\nFehler: {errors}").format(
             run_id=report.run_id,
             changed=report.changed,
             skipped=report.skipped,
@@ -266,4 +270,3 @@ class ApplyFlowMixin:
         if report.errors:
             message += "\n\n" + "\n".join(report.errors[:10])
         QMessageBox.information(self, tr("JPG Fix fertig"), message)
-

@@ -81,8 +81,7 @@ class MediaTableController:
         font = self.table.font()
         font.setPointSize(size)
         self.table.setStyleSheet(
-            f"QTableWidget {{ font-size: {size}pt; }}"
-            f"QTableWidget::item {{ font-size: {size}pt; }}"
+            f"QTableWidget {{ font-size: {size}pt; }}QTableWidget::item {{ font-size: {size}pt; }}"
         )
         self.table.setFont(font)
         self.table.horizontalHeader().setFont(font)
@@ -133,9 +132,7 @@ class MediaTableController:
         frame_width = self.table.frameWidth() * 2
         vheader = self.table.verticalHeader().width() if self.table.verticalHeader().isVisible() else 0
         scrollbar = (
-            self.table.verticalScrollBar().sizeHint().width()
-            if self.table.verticalScrollBar().isVisible()
-            else 0
+            self.table.verticalScrollBar().sizeHint().width() if self.table.verticalScrollBar().isVisible() else 0
         )
         available = viewport_width - frame_width - vheader - scrollbar
         if available <= 0:
@@ -197,7 +194,9 @@ class MediaTableController:
                 self._set_item(row, column_name, values[column_name], plan, action_summary)
         finally:
             self.table.setUpdatesEnabled(True)
-        row_rect = QRect(0, self.table.rowViewportPosition(row), self.table.viewport().width(), self.table.rowHeight(row))
+        row_rect = QRect(
+            0, self.table.rowViewportPosition(row), self.table.viewport().width(), self.table.rowHeight(row)
+        )
         self.table.viewport().update(row_rect)
 
     def refresh_workflow_columns(self) -> None:
@@ -272,7 +271,9 @@ class MediaTableController:
             if coords is not None:
                 item.setForeground(QColor("#1a7f37"))
                 item.setToolTip(
-                    tr("GPS: {latitude:.6f}, {longitude:.6f}\nDoppelklick öffnet Google Maps.").format(latitude=coords[0], longitude=coords[1])
+                    tr("GPS: {latitude:.6f}, {longitude:.6f}\nDoppelklick öffnet Google Maps.").format(
+                        latitude=coords[0], longitude=coords[1]
+                    )
                 )
         if column_name == "conf":
             item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -287,9 +288,15 @@ class MediaTableController:
             item.setToolTip(rich_tooltip("Confidence", tip_lines))
         if column_name == "action":
             result = plan.analysis
-            action_lines = [f"{idx + 1}. {action.description}" for idx, action in enumerate(plan.actions)] if plan.actions else [action_summary]
+            action_lines = (
+                [f"{idx + 1}. {action.description}" for idx, action in enumerate(plan.actions)]
+                if plan.actions
+                else [action_summary]
+            )
             if "System:FileName" in result.resolved.source and not has_exif_datetime_values(result.metadata):
-                action_lines.append(tr("Datumsangabe aus Dateiname geparst, weil kein nutzbares EXIF-Datum vorhanden war."))
+                action_lines.append(
+                    tr("Datumsangabe aus Dateiname geparst, weil kein nutzbares EXIF-Datum vorhanden war.")
+                )
             item.setToolTip(rich_tooltip(tr("Aktion"), action_lines))
         self.table.setItem(row, column, item)
 
@@ -322,7 +329,11 @@ class MediaTableController:
         vbox = QVBoxLayout(container)
         vbox.setContentsMargins(8, 8, 8, 8)
         vbox.setSpacing(6)
-        title = QLabel(tr(MediaTableColumns.LABELS.get(MediaTableColumns.ORDER[column], "")) if column < len(MediaTableColumns.ORDER) else "")
+        title = QLabel(
+            tr(MediaTableColumns.LABELS.get(MediaTableColumns.ORDER[column], ""))
+            if column < len(MediaTableColumns.ORDER)
+            else ""
+        )
         title.setObjectName("fieldLabel")
         vbox.addWidget(title)
         search = QLineEdit()

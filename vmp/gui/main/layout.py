@@ -35,6 +35,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 LOGGER = get_logger(__name__)
 
+
 def build_ui(window: MainWindow) -> None:
     """Build widgets and layout."""
     open_action = QAction(tr("Ordner öffnen"), window)
@@ -124,6 +125,7 @@ def build_ui(window: MainWindow) -> None:
     window.setCentralWidget(root_widget)
     build_status_bar(window)
 
+
 def build_status_bar(window: MainWindow) -> None:
     """Build the bottom status bar with media counts and sizes."""
     window.stats_label = QLabel(tr("Bereit"))
@@ -131,6 +133,7 @@ def build_status_bar(window: MainWindow) -> None:
     bar = QStatusBar(window)
     bar.addWidget(window.stats_label, 1)
     window.setStatusBar(bar)
+
 
 def build_table_panel(window: MainWindow) -> QWidget:
     """Build the media table panel around the table controller's widget."""
@@ -148,6 +151,7 @@ def build_table_panel(window: MainWindow) -> QWidget:
     window._apply_table_font()
     layout.addWidget(window.table)
     return panel
+
 
 def build_side_panel(window: MainWindow) -> QWidget:
     """Build the settings and preview side panel."""
@@ -179,6 +183,7 @@ def build_side_panel(window: MainWindow) -> QWidget:
     window._fit_side_panel()
     return panel
 
+
 def build_log_dock(window: MainWindow) -> QDockWidget:
     """Build the collapsible dock widget for live log output."""
     dock = QDockWidget("Log", window)
@@ -187,17 +192,9 @@ def build_log_dock(window: MainWindow) -> QDockWidget:
     log_text.setReadOnly(True)
     log_text.setMaximumBlockCount(10_000)
     log_text.setFont(QFont("Consolas", 9))
-    log_text.setStyleSheet(
-        "QPlainTextEdit {"
-        "  background: #1e1e1e; color: #d4d4d4;"
-        "  border: 1px solid #3c3c3c;"
-        "}"
-    )
+    log_text.setStyleSheet("QPlainTextEdit {  background: #1e1e1e; color: #d4d4d4;  border: 1px solid #3c3c3c;}")
     dock.setWidget(log_text)
-    dock.setAllowedAreas(
-        Qt.DockWidgetArea.BottomDockWidgetArea
-        | Qt.DockWidgetArea.RightDockWidgetArea
-    )
+    dock.setAllowedAreas(Qt.DockWidgetArea.BottomDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea)
     window.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, dock)
     dock.hide()
     # Sync menu toggle when dock is shown/hidden by the user

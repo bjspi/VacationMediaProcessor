@@ -274,12 +274,14 @@ def _plan_rename(result: AnalysisResult, settings: AppSettings, reserved: set[Pa
     target = rename_target(result, settings, item.path.suffix, reserved)
     plan = MediaPlan(analysis=result, final_path=target)
     if target is not None and target != item.path:
-        plan.actions.append(PlannedAction(
-            kind=ActionKind.RENAME,
-            description=tr("Umbenennen zu {name}.").format(name=target.name),
-            source=item.path,
-            target=target,
-        ))
+        plan.actions.append(
+            PlannedAction(
+                kind=ActionKind.RENAME,
+                description=tr("Umbenennen zu {name}.").format(name=target.name),
+                source=item.path,
+                target=target,
+            )
+        )
     return plan
 
 
@@ -387,9 +389,7 @@ def build_plans(
                         target=target,
                     )
                 )
-            description = [
-                tr("Transcode zu HEVC/x265 MP4, Bucket {bucket}, CRF {crf}").format(bucket=bucket, crf=crf)
-            ]
+            description = [tr("Transcode zu HEVC/x265 MP4, Bucket {bucket}, CRF {crf}").format(bucket=bucket, crf=crf)]
             if downscale_target is not None:
                 description.append(tr("Full-HD-Downscale"))
             if fps_limit is not None:
@@ -416,7 +416,9 @@ def build_plans(
 
         metadata_description = _metadata_normalize_description(settings)
         if keeps_depth_heic(result, settings):
-            metadata_description = tr("HEIC bleibt HEIC (Tiefendaten erhalten), nur Rename. {rest}").format(rest=metadata_description)
+            metadata_description = tr("HEIC bleibt HEIC (Tiefendaten erhalten), nur Rename. {rest}").format(
+                rest=metadata_description
+            )
         actions.append(
             PlannedAction(
                 kind=ActionKind.METADATA_NORMALIZE,

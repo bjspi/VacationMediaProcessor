@@ -183,19 +183,13 @@ def _settings_from_payload(payload: dict[str, Any]) -> AppSettings:
     gps_repair.cluster_radius_m = _clamped_int(gps_repair.cluster_radius_m, 200, 10, 5000)
     gps_repair.cluster_max_gap_minutes = _clamped_int(gps_repair.cluster_max_gap_minutes, 60, 1, 1440)
     gps_repair.review_pair_max_hours = _clamped_int(gps_repair.review_pair_max_hours, 4, 1, 48)
-    gps_repair.review_pair_max_distance_km = _clamped_float(
-        gps_repair.review_pair_max_distance_km, 50.0, 1.0, 2000.0
-    )
+    gps_repair.review_pair_max_distance_km = _clamped_float(gps_repair.review_pair_max_distance_km, 50.0, 1.0, 2000.0)
     gps_repair.review_single_max_minutes = _clamped_int(gps_repair.review_single_max_minutes, 30, 1, 1440)
-    gps_repair.review_single_max_minutes = max(
-        gps_repair.review_single_max_minutes, gps_repair.single_safe_minutes
-    )
+    gps_repair.review_single_max_minutes = max(gps_repair.review_single_max_minutes, gps_repair.single_safe_minutes)
     gps_repair.review_pair_max_distance_km = max(
         gps_repair.review_pair_max_distance_km, gps_repair.pair_safe_distance_km
     )
-    gps_repair.review_pair_max_hours = max(
-        gps_repair.review_pair_max_hours, (gps_repair.pair_safe_minutes + 59) // 60
-    )
+    gps_repair.review_pair_max_hours = max(gps_repair.review_pair_max_hours, (gps_repair.pair_safe_minutes + 59) // 60)
     maps_payload = payload.get("maps", {})
     maps = _dataclass_from_dict(MapSettings, maps_payload if isinstance(maps_payload, dict) else {})
     from ..map_providers import normalize_provider_id

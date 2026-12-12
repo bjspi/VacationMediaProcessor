@@ -44,7 +44,9 @@ def build_workflow_section(window: MainWindow) -> QWidget:
     window.recursive_check.setChecked(window.settings_model.recursive)
     window.skip_backup_check = QCheckBox(tr("Backup überspringen"))
     window.skip_backup_check.setChecked(window.settings_model.skip_backup)
-    window.skip_backup_check.setToolTip(tr("Keine Sicherungskopie vor dem Ersetzen, Verschieben oder Löschen erstellen."))
+    window.skip_backup_check.setToolTip(
+        tr("Keine Sicherungskopie vor dem Ersetzen, Verschieben oder Löschen erstellen.")
+    )
     window.read_after_exif_check = QCheckBox(tr("Before/After-EXIF JSON schreiben"))
     window.read_after_exif_check.setChecked(window.settings_model.read_after_exif)
     window.read_after_exif_check.setToolTip(
@@ -92,7 +94,9 @@ def build_workflow_section(window: MainWindow) -> QWidget:
     window.heic_heif_quality_spin.setValue(window.settings_model.images.heic_heif_jpeg_quality)
     style_spinbox(window.heic_heif_quality_spin, "%")
     window.heic_heif_quality_spin.valueChanged.connect(window._on_workflow_settings_changed)
-    window.heic_heif_quality_row = stepper_pair_row("JPEGli", window.quality_spin, "HEIC/HEIF -> JPGli", window.heic_heif_quality_spin)
+    window.heic_heif_quality_row = stepper_pair_row(
+        "JPEGli", window.quality_spin, "HEIC/HEIF -> JPGli", window.heic_heif_quality_spin
+    )
     window.jpeg_rotate_check = QCheckBox(tr("JPG: nach EXIF drehen"))
     window.jpeg_rotate_check.setChecked(window.settings_model.images.jpeg_rotate_by_exif)
     window.jpeg_thumb_check = QCheckBox(tr("JPG: EXIF-Thumbnail rebuild"))
@@ -256,12 +260,22 @@ def build_workflow_section(window: MainWindow) -> QWidget:
     form.addRow(
         label_info_row(
             tr("Video CRF und Resolution Buckets"),
-            tr("Die CRF-Werte und Bucket-Grenzen steuern, welche Video-Kompression bei welcher Auflösung verwendet wird."),
+            tr(
+                "Die CRF-Werte und Bucket-Grenzen steuern, welche Video-Kompression bei welcher Auflösung verwendet wird."
+            ),
         ),
         stepper_triple_row("FHD", window.fhd_spin, "QHD", window.qhd_spin, "4K", window.uhd_spin),
     )
     form.addRow("", stepper_pair_row(tr("QHD ab"), window.qhd_threshold_spin, tr("4K ab"), window.uhd_threshold_spin))
-    form.addRow("", checkbox_with_info(window.limit_fhd_check, tr("Videos über Full HD werden beim Apply zusätzlich heruntergerechnet, ohne das Seitenverhältnis zu verändern.")))
+    form.addRow(
+        "",
+        checkbox_with_info(
+            window.limit_fhd_check,
+            tr(
+                "Videos über Full HD werden beim Apply zusätzlich heruntergerechnet, ohne das Seitenverhältnis zu verändern."
+            ),
+        ),
+    )
     form.addRow(
         "",
         checkbox_with_info(
@@ -296,11 +310,18 @@ def build_workflow_section(window: MainWindow) -> QWidget:
         ),
         stepper_pair_row(tr("Toleranz"), window.tolerance_spin, tr("Zeitraum"), window.vacation_span_spin),
     )
-    form.addRow("", checkbox_with_info(window.skip_backup_check, tr("Keine Sicherungskopie vor dem Ersetzen, Verschieben oder Löschen erstellen.")))
+    form.addRow(
+        "",
+        checkbox_with_info(
+            window.skip_backup_check, tr("Keine Sicherungskopie vor dem Ersetzen, Verschieben oder Löschen erstellen.")
+        ),
+    )
     form.addRow(
         "",
         window._readback_diff_row(
-            tr("Die finalen Dateien nach Apply erneut per ExifTool lesen und zwei gleich strukturierte JSONs für Links/Rechts-Diff schreiben.")
+            tr(
+                "Die finalen Dateien nach Apply erneut per ExifTool lesen und zwei gleich strukturierte JSONs für Links/Rechts-Diff schreiben."
+            )
         ),
     )
     form.addRow(
@@ -325,7 +346,13 @@ def build_workflow_section(window: MainWindow) -> QWidget:
             ),
         ),
     )
-    form.addRow("", checkbox_with_info(window.stop_on_conflict_check, tr("Blockiert Apply, wenn Dateien mit ungelöster Zeitstempel-Situation gefunden werden.")))
+    form.addRow(
+        "",
+        checkbox_with_info(
+            window.stop_on_conflict_check,
+            tr("Blockiert Apply, wenn Dateien mit ungelöster Zeitstempel-Situation gefunden werden."),
+        ),
+    )
     form.addRow(
         "",
         checkbox_with_info(
@@ -406,4 +433,3 @@ class WorkflowSettingsMixin:
             self.qhd_threshold_spin.blockSignals(True)
             self.qhd_threshold_spin.setValue(max(self.qhd_threshold_spin.minimum(), value - 1))
             self.qhd_threshold_spin.blockSignals(False)
-

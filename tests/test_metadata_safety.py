@@ -18,7 +18,9 @@ class MetadataWorkingCopyTests(unittest.TestCase):
         source = root / "IMG_1234.png"
         Image.new("RGB", (32, 32), "red").save(source)
         item = MediaItem(source, root, MediaKind.IMAGE)
-        result = analyze_item(item, RawMetadata(str(source), {"ExifIFD:DateTimeOriginal": "2024:07:12 14:15:16"}), settings.metadata)
+        result = analyze_item(
+            item, RawMetadata(str(source), {"ExifIFD:DateTimeOriginal": "2024:07:12 14:15:16"}), settings.metadata
+        )
         plan = build_plans([result], settings)[0]
         if same_name:
             plan.final_path = source

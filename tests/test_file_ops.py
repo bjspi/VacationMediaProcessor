@@ -19,7 +19,10 @@ class NoReplaceTests(unittest.TestCase):
     def test_occupied_targets_never_overwrite_source_or_destination(self) -> None:
         for operation in (file_ops.copy_no_replace, file_ops.move_no_replace):
             for directory in (False, True):
-                with self.subTest(operation=operation.__name__, directory=directory), tempfile.TemporaryDirectory() as tmp:
+                with (
+                    self.subTest(operation=operation.__name__, directory=directory),
+                    tempfile.TemporaryDirectory() as tmp,
+                ):
                     source, target = Path(tmp) / "source.jpg", Path(tmp) / "target.jpg"
                     source.write_bytes(b"original")
                     if directory:
@@ -94,7 +97,9 @@ class NoReplaceTests(unittest.TestCase):
             settings.metadata.apply_mode = ApplyMode.RENAME_ONLY
             settings.metadata.set_filesystem_dates = False
             item = MediaItem(source, root, MediaKind.IMAGE)
-            result = analyze_item(item, RawMetadata(str(source), {"ExifIFD:DateTimeOriginal": "2024:07:12 14:15:16"}), settings.metadata)
+            result = analyze_item(
+                item, RawMetadata(str(source), {"ExifIFD:DateTimeOriginal": "2024:07:12 14:15:16"}), settings.metadata
+            )
             plan = build_plans([result], settings)[0]
 
             def race(src, dst):

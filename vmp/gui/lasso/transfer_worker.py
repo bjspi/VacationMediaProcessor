@@ -31,5 +31,3 @@ class TransferWorker(QObject):
             errors.extend(file_errors)
             self.progressed.emit(index, total)
         self.finished.emit(moved, errors)
-
-

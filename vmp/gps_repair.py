@@ -156,23 +156,29 @@ def record_from_result(result: AnalysisResult) -> GpsRepairRecord:
     tags = result.metadata.tags
     coords = gps_coordinates(tags)
     lat, lon = coords if coords is not None else (None, None)
-    make = get_first_str(
-        tags,
-        "EXIF:Make",
-        "IFD0:Make",
-        "QuickTime:Make",
-        "Keys:Make",
-        "MakerNotes:Make",
-    ) or ""
-    model = get_first_str(
-        tags,
-        "EXIF:Model",
-        "IFD0:Model",
-        "QuickTime:Model",
-        "Keys:Model",
-        "MakerNotes:Model",
-        "QuickTime:DeviceModelName",
-    ) or ""
+    make = (
+        get_first_str(
+            tags,
+            "EXIF:Make",
+            "IFD0:Make",
+            "QuickTime:Make",
+            "Keys:Make",
+            "MakerNotes:Make",
+        )
+        or ""
+    )
+    model = (
+        get_first_str(
+            tags,
+            "EXIF:Model",
+            "IFD0:Model",
+            "QuickTime:Model",
+            "Keys:Model",
+            "MakerNotes:Model",
+            "QuickTime:DeviceModelName",
+        )
+        or ""
+    )
     return GpsRepairRecord(
         path=result.item.path,
         root=result.item.root,
@@ -229,9 +235,7 @@ def normalize_position(latitude: float, longitude: float) -> tuple[float, float]
     return (latitude, ((longitude + 180.0) % 360.0) - 180.0)
 
 
-def interpolate_position(
-    left: tuple[float, float], right: tuple[float, float], fraction: float
-) -> tuple[float, float]:
+def interpolate_position(left: tuple[float, float], right: tuple[float, float], fraction: float) -> tuple[float, float]:
     """Spherically interpolate a position, handling short and dateline-crossing paths."""
     fraction = max(0.0, min(1.0, fraction))
     if fraction <= 0:
@@ -309,14 +313,16 @@ def _find_clusters(anchors: list[GpsRepairRecord], settings: GpsRepairSettings) 
             continue
         _finish(current)
         overlap = [current[-1], anchor]
-        current = overlap if gap_minutes <= settings.cluster_max_gap_minutes and _within_radius(overlap, settings.cluster_radius_m) else [anchor]
+        current = (
+            overlap
+            if gap_minutes <= settings.cluster_max_gap_minutes and _within_radius(overlap, settings.cluster_radius_m)
+            else [anchor]
+        )
     _finish(current)
     return clusters
 
 
-def _bracket(
-    anchors: list[GpsRepairRecord], moment: datetime
-) -> tuple[GpsRepairRecord | None, GpsRepairRecord | None]:
+def _bracket(anchors: list[GpsRepairRecord], moment: datetime) -> tuple[GpsRepairRecord | None, GpsRepairRecord | None]:
     moments = [anchor.local_dt for anchor in anchors]
     index = bisect_left(moments, moment)  # type: ignore[arg-type]
     before = anchors[index - 1] if index > 0 else None
@@ -335,7 +341,9 @@ def surrounding_anchors(
     if target.local_dt is None:
         return anchors
     if target.date_only:
-        same_day = [anchor for anchor in anchors if anchor.local_dt and anchor.local_dt.date() == target.local_dt.date()]
+        same_day = [
+            anchor for anchor in anchors if anchor.local_dt and anchor.local_dt.date() == target.local_dt.date()
+        ]
         return same_day or anchors
     moments = [anchor.local_dt for anchor in anchors]
     index = bisect_left(moments, target.local_dt)  # type: ignore[arg-type]
@@ -365,10 +373,9 @@ def _interpolated(
     gap_minutes = gap_seconds / 60
     distance_km = haversine_km((before.lat, before.lon), (after.lat, after.lon))
     speed_kmh = distance_km / (gap_seconds / 3600)
-    within_review = (
-        gap_minutes <= max(settings.review_pair_max_hours * 60, settings.pair_safe_minutes)
-        and distance_km <= max(settings.review_pair_max_distance_km, settings.pair_safe_distance_km)
-    )
+    within_review = gap_minutes <= max(
+        settings.review_pair_max_hours * 60, settings.pair_safe_minutes
+    ) and distance_km <= max(settings.review_pair_max_distance_km, settings.pair_safe_distance_km)
     if not within_review:
         return _manual(target, tr("Manuell · Anker zu weit auseinander"))
     lat, lon = interpolate_position((before.lat, before.lon), (after.lat, after.lon), fraction)
@@ -400,7 +407,12 @@ def _single(
     anchor: GpsRepairRecord,
     settings: GpsRepairSettings,
 ) -> GpsSuggestion:
-    assert target.local_dt is not None and anchor.local_dt is not None and anchor.lat is not None and anchor.lon is not None
+    assert (
+        target.local_dt is not None
+        and anchor.local_dt is not None
+        and anchor.lat is not None
+        and anchor.lon is not None
+    )
     delta_minutes = abs((target.local_dt - anchor.local_dt).total_seconds()) / 60
     if delta_minutes > max(settings.review_single_max_minutes, settings.single_safe_minutes):
         return _manual(target, tr("Manuell · einzelner Anker zu weit entfernt"))
@@ -427,9 +439,7 @@ def _manual(target: GpsRepairRecord, summary: str) -> GpsSuggestion:
     return GpsSuggestion(target=target, status=GpsSuggestionStatus.MANUAL, summary=summary)
 
 
-def build_gps_suggestions(
-    records: list[GpsRepairRecord], settings: GpsRepairSettings
-) -> list[GpsSuggestion]:
+def build_gps_suggestions(records: list[GpsRepairRecord], settings: GpsRepairSettings) -> list[GpsSuggestion]:
     """Build deterministic suggestions for every record without usable GPS."""
     reliable_anchors = sorted(
         (record for record in records if record.has_gps and record.has_reliable_time),
@@ -441,9 +451,7 @@ def build_gps_suggestions(
     for target in targets:
         if not target.has_reliable_time:
             summary = (
-                tr("Manuell · nur Datumsangabe")
-                if target.date_only
-                else tr("Manuell · keine verlässliche Uhrzeit")
+                tr("Manuell · nur Datumsangabe") if target.date_only else tr("Manuell · keine verlässliche Uhrzeit")
             )
             suggestions.append(_manual(target, summary))
             continue

@@ -85,7 +85,6 @@ class _ApplyOutcome:
     current_size: int | None = None
 
 
-
 def _record_outcome(report: PipelineReport, outcome: _ApplyOutcome) -> None:
     """Merge one apply outcome into the shared report."""
     # The worker owns a deep copy of the plans. Keep that copy pointed at what
@@ -107,7 +106,6 @@ def _record_outcome(report: PipelineReport, outcome: _ApplyOutcome) -> None:
         report.skipped += 1
 
 
-
 def _item_update_from_outcome(run_id: str, outcome: _ApplyOutcome) -> ApplyItemUpdate:
     """Build a GUI-safe per-file update from one apply outcome."""
     return ApplyItemUpdate(
@@ -121,7 +119,6 @@ def _item_update_from_outcome(run_id: str, outcome: _ApplyOutcome) -> ApplyItemU
         original_size=outcome.original_size,
         current_size=outcome.current_size,
     )
-
 
 
 def _emit_item_update(callback: ApplyItemCallback | None, run_id: str, outcome: _ApplyOutcome) -> None:
@@ -157,9 +154,7 @@ class _VideoProgress:
         return f" — ETA {prefix}{minutes}m {seconds}s"
 
 
-def _publish_output(
-    outcome: _ApplyOutcome, output: Path, final_path: Path, original: os.stat_result
-) -> None:
+def _publish_output(outcome: _ApplyOutcome, output: Path, final_path: Path, original: os.stat_result) -> None:
     """Replace our source or publish a new name before removing the source."""
     source = outcome.source
     require_unchanged_source(source, original)
@@ -248,7 +243,9 @@ def _apply_one_plan(
         if settings.metadata.apply_mode == ApplyMode.RENAME_ONLY and final_path == source:
             outcome.skipped = True
             return outcome
-        if final_path.parent != source.parent and not final_path.parent.resolve().is_relative_to(source.parent.resolve()):
+        if final_path.parent != source.parent and not final_path.parent.resolve().is_relative_to(
+            source.parent.resolve()
+        ):
             raise PipelineError(f"Destination is outside the source folder: {final_path}")
         if settings.metadata.apply_mode in {ApplyMode.SAMSUNG_CLEANUP, ApplyMode.GPS_CLEANUP} and final_path != source:
             raise PipelineError(f"Cleanup cannot rename the source: {source}")
@@ -341,8 +338,14 @@ def _image_outcomes(
 
     def process(index: int, plan: MediaPlan) -> _ApplyOutcome:
         return _apply_one_plan(
-            plan, settings, run_id, None, index, total,
-            backup_lock=backup_lock, cancel_callback=cancel_callback,
+            plan,
+            settings,
+            run_id,
+            None,
+            index,
+            total,
+            backup_lock=backup_lock,
+            cancel_callback=cancel_callback,
         )
 
     if workers == 1:
@@ -417,7 +420,10 @@ def apply_plans(
         for completed, outcome in enumerate(outcomes, start=1):
             record(outcome)
             emit(
-                callback, Phase.IMAGE_CONVERSION, completed, len(image_plans),
+                callback,
+                Phase.IMAGE_CONVERSION,
+                completed,
+                len(image_plans),
                 tr("Bilder werden verarbeitet ({done}/{total}): {name}").format(
                     done=completed, total=len(image_plans), name=outcome.source.name
                 ),
@@ -435,7 +441,13 @@ def apply_plans(
         for index, plan in enumerate(video_plans, start=1):
             raise_if_cancelled(cancel_callback)
             outcome = _apply_one_plan(
-                plan, settings, run_id, callback, index, len(video_plans), video_state,
+                plan,
+                settings,
+                run_id,
+                callback,
+                index,
+                len(video_plans),
+                video_state,
                 cancel_callback=cancel_callback,
             )
             # A rejected encode has also consumed its share of the run.
@@ -468,7 +480,9 @@ def apply_plans(
                     )
                 before_manifest_path = manifest_dir / f"{run_id}_before.json"
                 after_manifest_path = manifest_dir / f"{run_id}_after.json"
-                LOGGER.info("Writing post-apply before/after manifests: %s / %s", before_manifest_path, after_manifest_path)
+                LOGGER.info(
+                    "Writing post-apply before/after manifests: %s / %s", before_manifest_path, after_manifest_path
+                )
                 write_before_after_manifests(
                     before_manifest_path,
                     after_manifest_path,
@@ -588,7 +602,6 @@ def maintain_jpegs(
         _cleanup_empty_generated_dirs(normalized_root, run_id)
 
 
-
 def _preflight_apply_tools(plans: list[MediaPlan], settings: AppSettings) -> None:
     """Validate external tools needed by an apply run."""
     LOGGER.info("Apply preflight started for plans=%s", len(plans))
@@ -599,15 +612,12 @@ def _preflight_apply_tools(plans: list[MediaPlan], settings: AppSettings) -> Non
         return
     action_kinds = {action.kind for plan in plans for action in plan.actions if action.enabled}
     LOGGER.info("Apply preflight action kinds=%s", sorted(action.value for action in action_kinds))
-    if any(
-        plan.analysis.item.kind == MediaKind.VIDEO and plan.final_path is not None for plan in plans
-    ):
+    if any(plan.analysis.item.kind == MediaKind.VIDEO and plan.final_path is not None for plan in plans):
         _resolve_required_tool("FFmpeg", settings.tools.ffmpeg)
         _resolve_required_tool("FFprobe", settings.tools.ffprobe)
     if ActionKind.IMAGE_CONVERT in action_kinds:
         _resolve_required_tool("XnConvert/NConvert", settings.tools.xnconvert)
     LOGGER.info("Apply preflight completed")
-
 
 
 def _produce_output(
@@ -632,6 +642,7 @@ def _produce_output(
         return temp_target
     if ActionKind.VIDEO_TRANSCODE in action_kinds:
         LOGGER.info("Producing video output source=%s target=%s", source, temp_target)
+
         def _video_progress(current_sec: float, total_sec: float, speed: str) -> None:
             fraction = min(1.0, max(0.0, current_sec / total_sec)) if total_sec > 0 else 0.0
             eta = ""
@@ -643,7 +654,10 @@ def _produce_output(
                 overall = (index - 1 + fraction) / total
             speed_text = f" @ {speed}" if speed else ""
             emit(
-                callback, Phase.VIDEO_TRANSCODE, int(overall * 100), 100,
+                callback,
+                Phase.VIDEO_TRANSCODE,
+                int(overall * 100),
+                100,
                 f"Video {index}/{total}: {source.name} {int(fraction * 100)}%{speed_text}{eta}",
             )
 
@@ -666,8 +680,13 @@ def _produce_output(
             audio_desc,
         )
         transcode_video(
-            source, temp_target, crf, settings, downscale,
-            _video_progress if callback else None, max_fps=fps_limit,
+            source,
+            temp_target,
+            crf,
+            settings,
+            downscale,
+            _video_progress if callback else None,
+            max_fps=fps_limit,
         )
         if not temp_target.exists():
             raise PipelineError(f"FFmpeg did not create expected file: {temp_target}")
@@ -678,12 +697,15 @@ def _produce_output(
         if not settings.videos.replace_if_larger and target_size > source_size and not is_small:
             raise VideoNotSmallerError("Encoded video is larger than the source; original kept.")
         if target_size > source_size and is_small:
-            LOGGER.info("Output larger than source but below threshold (%s MB < %s MB), keeping output", source_size // (1024*1024), settings.videos.always_replace_below_mb)
+            LOGGER.info(
+                "Output larger than source but below threshold (%s MB < %s MB), keeping output",
+                source_size // (1024 * 1024),
+                settings.videos.always_replace_below_mb,
+            )
         LOGGER.info("Video output created target=%s size=%s", temp_target, target_size)
         return temp_target
     LOGGER.info("No conversion/transcode needed, using source as output: %s", source)
     return source
-
 
 
 def _backup_source(source: Path, root: Path, backup: Path) -> Path:
@@ -702,4 +724,3 @@ def _backup_source(source: Path, root: Path, backup: Path) -> Path:
     LOGGER.info("Backing up source %s -> %s", source, target)
     copy_no_replace(source, target)
     return target
-

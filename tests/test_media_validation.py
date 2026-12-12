@@ -30,11 +30,17 @@ class ImageValidationTests(unittest.TestCase):
                     candidate.write_bytes(b"" if invalid == "empty" else original[:-20])
                 settings = AppSettings(skip_backup=True)
                 item = MediaItem(source, root, MediaKind.IMAGE)
-                result = analyze_item(item, RawMetadata(str(source), {"ExifIFD:DateTimeOriginal": "2024:07:12 14:15:16"}), settings.metadata)
+                result = analyze_item(
+                    item,
+                    RawMetadata(str(source), {"ExifIFD:DateTimeOriginal": "2024:07:12 14:15:16"}),
+                    settings.metadata,
+                )
                 plan = build_plans([result], settings)[0]
-                with patch("vmp.pipeline.apply._produce_output", return_value=candidate), patch(
-                    "vmp.pipeline.apply.copy_all_metadata"
-                ), patch("vmp.pipeline.apply.write_metadata"):
+                with (
+                    patch("vmp.pipeline.apply._produce_output", return_value=candidate),
+                    patch("vmp.pipeline.apply.copy_all_metadata"),
+                    patch("vmp.pipeline.apply.write_metadata"),
+                ):
                     outcome = _apply_one_plan(plan, settings, "test", None, 1, 1)
                 self.assertFalse(outcome.changed)
                 self.assertTrue(outcome.errors)
@@ -61,7 +67,10 @@ class ImageValidationTests(unittest.TestCase):
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_bytes(b"broken JPEG")
 
-            with patch("vmp.pipeline.apply._resolve_required_tool"), patch("vmp.pipeline.apply.maintain_jpeg", side_effect=broken_fix):
+            with (
+                patch("vmp.pipeline.apply._resolve_required_tool"),
+                patch("vmp.pipeline.apply.maintain_jpeg", side_effect=broken_fix),
+            ):
                 report = maintain_jpegs(root, AppSettings(skip_backup=True))
             self.assertEqual(report.changed, 0)
             self.assertEqual(len(report.errors), 1)
@@ -83,9 +92,10 @@ class VideoValidationTests(unittest.TestCase):
             source, target = Path(tmp) / "source.mov", Path(tmp) / "target.mp4"
             source.write_bytes(b"original")
             target.write_bytes(b"encoded")
-            with patch("vmp.tools.validation.probe_video", side_effect=[before, after]), patch(
-                "vmp.tools.validation.run_process", side_effect=decode_error
-            ) as decode:
+            with (
+                patch("vmp.tools.validation.probe_video", side_effect=[before, after]),
+                patch("vmp.tools.validation.run_process", side_effect=decode_error) as decode,
+            ):
                 validate_media_output(source, target, AppSettings(), MediaKind.VIDEO)
             return decode.call_args.args[0]
 

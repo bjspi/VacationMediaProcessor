@@ -109,9 +109,7 @@ class LassoDialog(QDialog):
         # Give the dialog the minimize/maximize window buttons (a plain QDialog
         # only gets a close button on Windows).
         self.setWindowFlags(
-            self.windowFlags()
-            | Qt.WindowType.WindowMinimizeButtonHint
-            | Qt.WindowType.WindowMaximizeButtonHint
+            self.windowFlags() | Qt.WindowType.WindowMinimizeButtonHint | Qt.WindowType.WindowMaximizeButtonHint
         )
         self.resize(1180, 760)
         self.setModal(True)
@@ -212,9 +210,7 @@ class LassoDialog(QDialog):
             self.map_provider_combo.setEnabled(True)
         else:
             self.map_provider_combo.setEnabled(False)
-            LOGGER.warning(
-                "Lasso map: load FAILED — check internet access to unpkg.com/tile.openstreetmap.org"
-            )
+            LOGGER.warning("Lasso map: load FAILED — check internet access to unpkg.com/tile.openstreetmap.org")
 
     def _prefill_dates(self) -> None:
         from PyQt6.QtCore import QDate
@@ -365,9 +361,12 @@ class LassoDialog(QDialog):
             self.window_label.setText("")
 
         LOGGER.info(
-            "Lasso selection: %s included = %s mit GPS (Fläche) + %s ohne GPS (Zeitraum); "
-            "Zeitfenster=%s; ungeklärt=%s",
-            len(selection.included), with_gps, without_gps, window_str, len(selection.unplaceable),
+            "Lasso selection: %s included = %s mit GPS (Fläche) + %s ohne GPS (Zeitraum); Zeitfenster=%s; ungeklärt=%s",
+            len(selection.included),
+            with_gps,
+            without_gps,
+            window_str,
+            len(selection.unplaceable),
         )
 
         self._suggest_name(selection)
@@ -405,9 +404,7 @@ class LassoDialog(QDialog):
             return
         lat, lon, year = self._pending_geocode
         token = self._thumb_token
-        threading.Thread(
-            target=self._geocode_worker, args=(lat, lon, year, token), daemon=True
-        ).start()
+        threading.Thread(target=self._geocode_worker, args=(lat, lon, year, token), daemon=True).start()
 
     def _geocode_worker(self, lat: float, lon: float, year: int | None, token: int) -> None:
         place = reverse_geocode_place(lat, lon)
@@ -481,7 +478,9 @@ class LassoDialog(QDialog):
         self._transfer_worker.moveToThread(self._transfer_thread)
         self._transfer_thread.started.connect(self._transfer_worker.run)
         self._transfer_worker.progressed.connect(
-            lambda done, total: self.count_label.setText(tr("Übertrage {done} / {total} …").format(done=done, total=total))
+            lambda done, total: self.count_label.setText(
+                tr("Übertrage {done} / {total} …").format(done=done, total=total)
+            )
         )
         self._transfer_worker.finished.connect(
             lambda moved, errors: self._on_transfer_finished(moved, errors, target_dir, copy)

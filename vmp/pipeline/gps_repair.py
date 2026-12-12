@@ -102,7 +102,9 @@ def _write_verified_copy(
     target = assignment.target
     path = target.path
     # Keep the filename for timestamp inference and stage on the same filesystem.
-    with TemporaryDirectory(dir=path.parent, prefix="_VacationMediaProcessor_GPS_", ignore_cleanup_errors=True) as folder:
+    with TemporaryDirectory(
+        dir=path.parent, prefix="_VacationMediaProcessor_GPS_", ignore_cleanup_errors=True
+    ) as folder:
         staged = Path(folder) / path.name
         shutil.copy2(path, staged)
         raise_if_cancelled(cancel_callback)
@@ -114,7 +116,11 @@ def _write_verified_copy(
         _restore_file_times(staged, original)
         readback = _read_one(MediaItem(staged, staged.parent, target.kind), settings)
         coords = gps_coordinates(readback.tags) if readback else None
-        if readback is None or coords is None or haversine_km(coords, (assignment.lat, assignment.lon)) * 1000 > READBACK_TOLERANCE_METRES:
+        if (
+            readback is None
+            or coords is None
+            or haversine_km(coords, (assignment.lat, assignment.lon)) * 1000 > READBACK_TOLERANCE_METRES
+        ):
             raise RuntimeError("GPS-Readback stimmt nicht mit der gewünschten Position überein.")
         require_unchanged_source(path, original)
         raise_if_cancelled(cancel_callback)

@@ -18,7 +18,6 @@ from .worker import THUMB_SIZE
 LOGGER = logging.getLogger("vmp.gui.pairs.row")
 
 
-
 class _ClickableThumb(QLabel):
     """Thumbnail label: a click opens the side-by-side viewer."""
 
@@ -32,7 +31,6 @@ class _ClickableThumb(QLabel):
         if event.button() == Qt.MouseButton.LeftButton and self._on_click is not None:
             self._on_click()
         super().mouseReleaseEvent(event)
-
 
 
 class _LinkLabel(QLabel):
@@ -49,7 +47,6 @@ class _LinkLabel(QLabel):
         if event.button() == Qt.MouseButton.LeftButton:
             open_in_default_app(self._path)
         super().mouseReleaseEvent(event)
-
 
 
 class PairRow(QFrame):
@@ -94,7 +91,9 @@ class PairRow(QFrame):
         badge = tr("CROP (Ausschnitt)") if pair.is_crop else "PORTRAIT / BLUR"
         badge_color = "#16a34a" if pair.is_crop else "#d97706"
         self.badge = QLabel(badge)
-        self.badge.setStyleSheet(f"color:#fff; background:{badge_color}; padding:2px 8px; border-radius:8px; font-weight:700;")
+        self.badge.setStyleSheet(
+            f"color:#fff; background:{badge_color}; padding:2px 8px; border-radius:8px; font-weight:700;"
+        )
         self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.dims = QLabel(self._dims_text())
         self.status = QLabel(tr("prüfe…") if pair.is_crop else tr("anderer Look – kein Ausschnitt"))
@@ -172,8 +171,11 @@ class PairRow(QFrame):
         if self._big_img is not None and not self._big_img.isNull():
             w, h = self._big_img.width(), self._big_img.height()
             if w > 0 and h > 0:
-                box = (THUMB_SIZE, max(1, round(THUMB_SIZE * h / w))) if w >= h \
+                box = (
+                    (THUMB_SIZE, max(1, round(THUMB_SIZE * h / w)))
+                    if w >= h
                     else (max(1, round(THUMB_SIZE * w / h)), THUMB_SIZE)
+                )
                 if box != self._box:
                     self._box = box
                     self.big_thumb.setFixedSize(*box)
@@ -267,5 +269,3 @@ class PairRow(QFrame):
         else:
             self.keep_original.setChecked(True)
             self.keep_edited.setChecked(True)
-
-

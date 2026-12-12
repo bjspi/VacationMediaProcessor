@@ -59,9 +59,7 @@ class PairCleanupDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(tr("iPhone-Paare aufräumen (IMG / IMG_E)"))
         self.setWindowFlags(
-            self.windowFlags()
-            | Qt.WindowType.WindowMinimizeButtonHint
-            | Qt.WindowType.WindowMaximizeButtonHint
+            self.windowFlags() | Qt.WindowType.WindowMinimizeButtonHint | Qt.WindowType.WindowMaximizeButtonHint
         )
         self.resize(1100, 780)
         self.setModal(True)
@@ -203,7 +201,7 @@ class PairCleanupDialog(QDialog):
                 rel = path.resolve().relative_to(self._root.resolve())
                 dest_dir = self._root / BACKUP_DIR_NAME / rel.parent
             except (ValueError, OSError):
-                dest_dir = (self._root / BACKUP_DIR_NAME)
+                dest_dir = self._root / BACKUP_DIR_NAME
         else:
             dest_dir = path.parent / BACKUP_DIR_NAME
         dest_dir.mkdir(parents=True, exist_ok=True)

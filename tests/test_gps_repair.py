@@ -128,12 +128,14 @@ class GpsSuggestionTests(unittest.TestCase):
 
 class GpsMetadataTests(unittest.TestCase):
     def test_unsigned_exiftool_dms_uses_separate_hemisphere_tags(self) -> None:
-        coords = gps_coordinates({
-            "GPS:GPSLatitude": "33 deg 51' 32.40\"",
-            "GPS:GPSLatitudeRef": "South",
-            "GPS:GPSLongitude": "71 deg 12' 36.00\"",
-            "GPS:GPSLongitudeRef": "West",
-        })
+        coords = gps_coordinates(
+            {
+                "GPS:GPSLatitude": "33 deg 51' 32.40\"",
+                "GPS:GPSLatitudeRef": "South",
+                "GPS:GPSLongitude": "71 deg 12' 36.00\"",
+                "GPS:GPSLongitudeRef": "West",
+            }
+        )
         self.assertAlmostEqual(coords[0], -33.859)
         self.assertAlmostEqual(coords[1], -71.21)
 
@@ -175,13 +177,14 @@ class GpsMetadataTests(unittest.TestCase):
             target = GpsRepairRecord(path, root, MediaKind.IMAGE, BASE, Confidence.HIGH, False)
             assignment = GpsAssignment(target, 52.52, 13.405, GpsSuggestionMethod.MANUAL)
             empty = RawMetadata(str(path), {})
-            with patch("vmp.pipeline.gps_repair._read_one", return_value=empty), patch(
-                "vmp.pipeline.gps_repair.run_process",
-                return_value=exiftool_result(REFUSED_STDOUT),
+            with (
+                patch("vmp.pipeline.gps_repair._read_one", return_value=empty),
+                patch(
+                    "vmp.pipeline.gps_repair.run_process",
+                    return_value=exiftool_result(REFUSED_STDOUT),
+                ),
             ):
-                report = apply_gps_assignments(
-                    [assignment], _settings_from_payload({}), create_backups=False
-                )
+                report = apply_gps_assignments([assignment], _settings_from_payload({}), create_backups=False)
         self.assertEqual(report.changed, 0)
         self.assertEqual(report.failed, 1)
         self.assertIn("0 image files updated", report.entries[0].error)
@@ -203,12 +206,11 @@ class GpsMetadataTests(unittest.TestCase):
             path.write_bytes(b"image")
             target = GpsRepairRecord(path, root, MediaKind.IMAGE, BASE, Confidence.HIGH, False)
             assignment = GpsAssignment(target, 48.0, 200.0, GpsSuggestionMethod.MANUAL)
-            with patch("vmp.pipeline.gps_repair._read_one") as read_one, patch(
-                "vmp.pipeline.gps_repair.run_process"
-            ) as process:
-                report = apply_gps_assignments(
-                    [assignment], _settings_from_payload({}), create_backups=False
-                )
+            with (
+                patch("vmp.pipeline.gps_repair._read_one") as read_one,
+                patch("vmp.pipeline.gps_repair.run_process") as process,
+            ):
+                report = apply_gps_assignments([assignment], _settings_from_payload({}), create_backups=False)
         self.assertEqual(report.failed, 1)
         self.assertIn("Ungültige Zielkoordinate", report.entries[0].error)
         process.assert_not_called()
@@ -249,8 +251,9 @@ class GpsMetadataTests(unittest.TestCase):
                 str(path),
                 {"GPS:GPSLatitude": "52.52", "GPS:GPSLongitude": "13.405"},
             )
-            with patch("vmp.pipeline.gps_repair._read_one", side_effect=[before, after]), patch(
-                "vmp.pipeline.gps_repair.run_process", return_value=exiftool_result()
+            with (
+                patch("vmp.pipeline.gps_repair._read_one", side_effect=[before, after]),
+                patch("vmp.pipeline.gps_repair.run_process", return_value=exiftool_result()),
             ):
                 report = apply_gps_assignments(
                     [assignment],
@@ -276,11 +279,14 @@ class GpsMetadataTests(unittest.TestCase):
                     Path(args[-1]).write_bytes(b"unverified")
                     return exiftool_result()
 
-                with patch("vmp.pipeline.gps_repair._read_one", return_value=empty), patch(
-                    "vmp.pipeline.gps_repair.run_process", side_effect=partial_write
-                ) as writer:
+                with (
+                    patch("vmp.pipeline.gps_repair._read_one", return_value=empty),
+                    patch("vmp.pipeline.gps_repair.run_process", side_effect=partial_write) as writer,
+                ):
                     report = apply_gps_assignments(
-                        [assignment], _settings_from_payload({}), create_backups=False,
+                        [assignment],
+                        _settings_from_payload({}),
+                        create_backups=False,
                         cancel_callback=lambda cancel=cancel, writer=writer: cancel and writer.called,
                     )
                 self.assertEqual(report.cancelled, cancel)
@@ -293,19 +299,14 @@ class GpsMetadataTests(unittest.TestCase):
             root = Path(tmp)
             path = root / "photo.png"
             path.write_bytes(b"image")
-            target = GpsRepairRecord(
-                path, root, MediaKind.IMAGE, BASE, Confidence.HIGH, False
-            )
+            target = GpsRepairRecord(path, root, MediaKind.IMAGE, BASE, Confidence.HIGH, False)
             assignment = GpsAssignment(target, 1.0, 2.0, GpsSuggestionMethod.MANUAL)
-            current = RawMetadata(
-                str(path), {"GPS:GPSLatitude": "52", "GPS:GPSLongitude": "13"}
-            )
-            with patch("vmp.pipeline.gps_repair._read_one", return_value=current), patch(
-                "vmp.pipeline.gps_repair.run_process", return_value=exiftool_result()
-            ) as process:
-                report = apply_gps_assignments(
-                    [assignment], _settings_from_payload({}), create_backups=False
-                )
+            current = RawMetadata(str(path), {"GPS:GPSLatitude": "52", "GPS:GPSLongitude": "13"})
+            with (
+                patch("vmp.pipeline.gps_repair._read_one", return_value=current),
+                patch("vmp.pipeline.gps_repair.run_process", return_value=exiftool_result()) as process,
+            ):
+                report = apply_gps_assignments([assignment], _settings_from_payload({}), create_backups=False)
             self.assertEqual(report.changed, 0)
             self.assertEqual(report.failed, 0)
             self.assertTrue(report.entries[0].skipped)
@@ -332,13 +333,14 @@ class GpsMetadataTests(unittest.TestCase):
                 str(paths[1]),
                 {"GPS:GPSLatitude": "52.52", "GPS:GPSLongitude": "13.405"},
             )
-            with patch(
-                "vmp.pipeline.gps_repair._read_one",
-                side_effect=[RuntimeError("broken"), before, after],
-            ), patch("vmp.pipeline.gps_repair.run_process", return_value=exiftool_result()):
-                report = apply_gps_assignments(
-                    assignments, _settings_from_payload({}), create_backups=False
-                )
+            with (
+                patch(
+                    "vmp.pipeline.gps_repair._read_one",
+                    side_effect=[RuntimeError("broken"), before, after],
+                ),
+                patch("vmp.pipeline.gps_repair.run_process", return_value=exiftool_result()),
+            ):
+                report = apply_gps_assignments(assignments, _settings_from_payload({}), create_backups=False)
             self.assertEqual(report.changed, 1)
             self.assertEqual(report.failed, 1)
             self.assertEqual(len(report.entries), 2)
@@ -466,9 +468,7 @@ class GpsRepairDialogTests(unittest.TestCase):
                     str(path),
                     {"GPS:GPSLatitude": "52.001", "GPS:GPSLongitude": "13.001"},
                 )
-                entries.append(
-                    GpsRepairEntryResult(assignment=assignment, success=True, readback=readback)
-                )
+                entries.append(GpsRepairEntryResult(assignment=assignment, success=True, readback=readback))
             report = GpsRepairReport(run_id="run", entries=entries)
 
             with patch.object(QMessageBox, "exec", return_value=QMessageBox.StandardButton.Ok):

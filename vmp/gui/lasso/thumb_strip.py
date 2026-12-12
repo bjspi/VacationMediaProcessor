@@ -25,7 +25,6 @@ class ThumbDelegate(QStyledItemDelegate):
         painter.restore()
 
 
-
 class ThumbStrip(QListWidget):
     """Icon strip with paint-style check toggling.
 
@@ -47,11 +46,7 @@ class ThumbStrip(QListWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             item = self.itemAt(event.position().toPoint())
             if self._checkable(item):
-                new = (
-                    Qt.CheckState.Unchecked
-                    if item.checkState() == Qt.CheckState.Checked
-                    else Qt.CheckState.Checked
-                )
+                new = Qt.CheckState.Unchecked if item.checkState() == Qt.CheckState.Checked else Qt.CheckState.Checked
                 item.setCheckState(new)
                 self._paint_state = new
                 self._painted = {id(item)}
@@ -76,5 +71,3 @@ class ThumbStrip(QListWidget):
             event.accept()
             return
         super().mouseReleaseEvent(event)
-
-

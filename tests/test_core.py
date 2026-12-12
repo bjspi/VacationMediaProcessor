@@ -587,19 +587,27 @@ class ScanPipelineTests(unittest.TestCase):
         for workers in (1, 3):
             settings = AppSettings(exiftool_read_batch_size=2, exiftool_parallel_batches=workers)
             previews = []
-            with self.subTest(workers=workers), patch("vmp.pipeline.scan._resolve_required_tool"), patch(
-                "vmp.pipeline.scan.read_metadata_batch", side_effect=read
+            with (
+                self.subTest(workers=workers),
+                patch("vmp.pipeline.scan._resolve_required_tool"),
+                patch("vmp.pipeline.scan.read_metadata_batch", side_effect=read),
             ):
                 results, plans = scan_items_and_plan(
                     items, settings, results_callback=lambda _, batch, previews=previews: previews.append(batch)
                 )
                 self.assertEqual([r.item for r in results], items)
                 self.assertEqual([len(batch) for batch in previews], [2, 4, 5])
-                self.assertTrue(all(batch == plans[:len(batch)] for batch in previews))
-                self.assertEqual([p.final_path.name for p in plans], [
-                    "img0.jpg", "20240101_120000.jpg", "20240101_120000-2.jpg",
-                    "20240101_120000-3.jpg", "20240101_120000-4.jpg",
-                ])
+                self.assertTrue(all(batch == plans[: len(batch)] for batch in previews))
+                self.assertEqual(
+                    [p.final_path.name for p in plans],
+                    [
+                        "img0.jpg",
+                        "20240101_120000.jpg",
+                        "20240101_120000-2.jpg",
+                        "20240101_120000-3.jpg",
+                        "20240101_120000-4.jpg",
+                    ],
+                )
                 settings.metadata.apply_mode = ApplyMode.RENAME_ONLY
                 _, renames = scan_items_and_plan(items, settings)
                 self.assertEqual(renames[1].final_path, plans[1].final_path)
@@ -633,9 +641,7 @@ class ProbeFieldCarryOverTests(unittest.TestCase):
 
     def test_freshly_analyzed_values_win_over_the_previous_ones(self) -> None:
         previous = self._result(width=1920, height=1080, codec="h264", fps=30.0)
-        refreshed = carry_over_probe_fields(
-            self._result(width=3840, height=2160, codec="hevc"), previous
-        )
+        refreshed = carry_over_probe_fields(self._result(width=3840, height=2160, codec="hevc"), previous)
 
         self.assertEqual((refreshed.width, refreshed.height, refreshed.codec), (3840, 2160, "hevc"))
         # analyze_item never derives fps, so it always comes from the scan.
@@ -663,9 +669,12 @@ class SettingsPersistenceTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            with patch("vmp.core.settings.settings_path", return_value=settings_file), patch(
-                "vmp.core.settings.fallback_settings_path",
-                return_value=root / "fallback.json",
+            with (
+                patch("vmp.core.settings.settings_path", return_value=settings_file),
+                patch(
+                    "vmp.core.settings.fallback_settings_path",
+                    return_value=root / "fallback.json",
+                ),
             ):
                 settings = load_settings()
         self.assertFalse(settings.skip_backup)
@@ -685,12 +694,16 @@ class SettingsPersistenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             settings_file = root / "settings.json"
-            with patch("vmp.core.settings.settings_dir", return_value=root), patch(
-                "vmp.core.settings.settings_path",
-                return_value=settings_file,
-            ), patch(
-                "vmp.core.settings.fallback_settings_path",
-                return_value=root / "fallback.json",
+            with (
+                patch("vmp.core.settings.settings_dir", return_value=root),
+                patch(
+                    "vmp.core.settings.settings_path",
+                    return_value=settings_file,
+                ),
+                patch(
+                    "vmp.core.settings.fallback_settings_path",
+                    return_value=root / "fallback.json",
+                ),
             ):
                 original = AppSettings(skip_backup=True, table_font_size=13)
                 save_settings(original)
@@ -703,12 +716,16 @@ class SettingsPersistenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             settings_file = root / "settings.json"
-            with patch("vmp.core.settings.settings_dir", return_value=root), patch(
-                "vmp.core.settings.settings_path",
-                return_value=settings_file,
-            ), patch(
-                "vmp.core.settings.fallback_settings_path",
-                return_value=root / "fallback.json",
+            with (
+                patch("vmp.core.settings.settings_dir", return_value=root),
+                patch(
+                    "vmp.core.settings.settings_path",
+                    return_value=settings_file,
+                ),
+                patch(
+                    "vmp.core.settings.fallback_settings_path",
+                    return_value=root / "fallback.json",
+                ),
             ):
                 original = AppSettings(
                     skip_backup=False,
@@ -735,12 +752,16 @@ class SettingsPersistenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             settings_file = root / "settings.json"
-            with patch("vmp.core.settings.settings_dir", return_value=root), patch(
-                "vmp.core.settings.settings_path",
-                return_value=settings_file,
-            ), patch(
-                "vmp.core.settings.fallback_settings_path",
-                return_value=root / "fallback.json",
+            with (
+                patch("vmp.core.settings.settings_dir", return_value=root),
+                patch(
+                    "vmp.core.settings.settings_path",
+                    return_value=settings_file,
+                ),
+                patch(
+                    "vmp.core.settings.fallback_settings_path",
+                    return_value=root / "fallback.json",
+                ),
             ):
                 original = AppSettings()
                 original.lasso_load_target_after_move = True
@@ -780,9 +801,12 @@ class SettingsPersistenceTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            with patch("vmp.core.settings.settings_path", return_value=settings_file), patch(
-                "vmp.core.settings.fallback_settings_path",
-                return_value=root / "fallback.json",
+            with (
+                patch("vmp.core.settings.settings_path", return_value=settings_file),
+                patch(
+                    "vmp.core.settings.fallback_settings_path",
+                    return_value=root / "fallback.json",
+                ),
             ):
                 loaded = load_settings()
 
@@ -821,7 +845,9 @@ class CommandTemplateTests(unittest.TestCase):
             with patch("vmp.core.processes.subprocess.Popen") as popen:
                 popen.return_value.pid = 123
                 popen.return_value.wait.side_effect = subprocess.TimeoutExpired(cmd=str(exe), timeout=2.0)
-                launch_command_template(f'"{exe}" -W "$source" "$target"', source=Path("left.mp4"), target=Path("right.mp4"))
+                launch_command_template(
+                    f'"{exe}" -W "$source" "$target"', source=Path("left.mp4"), target=Path("right.mp4")
+                )
 
         args, kwargs = popen.call_args
         self.assertEqual(Path(args[0][0]).resolve(), exe.resolve())
@@ -877,9 +903,10 @@ class SettingsDialogTests(unittest.TestCase):
             settings = AppSettings()
             settings.diff_tools.video = f'"{tmp}" "$source" "$target"'
             dialog = SettingsDialog(settings)
-            with patch("vmp.gui.settings_dialog.QMessageBox.warning") as warning, patch(
-                "vmp.gui.settings_dialog.save_settings"
-            ) as save_settings_mock:
+            with (
+                patch("vmp.gui.settings_dialog.QMessageBox.warning") as warning,
+                patch("vmp.gui.settings_dialog.save_settings") as save_settings_mock,
+            ):
                 dialog._on_save()
 
         warning.assert_called_once()
@@ -919,10 +946,11 @@ class WindowTestCase(unittest.TestCase):
         app = QApplication.instance() or QApplication([])
         self.assertIsNotNone(app)
         self._app = app
-        with patch("vmp.gui.main.window.load_settings", return_value=settings or AppSettings()), patch(
-            "vmp.gui.main.window.configure_logging", return_value=Path("log.txt")
-        ), patch("vmp.gui.main.window.setup_gui_logging"), patch(
-            "vmp.gui.main.window.resolve_executable", return_value="tool"
+        with (
+            patch("vmp.gui.main.window.load_settings", return_value=settings or AppSettings()),
+            patch("vmp.gui.main.window.configure_logging", return_value=Path("log.txt")),
+            patch("vmp.gui.main.window.setup_gui_logging"),
+            patch("vmp.gui.main.window.resolve_executable", return_value="tool"),
         ):
             return MainWindow()
 
@@ -1099,11 +1127,11 @@ class MainWindowPostApplyTests(WindowTestCase):
         plan = MediaPlan(analysis=result, final_path=path)
         window.results = [result]
         window.table.setRowCount(1)
-        with patch("vmp.gui.main.window.build_plans", return_value=[plan]), patch.object(
-            window, "populate_table"
-        ) as populate_table, patch.object(
-            window, "_refresh_workflow_table_columns"
-        ) as refresh_workflow_columns:
+        with (
+            patch("vmp.gui.main.window.build_plans", return_value=[plan]),
+            patch.object(window, "populate_table") as populate_table,
+            patch.object(window, "_refresh_workflow_table_columns") as refresh_workflow_columns,
+        ):
             window._refresh_plans_from_results()
 
         populate_table.assert_not_called()
@@ -1161,13 +1189,13 @@ class MainWindowPostApplyTests(WindowTestCase):
             def install_current_plan() -> None:
                 window.plans = [current]
 
-            with patch.object(
-                window, "_refresh_plans_from_results", side_effect=install_current_plan
-            ) as refresh, patch.object(
-                window, "_start_worker"
-            ) as start_worker, patch(
-                "vmp.gui.main.apply_flow.QMessageBox.question",
-                return_value=QMessageBox.StandardButton.Yes,
+            with (
+                patch.object(window, "_refresh_plans_from_results", side_effect=install_current_plan) as refresh,
+                patch.object(window, "_start_worker") as start_worker,
+                patch(
+                    "vmp.gui.main.apply_flow.QMessageBox.question",
+                    return_value=QMessageBox.StandardButton.Yes,
+                ),
             ):
                 window.run_plans([stale], "Apply?")
 
@@ -1342,9 +1370,10 @@ class MainWindowPostApplyTests(WindowTestCase):
             settings = AppSettings()
             settings.diff_tools.text = '"textdiff.exe" "$source" "$target"'
             window = self._window(settings)
-            with patch("vmp.gui.main.diff_actions.run_process") as run_process, patch(
-                "vmp.gui.main.diff_actions.launch_command_template"
-            ) as launch_command_template:
+            with (
+                patch("vmp.gui.main.diff_actions.run_process") as run_process,
+                patch("vmp.gui.main.diff_actions.launch_command_template") as launch_command_template,
+            ):
                 run_process.return_value.stdout = '[{"ZZZ:LastTag":"last","AAA:FirstTag":"first","SourceFile":"clip"}]'
                 plan = MediaPlan(
                     analysis=AnalysisResult(
@@ -1494,19 +1523,17 @@ class ApplyParallelismTests(unittest.TestCase):
                 call_order.append(plan.analysis.item.path.name)
                 return plan.analysis.item.path
 
-            with patch("vmp.pipeline.apply.ThreadPoolExecutor", wraps=ThreadPoolExecutor) as pool, patch(
-                "vmp.pipeline.apply._preflight_apply_tools"
-            ), patch(
-                "vmp.pipeline.apply._produce_output",
-                side_effect=fake_produce_output,
-            ), patch(
-                "vmp.pipeline.apply.write_metadata"
-            ), patch(
-                "vmp.pipeline.apply.copy_all_metadata"
-            ), patch(
-                "vmp.pipeline.apply._backup_source"
-            ) as backup_source, patch(
-                "vmp.pipeline.apply.write_manifest"
+            with (
+                patch("vmp.pipeline.apply.ThreadPoolExecutor", wraps=ThreadPoolExecutor) as pool,
+                patch("vmp.pipeline.apply._preflight_apply_tools"),
+                patch(
+                    "vmp.pipeline.apply._produce_output",
+                    side_effect=fake_produce_output,
+                ),
+                patch("vmp.pipeline.apply.write_metadata"),
+                patch("vmp.pipeline.apply.copy_all_metadata"),
+                patch("vmp.pipeline.apply._backup_source") as backup_source,
+                patch("vmp.pipeline.apply.write_manifest"),
             ):
                 report = apply_plans(
                     root,
@@ -1520,7 +1547,9 @@ class ApplyParallelismTests(unittest.TestCase):
         self.assertCountEqual(call_order[:2], ["img1.jpg", "img2.jpg"])
         self.assertEqual(call_order[2:], ["clip.mp4"])
         self.assertEqual(report.changed, 3)
-        self.assertCountEqual([update.source_path.name for update in item_updates], ["img1.jpg", "img2.jpg", "clip.mp4"])
+        self.assertCountEqual(
+            [update.source_path.name for update in item_updates], ["img1.jpg", "img2.jpg", "clip.mp4"]
+        )
         self.assertTrue(all(update.changed for update in item_updates))
         backup_source.assert_not_called()
         self.assertNotIn("video_transcode", [event.phase.value for event in progress_events])
@@ -1539,7 +1568,9 @@ class ApplyParallelismTests(unittest.TestCase):
             settings.videos.always_replace_below_mb = 0
             events = []
 
-            def encode(source: Path, target: Path, _crf: int, _settings: AppSettings, _size, progress, **kwargs) -> None:
+            def encode(
+                source: Path, target: Path, _crf: int, _settings: AppSettings, _size, progress, **kwargs
+            ) -> None:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(b"large" * 100 if source.stem == "large" else b"output")
                 seconds = 20 if source.stem == "large" else 10
@@ -1548,11 +1579,13 @@ class ApplyParallelismTests(unittest.TestCase):
                     raise RuntimeError("interrupted encoder")
                 progress(seconds, seconds, "1.0x")
 
-            with patch("vmp.pipeline.apply._preflight_apply_tools"), patch(
-                "vmp.pipeline.apply.video_duration", side_effect=[20, 10, 10]
-            ), patch("vmp.pipeline.apply.transcode_video", side_effect=encode), patch(
-                "vmp.pipeline.apply.copy_all_metadata"
-            ), patch("vmp.pipeline.apply.write_metadata"):
+            with (
+                patch("vmp.pipeline.apply._preflight_apply_tools"),
+                patch("vmp.pipeline.apply.video_duration", side_effect=[20, 10, 10]),
+                patch("vmp.pipeline.apply.transcode_video", side_effect=encode),
+                patch("vmp.pipeline.apply.copy_all_metadata"),
+                patch("vmp.pipeline.apply.write_metadata"),
+            ):
                 report = apply_plans(root, plans, settings, callback=events.append)
 
             self.assertEqual((report.changed, report.skipped), (1, 2))
@@ -1580,19 +1613,17 @@ class ApplyParallelismTests(unittest.TestCase):
                 call_order.append(plan.analysis.item.path.name)
                 return plan.analysis.item.path
 
-            with patch("vmp.pipeline.apply.ThreadPoolExecutor") as executor_mock, patch(
-                "vmp.pipeline.apply._preflight_apply_tools"
-            ), patch(
-                "vmp.pipeline.apply._produce_output",
-                side_effect=fake_produce_output,
-            ), patch(
-                "vmp.pipeline.apply.write_metadata"
-            ), patch(
-                "vmp.pipeline.apply.copy_all_metadata"
-            ), patch(
-                "vmp.pipeline.apply._backup_source"
-            ) as backup_source, patch(
-                "vmp.pipeline.apply.write_manifest"
+            with (
+                patch("vmp.pipeline.apply.ThreadPoolExecutor") as executor_mock,
+                patch("vmp.pipeline.apply._preflight_apply_tools"),
+                patch(
+                    "vmp.pipeline.apply._produce_output",
+                    side_effect=fake_produce_output,
+                ),
+                patch("vmp.pipeline.apply.write_metadata"),
+                patch("vmp.pipeline.apply.copy_all_metadata"),
+                patch("vmp.pipeline.apply._backup_source") as backup_source,
+                patch("vmp.pipeline.apply.write_manifest"),
             ):
                 report = apply_plans(root, [image_one, image_two], settings)
 
@@ -1607,7 +1638,9 @@ class ApplyParallelismTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             plan = self._make_plan(Path(tmp), "photo.jpg", MediaKind.IMAGE)
             source = plan.analysis.item.path
-            with patch("vmp.pipeline.apply.write_metadata", side_effect=lambda *_: source.write_bytes(b"external edit")):
+            with patch(
+                "vmp.pipeline.apply.write_metadata", side_effect=lambda *_: source.write_bytes(b"external edit")
+            ):
                 outcome = _apply_one_plan(plan, AppSettings(skip_backup=True), "run", None, 1, 1)
             self.assertFalse(outcome.changed)
             self.assertIn("Source changed", outcome.errors[0])
@@ -1627,9 +1660,10 @@ class ApplyParallelismTests(unittest.TestCase):
             plan.final_path = target
             settings = AppSettings(skip_backup=True)
 
-            with patch("vmp.pipeline.apply._produce_output") as produce, patch(
-                "vmp.pipeline.apply.write_metadata"
-            ) as write_metadata:
+            with (
+                patch("vmp.pipeline.apply._produce_output") as produce,
+                patch("vmp.pipeline.apply.write_metadata") as write_metadata,
+            ):
                 outcome = _apply_one_plan(plan, settings, "run", None, 1, 1)
 
             self.assertFalse(outcome.changed)
@@ -1658,12 +1692,11 @@ class ApplyParallelismTests(unittest.TestCase):
                 read_paths.extend(item.path for item in items)
                 return {}
 
-            with patch("vmp.pipeline.apply._preflight_apply_tools"), patch(
-                "vmp.pipeline.apply.write_manifest"
-            ), patch(
-                "vmp.pipeline.apply.write_before_after_manifests"
-            ), patch(
-                "vmp.pipeline.apply.read_metadata_batch", side_effect=capture_readback
+            with (
+                patch("vmp.pipeline.apply._preflight_apply_tools"),
+                patch("vmp.pipeline.apply.write_manifest"),
+                patch("vmp.pipeline.apply.write_before_after_manifests"),
+                patch("vmp.pipeline.apply.read_metadata_batch", side_effect=capture_readback),
             ):
                 report = apply_plans(root, [plan], settings)
 
@@ -1679,11 +1712,11 @@ class ApplyParallelismTests(unittest.TestCase):
             root = Path(tmp)
             plan = self._make_plan(root, "photo.jpg", MediaKind.IMAGE)
             plan.analysis.item.path.write_bytes(b"source")
-            with patch("vmp.pipeline.apply._produce_output") as produce, patch(
-                "vmp.pipeline.apply._backup_source"
-            ) as backup, patch(
-                "vmp.pipeline.apply.write_metadata"
-            ) as write_metadata:
+            with (
+                patch("vmp.pipeline.apply._produce_output") as produce,
+                patch("vmp.pipeline.apply._backup_source") as backup,
+                patch("vmp.pipeline.apply.write_metadata") as write_metadata,
+            ):
                 outcome = _apply_one_plan(
                     plan,
                     AppSettings(),
@@ -1731,19 +1764,20 @@ class ApplyParallelismTests(unittest.TestCase):
             settings.skip_backup = True
             settings.read_after_exif = True
 
-            with patch("vmp.pipeline.apply._preflight_apply_tools"), patch(
-                "vmp.pipeline.apply._produce_output",
-                return_value=image.analysis.item.path,
-            ), patch(
-                "vmp.pipeline.apply.write_metadata"
-            ), patch(
-                "vmp.pipeline.apply.write_manifest"
-            ) as write_manifest, patch(
-                "vmp.pipeline.apply.read_metadata_batch",
-                side_effect=RuntimeError("exiftool readback failed"),
-            ) as read_metadata_batch, patch(
-                "vmp.pipeline.apply.write_before_after_manifests"
-            ) as write_before_after_manifests_mock:
+            with (
+                patch("vmp.pipeline.apply._preflight_apply_tools"),
+                patch(
+                    "vmp.pipeline.apply._produce_output",
+                    return_value=image.analysis.item.path,
+                ),
+                patch("vmp.pipeline.apply.write_metadata"),
+                patch("vmp.pipeline.apply.write_manifest") as write_manifest,
+                patch(
+                    "vmp.pipeline.apply.read_metadata_batch",
+                    side_effect=RuntimeError("exiftool readback failed"),
+                ) as read_metadata_batch,
+                patch("vmp.pipeline.apply.write_before_after_manifests") as write_before_after_manifests_mock,
+            ):
                 report = apply_plans(root, [image], settings)
 
         self.assertEqual(report.changed, 1)
@@ -1799,8 +1833,9 @@ class JpegMaintenanceTests(unittest.TestCase):
                 root = Path(tmp)
                 source = root / "photo.jpg"
                 source.write_bytes(b"original")
-                with patch("vmp.pipeline.apply._resolve_required_tool"), patch(
-                    "vmp.pipeline.apply.maintain_jpeg", side_effect=fix
+                with (
+                    patch("vmp.pipeline.apply._resolve_required_tool"),
+                    patch("vmp.pipeline.apply.maintain_jpeg", side_effect=fix),
                 ):
                     report = maintain_jpegs(root, AppSettings(skip_backup=skip))
                 self.assertEqual(report.changed, 1)
@@ -1848,11 +1883,11 @@ class MetadataFilesystemDateTests(unittest.TestCase):
             settings = AppSettings()
             expected = datetime(2026, 1, 13, 15, 21, 0).timestamp()
 
-            with patch("vmp.tools.run_process"), patch(
-                "vmp.tools.os.utime"
-            ) as utime, patch(
-                "vmp.tools._set_windows_creation_time"
-            ) as set_windows_creation_time:
+            with (
+                patch("vmp.tools.run_process"),
+                patch("vmp.tools.os.utime") as utime,
+                patch("vmp.tools._set_windows_creation_time") as set_windows_creation_time,
+            ):
                 write_metadata(analysis, path, settings)
 
         utime.assert_called_once_with(path, (expected, expected))
@@ -1868,9 +1903,7 @@ class MetadataFilesystemDateTests(unittest.TestCase):
             settings = AppSettings()
             settings.metadata.set_filesystem_dates = False
 
-            with patch("vmp.tools.run_process"), patch(
-                "vmp.tools.os.utime"
-            ) as utime:
+            with patch("vmp.tools.run_process"), patch("vmp.tools.os.utime") as utime:
                 write_metadata(analysis, path, settings)
 
         utime.assert_not_called()
@@ -2196,9 +2229,9 @@ class AudioCopySafetyTests(unittest.TestCase):
         self.assertEqual(self._args_for_codec("pcm_s16le"), ["-c:a", "aac", "-b:a", "160k"])
 
     def test_mixed_tracks_keep_aac_and_convert_pcm(self) -> None:
-        self.assertEqual(self._args_for_codec("aac", "pcm_s16le"), [
-            "-c:a:0", "copy", "-c:a:1", "aac", "-b:a:1", "160k"
-        ])
+        self.assertEqual(
+            self._args_for_codec("aac", "pcm_s16le"), ["-c:a:0", "copy", "-c:a:1", "aac", "-b:a:1", "160k"]
+        )
 
     def test_aac_is_copied(self) -> None:
         self.assertEqual(self._args_for_codec("aac"), ["-c:a", "copy"])
@@ -2229,9 +2262,11 @@ class HeicOrientationGuardTests(unittest.TestCase):
 class ReentrancyGuardTests(WindowTestCase):
     def test_scan_is_blocked_while_work_is_running(self) -> None:
         window = self._window()
-        with patch.object(MainWindow, "_has_running_work", return_value=True), patch(
-            "vmp.gui.main.worker_lifecycle.QThread"
-        ) as thread_cls, patch.object(QMessageBox, "information") as info:
+        with (
+            patch.object(MainWindow, "_has_running_work", return_value=True),
+            patch("vmp.gui.main.worker_lifecycle.QThread") as thread_cls,
+            patch.object(QMessageBox, "information") as info,
+        ):
             window.scan(Path.cwd())
         thread_cls.assert_not_called()
         info.assert_called_once()
@@ -2318,15 +2353,14 @@ class FolderDropTests(WindowTestCase):
             for folder in (existing, *folders):
                 folder.mkdir()
             window.roots = [existing.resolve()]
-            with patch.object(
-                QMessageBox, "question", return_value=QMessageBox.StandardButton.No
-            ) as question, patch.object(window, "_start_dropped_folder_batch") as start_batch:
+            with (
+                patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No) as question,
+                patch.object(window, "_start_dropped_folder_batch") as start_batch,
+            ):
                 window._handle_dropped_folders(folders)
 
         question.assert_called_once()
-        start_batch.assert_called_once_with(
-            [folders[0].resolve(), folders[1].resolve()], replace_existing=False
-        )
+        start_batch.assert_called_once_with([folders[0].resolve(), folders[1].resolve()], replace_existing=False)
 
     def test_drop_during_scan_is_queued_without_starting_a_second_worker(self) -> None:
         window = self._window()
@@ -2337,9 +2371,11 @@ class FolderDropTests(WindowTestCase):
             existing.mkdir()
             dropped.mkdir()
             window.roots = [existing.resolve()]
-            with patch.object(window, "_scan_is_running", return_value=True), patch.object(
-                window, "_has_running_work", return_value=True
-            ), patch.object(window, "_process_pending_folders") as process:
+            with (
+                patch.object(window, "_scan_is_running", return_value=True),
+                patch.object(window, "_has_running_work", return_value=True),
+                patch.object(window, "_process_pending_folders") as process,
+            ):
                 window._handle_dropped_folders([dropped])
 
         self.assertEqual(window._pending_folders, [(dropped.resolve(), False)])

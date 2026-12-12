@@ -62,8 +62,8 @@ class PointInPolygonTests(unittest.TestCase):
 class SelectByPolygonTests(unittest.TestCase):
     def test_anchors_and_time_bridging(self) -> None:
         records = [
-            rec("a_in", 39.5, 3.0, "2024-06-12T10:00:00"),   # anchor (in polygon)
-            rec("b_in", 39.6, 3.1, "2024-06-15T18:00:00"),   # anchor (in polygon)
+            rec("a_in", 39.5, 3.0, "2024-06-12T10:00:00"),  # anchor (in polygon)
+            rec("b_in", 39.6, 3.1, "2024-06-15T18:00:00"),  # anchor (in polygon)
             rec("c_nogps", None, None, "2024-06-13T09:00:00"),  # bridged (in window)
             rec("d_nogps_out", None, None, "2024-07-01T09:00:00"),  # out of window
             rec("e_gps_out", 10.0, 10.0, "2024-06-13T12:00:00"),  # gps elsewhere -> excluded
@@ -359,8 +359,14 @@ class ThumbStripToggleTests(unittest.TestCase):
         from PyQt6.QtGui import QMouseEvent
 
         strip.mousePressEvent(
-            QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(pos), QPointF(pos),
-                        Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+            QMouseEvent(
+                QEvent.Type.MouseButtonPress,
+                QPointF(pos),
+                QPointF(pos),
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
         )
 
     def _move(self, strip, pos) -> None:
@@ -368,8 +374,14 @@ class ThumbStripToggleTests(unittest.TestCase):
         from PyQt6.QtGui import QMouseEvent
 
         strip.mouseMoveEvent(
-            QMouseEvent(QEvent.Type.MouseMove, QPointF(pos), QPointF(pos),
-                        Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+            QMouseEvent(
+                QEvent.Type.MouseMove,
+                QPointF(pos),
+                QPointF(pos),
+                Qt.MouseButton.NoButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
         )
 
     def _release(self, strip, pos) -> None:
@@ -377,8 +389,14 @@ class ThumbStripToggleTests(unittest.TestCase):
         from PyQt6.QtGui import QMouseEvent
 
         strip.mouseReleaseEvent(
-            QMouseEvent(QEvent.Type.MouseButtonRelease, QPointF(pos), QPointF(pos),
-                        Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier)
+            QMouseEvent(
+                QEvent.Type.MouseButtonRelease,
+                QPointF(pos),
+                QPointF(pos),
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
         )
 
     def test_single_click_toggles_item(self) -> None:
@@ -461,9 +479,12 @@ class LassoDialogConstructionTests(unittest.TestCase):
     def test_configured_thumbnail_worker_count_is_forwarded_to_service(self) -> None:
         from unittest.mock import patch
 
-        with patch.object(LassoDialog, "_build_ui"), patch.object(LassoDialog, "_prefill_dates"), patch.object(
-            LassoDialog, "_update_strip"
-        ), patch("vmp.gui.lasso.dialog.ThumbnailService") as thumbnail_service:
+        with (
+            patch.object(LassoDialog, "_build_ui"),
+            patch.object(LassoDialog, "_prefill_dates"),
+            patch.object(LassoDialog, "_update_strip"),
+            patch("vmp.gui.lasso.dialog.ThumbnailService") as thumbnail_service,
+        ):
             LassoDialog(None, [], None, None, thumbnail_workers=7)
 
         self.assertEqual(thumbnail_service.call_args.kwargs["workers"], 7)
@@ -471,8 +492,10 @@ class LassoDialogConstructionTests(unittest.TestCase):
     def test_configured_thumbnail_display_size_is_used(self) -> None:
         from unittest.mock import patch
 
-        with patch.object(LassoDialog, "_build_ui"), patch.object(LassoDialog, "_prefill_dates"), patch.object(
-            LassoDialog, "_update_strip"
+        with (
+            patch.object(LassoDialog, "_build_ui"),
+            patch.object(LassoDialog, "_prefill_dates"),
+            patch.object(LassoDialog, "_update_strip"),
         ):
             dialog = LassoDialog(None, [], None, None, thumbnail_display_size=188)
 

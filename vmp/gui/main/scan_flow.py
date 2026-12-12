@@ -27,7 +27,9 @@ class ScanFlowMixin:
 
     def dropEvent(self, event: QDropEvent) -> None:
         """Open all dropped folders according to the persistent drop behavior."""
-        folders = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile() and url.toLocalFile()]
+        folders = [
+            Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile() and url.toLocalFile()
+        ]
         folders = [path for path in folders if path.is_dir()]
         if not folders:
             QMessageBox.warning(self, "Drop folder", tr("Bitte einen Ordner droppen."))
@@ -40,9 +42,7 @@ class ScanFlowMixin:
 
     def _scan_is_running(self) -> bool:
         """Return whether the occupied worker slot currently belongs to a scan."""
-        return isinstance(self.worker, ScanWorker) and bool(
-            self.worker_thread and self.worker_thread.isRunning()
-        )
+        return isinstance(self.worker, ScanWorker) and bool(self.worker_thread and self.worker_thread.isRunning())
 
     def _ask_drop_action(self, folders: list[Path]) -> str | None:
         """Ask once whether a complete dropped batch should add or replace."""
@@ -94,7 +94,8 @@ class ScanFlowMixin:
         if not scan_running:
             LOGGER.info(
                 "Starting one scan for %s dropped folder(s), action=%s",
-                len(normalized_folders), action,
+                len(normalized_folders),
+                action,
             )
             self._start_dropped_folder_batch(normalized_folders, replace_existing=action == "replace")
             return
@@ -104,8 +105,7 @@ class ScanFlowMixin:
         if action == "replace":
             self._pending_folders.clear()
         self._pending_folders.extend(
-            (folder, action == "replace" and index == 0)
-            for index, folder in enumerate(normalized_folders)
+            (folder, action == "replace" and index == 0) for index, folder in enumerate(normalized_folders)
         )
         LOGGER.info("Queued %s dropped folder(s) behind the running scan", len(normalized_folders))
         self.status_label.setText(
@@ -226,11 +226,7 @@ class ScanFlowMixin:
             LOGGER.exception("Could not discover media for folder batch: %s", roots)
             QMessageBox.critical(self, tr("Dateiliste"), str(exc))
             return
-        seen_paths = (
-            {plan.analysis.item.path.resolve() for plan in self.plans}
-            if self._scan_merge
-            else set()
-        )
+        seen_paths = {plan.analysis.item.path.resolve() for plan in self.plans} if self._scan_merge else set()
         new_items: list[MediaItem] = []
         for item in items:
             resolved_path = item.path.resolve()
@@ -240,7 +236,9 @@ class ScanFlowMixin:
             new_items.append(item)
         if self._scan_merge:
             self.plans.extend(self._pending_plan(item) for item in new_items)
-            LOGGER.info("Additive discovery: %s new items (skipped %s duplicates)", len(new_items), len(items) - len(new_items))
+            LOGGER.info(
+                "Additive discovery: %s new items (skipped %s duplicates)", len(new_items), len(items) - len(new_items)
+            )
         else:
             self.results = []
             self.plans = [self._pending_plan(item) for item in new_items]
@@ -249,7 +247,8 @@ class ScanFlowMixin:
         self.status_label.setText(tr("{count} verarbeitbare Datei(en). Scan startet...").format(count=len(self.plans)))
         LOGGER.info(
             "Combined file list contains %s processable files from %s folder(s)",
-            len(new_items), len(roots),
+            len(new_items),
+            len(roots),
         )
         self._start_scan(roots[0], new_items)
 
@@ -303,7 +302,8 @@ class ScanFlowMixin:
                 continue
             LOGGER.info(
                 "Processing queued dropped folder: %s (replace=%s)",
-                next_normalized, replace_existing,
+                next_normalized,
+                replace_existing,
             )
             if replace_existing:
                 self._reset_for_new_root(next_normalized)
@@ -318,11 +318,16 @@ class ScanFlowMixin:
 
     def on_scan_finished(self, results: list[AnalysisResult], plans: list[MediaPlan]) -> None:
         """Render scan results, merging additively when in merge mode."""
-        self.results[self._scan_start:] = results
-        self.plans[self._scan_start:] = plans
+        self.results[self._scan_start :] = results
+        self.plans[self._scan_start :] = plans
         self._scan_merge = False
         all_plans = self.plans
-        LOGGER.info("Scan finished in GUI results=%s plans=%s actionable=%s", len(self.results), len(all_plans), sum(1 for plan in all_plans if plan.actions))
+        LOGGER.info(
+            "Scan finished in GUI results=%s plans=%s actionable=%s",
+            len(self.results),
+            len(all_plans),
+            sum(1 for plan in all_plans if plan.actions),
+        )
         self.populate_table()
         if self._pending_folders:
             # Keep Apply/open controls disabled across the tiny gap between the
@@ -346,4 +351,3 @@ class ScanFlowMixin:
                 tr("Aufnahmezeitraum"),
                 span_warning,
             )
-

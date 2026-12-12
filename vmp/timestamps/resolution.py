@@ -219,9 +219,23 @@ def infer_local_utc_offset_from_spread(
     best_utc = max(utc_candidates, key=lambda item: item.score)
     assert best_utc.dt is not None
     if seconds_between(best_utc.dt, oldest) <= tolerance_seconds:
-        return newest, oldest, spread, tuple(sorted(dt_to_sources[newest])), tuple(sorted(dt_to_sources[oldest])), best_utc.source_tags
+        return (
+            newest,
+            oldest,
+            spread,
+            tuple(sorted(dt_to_sources[newest])),
+            tuple(sorted(dt_to_sources[oldest])),
+            best_utc.source_tags,
+        )
     if seconds_between(best_utc.dt, newest) <= tolerance_seconds:
-        return oldest, newest, -spread, tuple(sorted(dt_to_sources[oldest])), tuple(sorted(dt_to_sources[newest])), best_utc.source_tags
+        return (
+            oldest,
+            newest,
+            -spread,
+            tuple(sorted(dt_to_sources[oldest])),
+            tuple(sorted(dt_to_sources[newest])),
+            best_utc.source_tags,
+        )
     return None
 
 
@@ -272,9 +286,7 @@ def resolve_timestamp(
         and best_local.label != "filename_datetime"
         and inferred_all[0] != best_local.dt
     ):
-        evidence.notes.append(
-            "Ignored cross-value LOCAL/UTC inference because it contradicts a real capture-time tag."
-        )
+        evidence.notes.append("Ignored cross-value LOCAL/UTC inference because it contradicts a real capture-time tag.")
         inferred_all = None
     if inferred_all is not None:
         local_dt, utc_dt, offset, local_sources, utc_sources, offset_sources = inferred_all
@@ -313,7 +325,9 @@ def resolve_timestamp(
             should_replace = offset is None
             if offset is not None:
                 delta = abs(int((offset - derived_offset).total_seconds()))
-                should_replace = delta > tolerance_seconds or (offset == timedelta(0) and derived_offset != timedelta(0))
+                should_replace = delta > tolerance_seconds or (
+                    offset == timedelta(0) and derived_offset != timedelta(0)
+                )
             if should_replace:
                 offset = derived_offset
                 offset_sources = offset_sources or local_sources or utc_sources
@@ -338,7 +352,14 @@ def resolve_timestamp(
             evidence.notes.append("Single datetime without offset treated as local time.")
     spread_inference = infer_local_utc_offset_from_spread(candidates, tolerance_seconds)
     if spread_inference is not None:
-        inferred_local, inferred_utc, inferred_offset, inferred_local_sources, inferred_utc_sources, inferred_offset_sources = spread_inference
+        (
+            inferred_local,
+            inferred_utc,
+            inferred_offset,
+            inferred_local_sources,
+            inferred_utc_sources,
+            inferred_offset_sources,
+        ) = spread_inference
         if best_local is not None and best_local.label != "filename_datetime" and inferred_local != best_local.dt:
             evidence.notes.append("Ignored datetime spread inference because it contradicts a real capture-time tag.")
         elif local_dt is None or utc_dt is None or offset is None or not is_plausible_timezone_offset(offset):
@@ -373,11 +394,7 @@ def resolve_timestamp(
             # The container is the end-of-recording when shifting it back by the
             # duration lands almost exactly on a real timezone offset and explains
             # at least ~5s that the unshifted container could not.
-            if (
-                drift_end <= 5.0
-                and drift_start - drift_end >= 5.0
-                and is_plausible_timezone_offset(offset_if_end)
-            ):
+            if drift_end <= 5.0 and drift_start - drift_end >= 5.0 and is_plausible_timezone_offset(offset_if_end):
                 utc_dt = local_dt - offset_if_end
                 offset = offset_if_end
                 offset_sources = offset_sources or local_sources or utc_sources
@@ -453,18 +470,10 @@ def evaluate_sanity(
     if inferred_all is _UNSET:
         inferred_all = infer_from_all_datetime_values(metadata, tolerance_seconds)
     strong_local_values = sorted(
-        {
-            c.dt
-            for c in all_candidates
-            if c.role == TimeRole.LOCAL and c.dt is not None and c.score >= 85
-        }
+        {c.dt for c in all_candidates if c.role == TimeRole.LOCAL and c.dt is not None and c.score >= 85}
     )
     strong_utc_values = sorted(
-        {
-            c.dt
-            for c in all_candidates
-            if c.role == TimeRole.UTC and c.dt is not None and c.score >= 80
-        }
+        {c.dt for c in all_candidates if c.role == TimeRole.UTC and c.dt is not None and c.score >= 80}
     )
     if len(strong_local_values) >= 2:
         # Conflicting real local capture tags (e.g. DateTimeOriginal vs a later
@@ -489,9 +498,7 @@ def evaluate_sanity(
     filename_dt = parse_filename_datetime(Path(metadata.source_file).name)
     if filename_dt is not None:
         delta = seconds_between(filename_dt, resolved.local_dt)
-        if delta > tolerance_seconds and not filename_matches_resolved_utc(
-            resolved, metadata, tolerance_seconds
-        ):
+        if delta > tolerance_seconds and not filename_matches_resolved_utc(resolved, metadata, tolerance_seconds):
             warnings.append(f"Filename timestamp differs by {delta} seconds.")
     gps_date = get_first_str(tags, "GPS:GPSDateStamp", "GPS:GPSDate")
     gps_time = get_first_str(tags, "GPS:GPSTimeStamp")

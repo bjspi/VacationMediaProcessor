@@ -57,19 +57,23 @@ class WorkerSettingsTests(unittest.TestCase):
         self.assertEqual(observed, [(False, 83)])
 
     def test_busy_window_disables_workflow_and_defers_refresh(self) -> None:
-        with patch("vmp.gui.main.window.load_settings", return_value=AppSettings()), patch(
-            "vmp.gui.main.window.configure_logging", return_value=Path("log.txt")
-        ), patch("vmp.gui.main.window.setup_gui_logging"), patch(
-            "vmp.gui.main.window.resolve_executable", return_value="tool"
-        ), patch("vmp.gui.main.window.save_settings"):
+        with (
+            patch("vmp.gui.main.window.load_settings", return_value=AppSettings()),
+            patch("vmp.gui.main.window.configure_logging", return_value=Path("log.txt")),
+            patch("vmp.gui.main.window.setup_gui_logging"),
+            patch("vmp.gui.main.window.resolve_executable", return_value="tool"),
+            patch("vmp.gui.main.window.save_settings"),
+        ):
             window = MainWindow()
             try:
                 window._set_busy(True)
                 self.assertFalse(window.skip_backup_check.isEnabled())
                 self.assertFalse(window.quality_spin.isEnabled())
-                with patch.object(window, "_has_running_work", return_value=True), patch.object(
-                    window, "_sync_settings_from_ui"
-                ) as sync, patch.object(window, "_refresh_plans_from_results") as refresh:
+                with (
+                    patch.object(window, "_has_running_work", return_value=True),
+                    patch.object(window, "_sync_settings_from_ui") as sync,
+                    patch.object(window, "_refresh_plans_from_results") as refresh,
+                ):
                     window._apply_workflow_refresh()
                 sync.assert_not_called()
                 refresh.assert_not_called()

@@ -30,7 +30,6 @@ def build_normalizer_note(resolved: ResolvedTimestamp) -> str:
     return f"VacationMediaProcessor normalized timestamps; local={local}; utc={utc}; offset={offset}; confidence={resolved.confidence.value}"
 
 
-
 def has_existing_normalizer_comment(tags: dict[str, Any], kind: MediaKind) -> bool:
     """Return True when a normalizer comment already exists."""
     # Scans use -G1: EXIF comments are grouped under ExifIFD and the
@@ -41,7 +40,6 @@ def has_existing_normalizer_comment(tags: dict[str, Any], kind: MediaKind) -> bo
         else ("QuickTime:Comment", "Keys:Comment", "ItemList:Comment", "UserData:Comment")
     )
     return any("VacationMediaProcessor" in str(tags.get(key, "")) for key in keys)
-
 
 
 GROUP_CLEANUP_TAGS: frozenset[str] = frozenset(
@@ -63,7 +61,6 @@ NON_WRITABLE_CLEANUP_TAGS: frozenset[str] = frozenset(
         "Samsung:TrailerLength",
     }
 )
-
 
 
 def build_cleanup_tags(kind: MediaKind, aggressive: bool = False) -> list[str]:
@@ -90,7 +87,6 @@ def build_cleanup_tags(kind: MediaKind, aggressive: bool = False) -> list[str]:
     return video_tags
 
 
-
 def build_samsung_trailer_cleanup_tags() -> list[str]:
     """Return Samsung-focused cleanup tags."""
     return [
@@ -113,11 +109,9 @@ def build_samsung_trailer_cleanup_tags() -> list[str]:
     ]
 
 
-
 def build_gps_datetime_cleanup_tags() -> list[str]:
     """Return GPS datetime cleanup tags."""
     return ["GPS:GPSDateStamp", "GPS:GPSDate", "GPS:GPSTimeStamp"]
-
 
 
 def _writable_cleanup_tags(result: AnalysisResult, candidate_tags: Iterable[str]) -> list[str]:
@@ -132,17 +126,14 @@ def _writable_cleanup_tags(result: AnalysisResult, candidate_tags: Iterable[str]
     return tags
 
 
-
 def cleanup_tags_for_result(result: AnalysisResult, aggressive: bool = False) -> list[str]:
     """Return cleanup tags that should be safe and useful for this file."""
     return _writable_cleanup_tags(result, build_cleanup_tags(result.item.kind, aggressive))
 
 
-
 def samsung_cleanup_tags_for_result(result: AnalysisResult) -> list[str]:
     """Return Samsung cleanup tags without noisy non-writable pseudo tags."""
     return _writable_cleanup_tags(result, build_samsung_trailer_cleanup_tags())
-
 
 
 def guess_offset_key(tags: dict[str, Any]) -> str:
@@ -152,7 +143,6 @@ def guess_offset_key(tags: dict[str, Any]) -> str:
     if has_any_tag(tags, "Keys:SamsungAndroidUtcOffset", "Samsung:SamsungAndroidUtcOffset"):
         return "Keys:SamsungAndroidUtcOffset"
     return "Keys:CreationDate"
-
 
 
 def metadata_write_tags(result: AnalysisResult, settings: MetadataSettings) -> tuple[dict[str, str], list[str]]:
@@ -217,5 +207,3 @@ def metadata_write_tags(result: AnalysisResult, settings: MetadataSettings) -> t
                 set_tags["Keys:SamsungAndroidUtcOffset"] = format_offset_compact(resolved.offset)
     delete_tags = cleanup_tags_for_result(result) if settings.cleanup_enabled else []
     return set_tags, delete_tags
-
-

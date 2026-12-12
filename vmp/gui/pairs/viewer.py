@@ -25,11 +25,11 @@ from .row import PairRow
 
 LOGGER = logging.getLogger("vmp.gui.pairs.viewer")
 
+
 class _ViewerImageRelay(QObject):
     """Delivers the two decoded viewer images back to the GUI thread."""
 
     loaded = pyqtSignal(object, object)  # big QImage | None, small QImage | None
-
 
 
 class PairViewer(QDialog):
@@ -54,9 +54,7 @@ class PairViewer(QDialog):
             tr("Vergleich: {big} ↔ {small}").format(big=pair.bigger_path.name, small=pair.smaller_path.name)
         )
         self.setWindowFlags(
-            self.windowFlags()
-            | Qt.WindowType.WindowMinimizeButtonHint
-            | Qt.WindowType.WindowMaximizeButtonHint
+            self.windowFlags() | Qt.WindowType.WindowMinimizeButtonHint | Qt.WindowType.WindowMaximizeButtonHint
         )
         self.resize(1280, 760)
         self._pair = pair
@@ -180,5 +178,3 @@ class PairViewer(QDialog):
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)
         self._render()
-
-

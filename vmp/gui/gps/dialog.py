@@ -301,9 +301,7 @@ class GpsRepairDialog(QDialog):
                     LOGGER.info("GPS map JS [%s] %s:%s — %s", level, source, line, message)
 
             self.view = QWebEngineView()
-            self.map_provider_combo.set_changed_callback(
-                lambda: apply_map_provider(self.view, self._map_settings)
-            )
+            self.map_provider_combo.set_changed_callback(lambda: apply_map_provider(self.view, self._map_settings))
             page = _GpsLoggingPage(self.view)
             self.view.setPage(page)
 
@@ -486,7 +484,9 @@ class GpsRepairDialog(QDialog):
                 item = QTreeWidgetItem([target.path.name, time_text, status_text])
                 item.setData(0, Qt.ItemDataRole.UserRole, str(target.path))
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                item.setCheckState(0, Qt.CheckState.Checked if target.path in self._checked else Qt.CheckState.Unchecked)
+                item.setCheckState(
+                    0, Qt.CheckState.Checked if target.path in self._checked else Qt.CheckState.Unchecked
+                )
                 item.setToolTip(2, suggestion.summary)
                 self.tree.addTopLevelItem(item)
                 self._items[target.path] = item
@@ -539,8 +539,10 @@ class GpsRepairDialog(QDialog):
             if active is not None and active in self._suggestions:
                 suggestion = self._suggestions[active]
                 assignment = self._manual.get(active)
-                pin = (assignment.lat, assignment.lon) if assignment is not None else (
-                    (suggestion.lat, suggestion.lon) if suggestion.has_position else None
+                pin = (
+                    (assignment.lat, assignment.lon)
+                    if assignment is not None
+                    else ((suggestion.lat, suggestion.lon) if suggestion.has_position else None)
                 )
                 self._show_map(suggestion, pin)
 
@@ -593,8 +595,10 @@ class GpsRepairDialog(QDialog):
             details.append(tr("Fehler: {error}").format(error=error))
         self.detail_label.setText("\n".join(details))
         assignment = self._manual.get(path)
-        pin = (assignment.lat, assignment.lon) if assignment is not None else (
-            (suggestion.lat, suggestion.lon) if suggestion.has_position else None
+        pin = (
+            (assignment.lat, assignment.lon)
+            if assignment is not None
+            else ((suggestion.lat, suggestion.lon) if suggestion.has_position else None)
         )
         self._draft_pin = pin
         self._show_map(suggestion, pin)
@@ -631,9 +635,7 @@ class GpsRepairDialog(QDialog):
                 self._map_thumbnail_requested.add(record.path)
                 self._thumbs.submit(record.path, record.kind.value, 1)
 
-        anchor_roles = {
-            path: tr("Verwendeter GPS-Anker") for path in suggestion.anchor_paths
-        }
+        anchor_roles = {path: tr("Verwendeter GPS-Anker") for path in suggestion.anchor_paths}
         if suggestion.anchor_paths:
             anchor_roles[suggestion.anchor_paths[0]] = tr("Verwendeter GPS-Anker · vorher")
         if len(suggestion.anchor_paths) > 1:
@@ -735,11 +737,7 @@ class GpsRepairDialog(QDialog):
 
     def _advance_after_manual_assignment(self, edited_paths: list[Path]) -> None:
         """Select the next visible item that has not received a manual position."""
-        edited_rows = [
-            self.tree.indexOfTopLevelItem(self._items[path])
-            for path in edited_paths
-            if path in self._items
-        ]
+        edited_rows = [self.tree.indexOfTopLevelItem(self._items[path]) for path in edited_paths if path in self._items]
         start_row = max(edited_rows, default=-1) + 1
         next_item: QTreeWidgetItem | None = None
         for row in range(start_row, self.tree.topLevelItemCount()):
@@ -895,7 +893,9 @@ class GpsRepairDialog(QDialog):
 
     def reject(self) -> None:
         if self._busy:
-            QMessageBox.information(self, tr("GPS ergänzen"), tr("Bitte warte, bis der laufende Schreibvorgang beendet ist."))
+            QMessageBox.information(
+                self, tr("GPS ergänzen"), tr("Bitte warte, bis der laufende Schreibvorgang beendet ist.")
+            )
             return
         super().reject()
 

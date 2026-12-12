@@ -67,14 +67,18 @@ def _validate_video(source: Path, target: Path, settings: AppSettings) -> None:
         raise ValueError(f"Media streams changed: expected {dict(before_counts)}, got {dict(after_counts)}: {target}")
     # Allow frame rounding and audio encoder padding, not a percentage of a
     # long recording (which could hide seconds or minutes of missing footage).
-    tolerance = max(0.1, *(2 * _frame_interval(s) for s in before_streams + after_streams if s["codec_type"] == "video"))
+    tolerance = max(
+        0.1, *(2 * _frame_interval(s) for s in before_streams + after_streams if s["codec_type"] == "video")
+    )
 
     def check_duration(expected: object, actual: object, label: str) -> None:
         expected_seconds, actual_seconds = _positive_number(expected), _positive_number(actual)
         if expected_seconds is None or actual_seconds is None:
             raise ValueError(f"Cannot verify {label} duration: {target}")
         if abs(expected_seconds - actual_seconds) > tolerance:
-            raise ValueError(f"{label} duration changed from {expected_seconds:.3f}s to {actual_seconds:.3f}s: {target}")
+            raise ValueError(
+                f"{label} duration changed from {expected_seconds:.3f}s to {actual_seconds:.3f}s: {target}"
+            )
 
     check_duration(before.get("format", {}).get("duration"), after.get("format", {}).get("duration"), "Video")
     for kind in ("video", "audio"):
@@ -86,11 +90,27 @@ def _validate_video(source: Path, target: Path, settings: AppSettings) -> None:
         for original, produced in pairs:
             if _positive_number(original.get("duration")) is not None:
                 check_duration(original["duration"], produced.get("duration"), kind)
-    run_process([
-        settings.tools.ffmpeg, "-hide_banner", "-nostdin", "-v", "error",
-        "-xerror", "-err_detect", "explode", "-i", str(target),
-        "-map", "0:v?", "-map", "0:a?", "-f", "null", "-",
-    ])
+    run_process(
+        [
+            settings.tools.ffmpeg,
+            "-hide_banner",
+            "-nostdin",
+            "-v",
+            "error",
+            "-xerror",
+            "-err_detect",
+            "explode",
+            "-i",
+            str(target),
+            "-map",
+            "0:v?",
+            "-map",
+            "0:a?",
+            "-f",
+            "null",
+            "-",
+        ]
+    )
 
 
 def validate_media_output(source: Path, target: Path, settings: AppSettings, kind: MediaKind) -> None:

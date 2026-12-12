@@ -32,6 +32,7 @@
 
 ### Tests and verification
 
+- Standardize Python formatting with Ruff at 120 columns, matching the existing layout of the Qt and media processing code. Keep the mechanical formatting in a separate commit.
 - Consolidate repeated Qt setup, marker checks, collision naming, JPEG backup and video progress cases. Exercise actual thread pools and filesystem operations in place of simulated executors.
 - Cover cancellation recovery, concurrent edits, GPS hemisphere handling, failed GPS writes without backups, credential exclusion, scan ordering, multi-folder rescans, mixed audio tracks and failed encode cleanup.
 - Local Windows verification passed 268 tests and 80 subtests with Qt offscreen. Real-tool checks used temporary media with ExifTool, NConvert, FFmpeg and FFprobe. Additional smoke checks covered a southern-hemisphere JPEG, a portrait MOV with AAC and PCM tracks, and an offscreen three-folder scan with real ExifTool batches.

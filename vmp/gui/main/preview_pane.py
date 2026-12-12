@@ -49,9 +49,7 @@ class PreviewController:
         item = plan.analysis.item
         self._token += 1
         token = self._token
-        previewable = (
-            item.kind == MediaKind.IMAGE and item.suffix in _PREVIEWABLE_IMAGE_SUFFIXES
-        ) or (
+        previewable = (item.kind == MediaKind.IMAGE and item.suffix in _PREVIEWABLE_IMAGE_SUFFIXES) or (
             item.kind == MediaKind.VIDEO and item.suffix in VIDEO_SUFFIXES
         )
         self._preview.set_source_pixmap(None)

@@ -70,7 +70,10 @@ class ApplyModeTests(unittest.TestCase):
                 settings.metadata.apply_mode = ApplyMode.RENAME_ONLY
                 plan = make_plan(source, settings, MediaKind.VIDEO)
                 self.assertEqual([a.kind for a in plan.actions], [ActionKind.RENAME])
-                with patch("vmp.pipeline.apply.write_metadata") as write, patch("vmp.pipeline.apply.validate_media_output") as validate:
+                with (
+                    patch("vmp.pipeline.apply.write_metadata") as write,
+                    patch("vmp.pipeline.apply.validate_media_output") as validate,
+                ):
                     outcome = _apply_one_plan(plan, settings, "test", None, 1, 1)
                 self.assertTrue(outcome.changed, outcome.errors)
                 write.assert_not_called()
@@ -107,11 +110,18 @@ class CleanupRoundtripTests(unittest.TestCase):
                 with self.subTest(mode=mode, set_dates=set_dates), tempfile.TemporaryDirectory() as tmp:
                     source = Path(tmp) / "Original.JPEG"
                     Image.new("RGB", (32, 24), "red").save(source)
-                    run_process([
-                        "exiftool", "-overwrite_original", "-DateTimeOriginal=2024:07:12 14:15:16",
-                        "-CreateDate=2024:07:13 14:15:16", "-UserComment=Original comment",
-                        "-GPSDateStamp=2024:07:12", "-GPSTimeStamp=12:15:16", str(source),
-                    ])
+                    run_process(
+                        [
+                            "exiftool",
+                            "-overwrite_original",
+                            "-DateTimeOriginal=2024:07:12 14:15:16",
+                            "-CreateDate=2024:07:13 14:15:16",
+                            "-UserComment=Original comment",
+                            "-GPSDateStamp=2024:07:12",
+                            "-GPSTimeStamp=12:15:16",
+                            str(source),
+                        ]
+                    )
                     with Image.open(source) as image:
                         original_pixels = image.tobytes()
                     os.utime(source, (1_600_000_000, 1_600_000_100))

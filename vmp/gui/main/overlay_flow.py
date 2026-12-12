@@ -77,7 +77,9 @@ class OverlayFlowMixin:
             thumbnail_display_size=self.settings_model.lasso_thumbnail_display_size,
             map_settings=self.settings_model.maps,
         )
-        dialog.activePathsRemoved.connect(lambda paths: self._remove_active_paths([Path(path) for path in paths], tr("Reise-Lasso")))
+        dialog.activePathsRemoved.connect(
+            lambda paths: self._remove_active_paths([Path(path) for path in paths], tr("Reise-Lasso"))
+        )
         result = dialog.exec()
         # Remember the overlay's size/position (and maximized state) for next time.
         self.settings_model.lasso_window_geometry = dialog.result_geometry()
@@ -89,7 +91,11 @@ class OverlayFlowMixin:
                 try:
                     normalized = normalize_root(dialog.target_dir)
                 except Exception as exc:  # noqa: BLE001
-                    QMessageBox.warning(self, tr("Reise-Lasso"), tr("Zielordner konnte nicht geladen werden:\n{error}").format(error=exc))
+                    QMessageBox.warning(
+                        self,
+                        tr("Reise-Lasso"),
+                        tr("Zielordner konnte nicht geladen werden:\n{error}").format(error=exc),
+                    )
                     self._remove_moved_media(dialog.moved_sources)
                 else:
                     self._reset_for_new_root(normalized)
@@ -255,4 +261,3 @@ class OverlayFlowMixin:
                 dialog.set_busy(False)
             except RuntimeError:
                 LOGGER.debug("GPS repair dialog was already deleted")
-

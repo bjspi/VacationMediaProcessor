@@ -113,7 +113,9 @@ class TableActionsMixin:
             else:
                 subprocess.Popen(["xdg-open", str(path.parent)])
         except OSError as exc:
-            QMessageBox.warning(self, "Explorer", tr("Konnte Ordner nicht öffnen:\n{path}\n\n{error}").format(path=path, error=exc))
+            QMessageBox.warning(
+                self, "Explorer", tr("Konnte Ordner nicht öffnen:\n{path}\n\n{error}").format(path=path, error=exc)
+            )
 
     def _open_file(self, path: Path) -> None:
         """Open one media file with the default OS application."""
@@ -244,4 +246,3 @@ class TableActionsMixin:
             if confirm != QMessageBox.StandardButton.Yes:
                 return
         self._remove_active_paths(paths, tr("manuell"))
-

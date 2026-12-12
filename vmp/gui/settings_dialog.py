@@ -107,9 +107,20 @@ class SettingsDialog(QDialog):
         self.image_diff_edit = QLineEdit(self._settings.diff_tools.image)
         self.video_diff_edit = QLineEdit(self._settings.diff_tools.video)
         self.text_diff_edit = QLineEdit(self._settings.diff_tools.text)
-        diff_form.addRow(tr("Bilder"), self._template_row(self.image_diff_edit, tr("z. B. \"C:\\Tool\\imgdiff.exe\" \"$source\" \"$target\"")))
-        diff_form.addRow("Videos", self._template_row(self.video_diff_edit, tr("z. B. \"C:\\Tool\\viddiff.exe\" /left \"$source\" /right \"$target\"")))
-        diff_form.addRow(tr("Textdiff"), self._template_row(self.text_diff_edit, tr("z. B. \"C:\\Tool\\textdiff.exe\" \"$source\" \"$target\"")))
+        diff_form.addRow(
+            tr("Bilder"),
+            self._template_row(self.image_diff_edit, tr('z. B. "C:\\Tool\\imgdiff.exe" "$source" "$target"')),
+        )
+        diff_form.addRow(
+            "Videos",
+            self._template_row(
+                self.video_diff_edit, tr('z. B. "C:\\Tool\\viddiff.exe" /left "$source" /right "$target"')
+            ),
+        )
+        diff_form.addRow(
+            tr("Textdiff"),
+            self._template_row(self.text_diff_edit, tr('z. B. "C:\\Tool\\textdiff.exe" "$source" "$target"')),
+        )
         diff_layout.addWidget(diff_box)
         diff_layout.addStretch(1)
         tabs.addTab(diff_tab, tr("Difftools"))
@@ -184,7 +195,9 @@ class SettingsDialog(QDialog):
         surface_layout.setContentsMargins(0, 0, 0, 0)
         surface_layout.setSpacing(12)
         ui_box, ui_form = self._section(tr("Oberfläche"))
-        ui_hint = QLabel(tr("UI-Optionen und Parallelität für interaktive Vorschauen, Bildverarbeitung und ExifTool-Reads."))
+        ui_hint = QLabel(
+            tr("UI-Optionen und Parallelität für interaktive Vorschauen, Bildverarbeitung und ExifTool-Reads.")
+        )
         ui_hint.setObjectName("sectionHint")
         ui_hint.setWordWrap(True)
         ui_form.addRow("", ui_hint)
@@ -207,8 +220,7 @@ class SettingsDialog(QDialog):
         self.language_combo.setCurrentIndex(max(language_index, 0))
         self.language_combo.setToolTip(
             tr(
-                "Aktive Sprache / active language: {name}. "
-                "Eine Änderung wird nach dem Speichern sofort übernommen."
+                "Aktive Sprache / active language: {name}. Eine Änderung wird nach dem Speichern sofort übernommen."
             ).format(name=_language_display(current_language()))
         )
         self.folder_drop_combo = QComboBox()
@@ -239,9 +251,7 @@ class SettingsDialog(QDialog):
         maps_layout.setContentsMargins(0, 0, 0, 0)
         maps_layout.setSpacing(12)
         maps_box, maps_form = self._section(tr("Karten"))
-        maps_hint = QLabel(
-            tr("Diese Kartenquelle wird zentral im Reise-Lasso und in allen GPS-Werkzeugen verwendet.")
-        )
+        maps_hint = QLabel(tr("Diese Kartenquelle wird zentral im Reise-Lasso und in allen GPS-Werkzeugen verwendet."))
         maps_hint.setObjectName("sectionHint")
         maps_hint.setWordWrap(True)
         maps_form.addRow("", maps_hint)
@@ -356,9 +366,7 @@ class SettingsDialog(QDialog):
         btn.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DirOpenIcon))
         btn.setIconSize(QSize(16, 16))
         btn.setText("")
-        btn.clicked.connect(
-            lambda checked=False, e=edit, n=display_name: self._browse(e, n)
-        )
+        btn.clicked.connect(lambda checked=False, e=edit, n=display_name: self._browse(e, n))
         layout.addWidget(edit, 1)
         layout.addWidget(btn)
         return row
@@ -443,7 +451,9 @@ class SettingsDialog(QDialog):
         """Open a file picker for a tool executable."""
         LOGGER.info("Choosing tool path title=%s current=%s", display_name, edit.text())
         selected, _ = QFileDialog.getOpenFileName(
-            self, tr("{name} wählen").format(name=display_name), edit.text(),
+            self,
+            tr("{name} wählen").format(name=display_name),
+            edit.text(),
             tr("Executables (*.exe);;Alle Dateien (*)"),
         )
         if selected:
@@ -457,7 +467,9 @@ class SettingsDialog(QDialog):
         executable = edit.text().strip()
         LOGGER.info(
             "Launch requested display_name=%s executable=%s pass_root=%s",
-            display_name, executable, pass_root,
+            display_name,
+            executable,
+            pass_root,
         )
         if not executable:
             QMessageBox.warning(
@@ -486,7 +498,8 @@ class SettingsDialog(QDialog):
         except OSError as exc:
             LOGGER.exception("Could not launch %s", display_name)
             QMessageBox.critical(
-                self, display_name,
+                self,
+                display_name,
                 tr("{name} konnte nicht gestartet werden:\n{error}").format(name=display_name, error=exc),
             )
 

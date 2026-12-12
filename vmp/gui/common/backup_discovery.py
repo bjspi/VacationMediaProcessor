@@ -47,9 +47,7 @@ def original_paths_from_manifest_payload(payload: object, current: Path) -> list
             file_path = path_from_json(entry.get("file_path"))
             final_path = path_from_json(entry.get("final_path"))
             original_path = path_from_json(entry.get("original_path"))
-            if original_path is not None and (
-                same_path(file_path, current) or same_path(final_path, current)
-            ):
+            if original_path is not None and (same_path(file_path, current) or same_path(final_path, current)):
                 originals.append(original_path)
     plans = payload.get("plans")
     if isinstance(plans, list):
@@ -60,9 +58,7 @@ def original_paths_from_manifest_payload(payload: object, current: Path) -> list
             analysis = plan_payload.get("analysis")
             item = analysis.get("item") if isinstance(analysis, dict) else None
             original_path = path_from_json(item.get("path")) if isinstance(item, dict) else None
-            if original_path is not None and (
-                same_path(final_path, current) or same_path(original_path, current)
-            ):
+            if original_path is not None and (same_path(final_path, current) or same_path(original_path, current)):
                 originals.append(original_path)
     return originals
 

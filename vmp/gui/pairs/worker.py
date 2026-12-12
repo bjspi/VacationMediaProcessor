@@ -21,6 +21,7 @@ LOGGER = logging.getLogger("vmp.gui.pairs.worker")
 
 THUMB_SIZE = 200
 
+
 def _qimage_to_gray(image: QImage | None):
     """Convert a decoded QImage to a float64 grayscale numpy array (or None).
 
@@ -44,14 +45,12 @@ def _qimage_to_gray(image: QImage | None):
         return None
 
 
-
 def _pair_dims(pair: PairCandidate, path: Path) -> tuple[int, int] | None:
     """Return the metadata (width, height) for one side of a pair, if known."""
     for result in (pair.base, pair.edit):
         if result.item.path == path and result.width and result.height:
             return int(result.width), int(result.height)
     return None
-
 
 
 class PairWorker(QObject):
@@ -137,5 +136,3 @@ class PairWorker(QObject):
                 self._done += 1
                 done = self._done
             self.progressed.emit(done, total)
-
-

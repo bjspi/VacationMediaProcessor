@@ -29,7 +29,9 @@ class GroupedMarkerTests(unittest.TestCase):
             with self.subTest(kind=kind, key=key):
                 root = Path.cwd()
                 item = MediaItem(root / f"20240712_141516{suffix}", root, kind)
-                raw = RawMetadata(str(item.path), {key: "VacationMediaProcessor normalized timestamps; local=2024-07-12 14:15:16"})
+                raw = RawMetadata(
+                    str(item.path), {key: "VacationMediaProcessor normalized timestamps; local=2024-07-12 14:15:16"}
+                )
                 settings = AppSettings()
                 result = analyze_item(item, raw, settings.metadata)
                 plan = build_plans([result], settings)[0]
@@ -40,5 +42,7 @@ class GroupedMarkerTests(unittest.TestCase):
     def test_unrelated_readback_comment_does_not_mark_done(self) -> None:
         root = Path.cwd()
         item = MediaItem(root / "20240712_141516.mp4", root, MediaKind.VIDEO)
-        result = analyze_item(item, RawMetadata(str(item.path), {"ItemList:Comment": "Summer trip"}), AppSettings().metadata)
+        result = analyze_item(
+            item, RawMetadata(str(item.path), {"ItemList:Comment": "Summer trip"}), AppSettings().metadata
+        )
         self.assertNotEqual(result.status, PlanStatus.DONE)

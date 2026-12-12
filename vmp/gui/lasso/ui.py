@@ -44,6 +44,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 LOGGER = logging.getLogger("vmp.gui.lasso.ui")
 
+
 def build_lasso_ui(dialog: LassoDialog) -> None:
     layout = QVBoxLayout(dialog)
     layout.setContentsMargins(14, 14, 14, 14)
@@ -156,6 +157,7 @@ def build_lasso_ui(dialog: LassoDialog) -> None:
     # Footer: destination + actions
     layout.addWidget(_build_footer(dialog))
 
+
 def _build_map(dialog: LassoDialog) -> QWidget:
     from PyQt6.QtWebChannel import QWebChannel
     from PyQt6.QtWebEngineCore import QWebEnginePage
@@ -175,11 +177,7 @@ def _build_map(dialog: LassoDialog) -> QWidget:
     # A file:// page must be allowed to pull the Leaflet CDN scripts and tiles.
     configure_local_map_settings(dialog.view.settings())
 
-    points = [
-        {"id": str(r.path), "lat": r.lat, "lon": r.lon}
-        for r in dialog._records
-        if r.has_gps
-    ]
+    points = [{"id": str(r.path), "lat": r.lat, "lon": r.lon} for r in dialog._records if r.has_gps]
     LOGGER.info("Lasso map: %s GPS points of %s records", len(points), len(dialog._records))
     dialog._bridge = MapBridge(json.dumps(points))
     dialog._bridge.polygonReceived.connect(dialog._on_polygon)
@@ -222,6 +220,7 @@ def _build_map(dialog: LassoDialog) -> QWidget:
     host_layout.addLayout(provider_row)
     host_layout.addWidget(dialog.view, 1)
     return host
+
 
 def _build_side_controls(dialog: LassoDialog) -> QWidget:
     panel = QFrame()
@@ -278,12 +277,7 @@ def _build_side_controls(dialog: LassoDialog) -> QWidget:
     histogram_page = QWidget()
     histogram_layout = QVBoxLayout(histogram_page)
     histogram_layout.setContentsMargins(0, 0, 0, 0)
-    hist_hint = QLabel(
-        tr(
-            "Klicke oder ziehe über Tage mit vielen Medien. Die Auswahl unten "
-            "enthält genau diese Tage."
-        )
-    )
+    hist_hint = QLabel(tr("Klicke oder ziehe über Tage mit vielen Medien. Die Auswahl unten enthält genau diese Tage."))
     hist_hint.setWordWrap(True)
     hist_hint.setStyleSheet("color:#475569;")
     histogram_layout.addWidget(hist_hint)
@@ -296,6 +290,7 @@ def _build_side_controls(dialog: LassoDialog) -> QWidget:
 
     outer.addWidget(dialog._stack)
     return panel
+
 
 def _build_footer(dialog: LassoDialog) -> QWidget:
     footer = QFrame()
@@ -337,5 +332,6 @@ def _build_footer(dialog: LassoDialog) -> QWidget:
     layout.addWidget(dialog.move_button)
     layout.addWidget(dialog.cancel_button)
     return footer
+
 
 # -- helpers ----------------------------------------------------------- #

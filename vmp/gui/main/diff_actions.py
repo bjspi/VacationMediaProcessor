@@ -28,12 +28,16 @@ class DiffActionsMixin:
     def open_readback_diff(self) -> None:
         """Open the latest Before/After EXIF JSONs in the configured text diff tool."""
         if self._readback_diff_paths is None:
-            QMessageBox.information(self, tr("Before/After-Diff"), tr("Noch kein erfolgreicher Before/After-JSON-Lauf vorhanden."))
+            QMessageBox.information(
+                self, tr("Before/After-Diff"), tr("Noch kein erfolgreicher Before/After-JSON-Lauf vorhanden.")
+            )
             return
         before_path, after_path = self._readback_diff_paths
         if not before_path.exists() or not after_path.exists():
             self._set_readback_diff_paths(None)
-            QMessageBox.warning(self, tr("Before/After-Diff"), tr("Die Before/After-JSON-Dateien wurden nicht gefunden."))
+            QMessageBox.warning(
+                self, tr("Before/After-Diff"), tr("Die Before/After-JSON-Dateien wurden nicht gefunden.")
+            )
             return
         template = self.settings_model.diff_tools.text.strip()
         if not template:
@@ -42,7 +46,9 @@ class DiffActionsMixin:
         try:
             launch_command_template(template, source=before_path, target=after_path)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, tr("Before/After-Diff"), tr("Konnte Textdiff nicht starten:\n{error}").format(error=exc))
+            QMessageBox.warning(
+                self, tr("Before/After-Diff"), tr("Konnte Textdiff nicht starten:\n{error}").format(error=exc)
+            )
 
     def _set_readback_diff_paths(self, paths: tuple[Path, Path] | None) -> None:
         """Store and expose the latest successful Before/After JSON pair."""
@@ -53,7 +59,9 @@ class DiffActionsMixin:
             return
         before_path, after_path = paths
         self.readback_diff_button.setToolTip(
-            tr("Before/After-JSON mit Textdiff öffnen:\nLinks: {before_path}\nRechts: {after_path}").format(before_path=before_path, after_path=after_path)
+            tr("Before/After-JSON mit Textdiff öffnen:\nLinks: {before_path}\nRechts: {after_path}").format(
+                before_path=before_path, after_path=after_path
+            )
         )
 
     def _readback_manifest_paths_for_run(self, run_id: str) -> tuple[Path, Path] | None:
@@ -133,12 +141,16 @@ class DiffActionsMixin:
         if plan.analysis.item.kind == MediaKind.IMAGE:
             template = self.settings_model.diff_tools.image.strip()
             if template:
-                label = tr("Difftool 1 (Bilder): {tool}").format(tool=self._diff_tool_display_name(template, tr("nicht konfiguriert")))
+                label = tr("Difftool 1 (Bilder): {tool}").format(
+                    tool=self._diff_tool_display_name(template, tr("nicht konfiguriert"))
+                )
                 return label, "image"
             return None
         template = self.settings_model.diff_tools.video.strip()
         if template:
-            label = tr("Difftool 2 (Videos): {tool}").format(tool=self._diff_tool_display_name(template, tr("nicht konfiguriert")))
+            label = tr("Difftool 2 (Videos): {tool}").format(
+                tool=self._diff_tool_display_name(template, tr("nicht konfiguriert"))
+            )
             return label, "video"
         return None
 
@@ -149,7 +161,9 @@ class DiffActionsMixin:
         template = self.settings_model.diff_tools.text.strip()
         if not template:
             return None
-        return tr("Exiftool -> Textdiff: {tool}").format(tool=self._diff_tool_display_name(template, tr("nicht konfiguriert")))
+        return tr("Exiftool -> Textdiff: {tool}").format(
+            tool=self._diff_tool_display_name(template, tr("nicht konfiguriert"))
+        )
 
     def _open_diff_for_row(self, row: int, template_kind: str | None = None) -> bool:
         """Open the configured diff tool for one row when a backup exists."""
@@ -188,7 +202,9 @@ class DiffActionsMixin:
             return True
         except Exception as exc:
             LOGGER.exception("Could not launch ExifTool text diff for row=%s", row)
-            QMessageBox.warning(self, tr("ExifTool -> Textdiff"), tr("Konnte Textdiff nicht starten:\n{error}").format(error=exc))
+            QMessageBox.warning(
+                self, tr("ExifTool -> Textdiff"), tr("Konnte Textdiff nicht starten:\n{error}").format(error=exc)
+            )
             return True
 
     def _write_row_exif_snapshots(self, plan: MediaPlan, backup: Path) -> tuple[Path, Path]:
@@ -224,4 +240,3 @@ class DiffActionsMixin:
         """Return a filesystem-friendly temp filename stem."""
         text = path.stem or "media"
         return "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in text)[:80]
-

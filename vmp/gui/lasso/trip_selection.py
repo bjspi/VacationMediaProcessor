@@ -195,11 +195,7 @@ def build_day_buckets(records: list[TripRecord]) -> list[DayBucket]:
 def select_by_days(records: list[TripRecord], selected_days: set[date]) -> TripSelection:
     """Select records captured on the explicitly selected local dates."""
     included = sorted(
-        [
-            record
-            for record in records
-            if record.local_dt is not None and record.local_dt.date() in selected_days
-        ],
+        [record for record in records if record.local_dt is not None and record.local_dt.date() in selected_days],
         key=_sort_key,
     )
     unplaceable = [record for record in records if record.local_dt is None]

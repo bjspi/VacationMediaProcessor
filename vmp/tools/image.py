@@ -34,7 +34,6 @@ def _heic_display_dims(path: Path) -> tuple[int, int] | None:
         return None
 
 
-
 def _jpeg_raster_dims(path: Path) -> tuple[int, int] | None:
     """Return the physical raster size of a JPEG (ignoring any orientation tag)."""
     try:
@@ -45,7 +44,6 @@ def _jpeg_raster_dims(path: Path) -> tuple[int, int] | None:
     except Exception:
         LOGGER.warning("Could not measure JPEG raster size for orientation check: %s", path, exc_info=True)
         return None
-
 
 
 def _output_needs_orientation_fix(
@@ -69,7 +67,6 @@ def _output_needs_orientation_fix(
     return (ow, oh) == (dh, dw)
 
 
-
 def _rerender_heic_as_jpeg(source: Path, target: Path, quality: int) -> None:
     """Re-render a HEIC/HEIF source to JPEG via pillow-heif (correctly oriented)."""
     import pillow_heif
@@ -78,7 +75,6 @@ def _rerender_heic_as_jpeg(source: Path, target: Path, quality: int) -> None:
     pillow_heif.register_heif_opener()
     with Image.open(str(source)) as im:
         im.convert("RGB").save(str(target), "JPEG", quality=quality)
-
 
 
 def _verify_heic_output_orientation(source: Path, target: Path, quality: int) -> None:
@@ -95,7 +91,6 @@ def _verify_heic_output_orientation(source: Path, target: Path, quality: int) ->
             source,
         )
         _rerender_heic_as_jpeg(source, target, quality)
-
 
 
 def convert_image(source: Path, target: Path, settings: AppSettings) -> None:
@@ -161,7 +156,6 @@ def convert_image(source: Path, target: Path, settings: AppSettings) -> None:
         _verify_heic_output_orientation(source, target, quality)
 
 
-
 def maintain_jpeg(source: Path, target: Path, settings: AppSettings) -> None:
     """Apply lossless JPEG orientation and EXIF thumbnail maintenance with NConvert."""
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -180,8 +174,6 @@ def maintain_jpeg(source: Path, target: Path, settings: AppSettings) -> None:
         args.append("-buildexifthumb")
     args.extend(["-o", str(target), str(source)])
     run_process(args)
-
-
 
 
 def embed_gdepth(source: Path, target_jpg: Path, settings: AppSettings) -> bool:
@@ -230,9 +222,16 @@ def embed_gdepth(source: Path, target_jpg: Path, settings: AppSettings) -> bool:
                 str(target_jpg),
             ]
         )
-        readback = run_process([
-            settings.tools.exiftool, "-j", "-b", "-G1", "-XMP-GDepth:DepthImage", str(target_jpg),
-        ])
+        readback = run_process(
+            [
+                settings.tools.exiftool,
+                "-j",
+                "-b",
+                "-G1",
+                "-XMP-GDepth:DepthImage",
+                str(target_jpg),
+            ]
+        )
         encoded = json.loads(readback.stdout)[0].get("XMP-GDepth:DepthImage", "")
         if not encoded.startswith("base64:") or base64.b64decode(encoded[7:], validate=True) != tmp_png.read_bytes():
             raise ValueError(f"Embedded depth map readback does not match the source depth PNG: {target_jpg}")
@@ -246,5 +245,3 @@ def embed_gdepth(source: Path, target_jpg: Path, settings: AppSettings) -> bool:
                 tmp_png.unlink()
             except OSError:
                 pass
-
-

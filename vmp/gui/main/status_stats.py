@@ -87,4 +87,3 @@ class StatusStatsMixin:
         """Show the number of scanned media files without usable coordinates."""
         count = sum(not has_gps(result.metadata.tags) for result in self.results)
         self.gps_repair_button.set_badge_text(str(count))
-

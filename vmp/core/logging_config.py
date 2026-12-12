@@ -198,9 +198,7 @@ class GuiLogHandler(logging.Handler):
     def __init__(self, callback: Callable[[str], None]) -> None:
         super().__init__()
         self.callback = callback
-        self.setFormatter(
-            logging.Formatter("%(asctime)s %(levelname)-8s %(name)s: %(message)s")
-        )
+        self.setFormatter(logging.Formatter("%(asctime)s %(levelname)-8s %(name)s: %(message)s"))
 
     def emit(self, record: logging.Record) -> None:
         try:

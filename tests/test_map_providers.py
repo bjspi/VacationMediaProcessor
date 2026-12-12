@@ -71,8 +71,9 @@ class MapSettingsPersistenceTests(unittest.TestCase):
             root = Path(tmp)
             settings_file = root / "settings.json"
             settings_file.write_text(json.dumps({"maps": {"provider": "invalid"}}), encoding="utf-8")
-            with patch("vmp.core.settings.settings_path", return_value=settings_file), patch(
-                "vmp.core.settings.fallback_settings_path", return_value=root / "fallback.json"
+            with (
+                patch("vmp.core.settings.settings_path", return_value=settings_file),
+                patch("vmp.core.settings.fallback_settings_path", return_value=root / "fallback.json"),
             ):
                 loaded = load_settings()
         self.assertEqual(loaded.maps.provider, "osm")
@@ -81,9 +82,11 @@ class MapSettingsPersistenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             settings_file = root / "settings.json"
-            with patch("vmp.core.settings.settings_dir", return_value=root), patch(
-                "vmp.core.settings.settings_path", return_value=settings_file
-            ), patch("vmp.core.settings.fallback_settings_path", return_value=root / "fallback.json"):
+            with (
+                patch("vmp.core.settings.settings_dir", return_value=root),
+                patch("vmp.core.settings.settings_path", return_value=settings_file),
+                patch("vmp.core.settings.fallback_settings_path", return_value=root / "fallback.json"),
+            ):
                 original = AppSettings(maps=MapSettings(provider="mapy", mapy_api_key="secret-key"))
                 save_settings(original)
                 loaded = load_settings()
@@ -120,9 +123,10 @@ class MapProviderWidgetTests(unittest.TestCase):
         settings = AppSettings()
         dialog = SettingsDialog(settings)
         dialog.map_provider_combo.setCurrentIndex(dialog.map_provider_combo.findData("mapy"))
-        with patch("vmp.gui.settings_dialog.QMessageBox.warning") as warning, patch(
-            "vmp.gui.settings_dialog.save_settings"
-        ) as save_mock:
+        with (
+            patch("vmp.gui.settings_dialog.QMessageBox.warning") as warning,
+            patch("vmp.gui.settings_dialog.save_settings") as save_mock,
+        ):
             dialog._on_save()
 
         warning.assert_called_once()
