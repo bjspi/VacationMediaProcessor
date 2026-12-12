@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import QFileDialog, QMessageBox
 from ...core.discovery import discover_media, normalize_root
 from ...core.i18n import tr
 from ...core.logging_config import get_logger
-from ...core.models import AnalysisResult, MediaItem, MediaKind, MediaPlan
+from ...core.models import AnalysisResult, MediaItem, MediaPlan
 from ...reports import vacation_span_warning
 from ..workers import ScanWorker
 
@@ -27,7 +27,7 @@ class ScanFlowMixin:
 
     def dropEvent(self, event: QDropEvent) -> None:
         """Open all dropped folders according to the persistent drop behavior."""
-        folders = [Path(url.toLocalFile()) for url in event.mimeData().urls()]
+        folders = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile() and url.toLocalFile()]
         folders = [path for path in folders if path.is_dir()]
         if not folders:
             QMessageBox.warning(self, "Drop folder", tr("Bitte einen Ordner droppen."))
@@ -226,13 +226,12 @@ class ScanFlowMixin:
             LOGGER.exception("Could not discover media for folder batch: %s", roots)
             QMessageBox.critical(self, tr("Dateiliste"), str(exc))
             return
-        existing_paths = (
+        seen_paths = (
             {plan.analysis.item.path.resolve() for plan in self.plans}
             if self._scan_merge
             else set()
         )
         new_items: list[MediaItem] = []
-        seen_paths = set(existing_paths)
         for item in items:
             resolved_path = item.path.resolve()
             if resolved_path in seen_paths:
@@ -243,25 +242,30 @@ class ScanFlowMixin:
             self.plans.extend(self._pending_plan(item) for item in new_items)
             LOGGER.info("Additive discovery: %s new items (skipped %s duplicates)", len(new_items), len(items) - len(new_items))
         else:
+            self.results = []
             self.plans = [self._pending_plan(item) for item in new_items]
+        self._scan_start = len(self.results)
         self.populate_table()
         self.status_label.setText(tr("{count} verarbeitbare Datei(en). Scan startet...").format(count=len(self.plans)))
         LOGGER.info(
             "Combined file list contains %s processable files from %s folder(s)",
             len(new_items), len(roots),
         )
-        self.scan(roots[0], items=new_items)
+        self._start_scan(roots[0], new_items)
 
-    def scan(self, root: Path | None = None, items: list[MediaItem] | None = None) -> None:
-        """Start scanning a discovered item batch, or discover the selected root."""
-        scan_root = root or self.root
-        if scan_root is None:
-            LOGGER.warning("Scan requested without root")
-            QMessageBox.warning(self, tr("Kein Ordner"), tr("Bitte zuerst einen Ordner öffnen."))
-            return
+    def scan(self, root: Path | None = None) -> None:
+        """Rescan every open folder when invoked from the toolbar."""
         if self._block_if_busy():
             return
-        self._sync_settings_from_ui()
+        roots = self.roots if root is None or root in self.roots else [root]
+        if not roots:
+            QMessageBox.warning(self, tr("Kein Ordner"), tr("Bitte zuerst einen Ordner öffnen."))
+            return
+        self._scan_merge = False
+        self._discover_and_scan_roots(roots)
+
+    def _start_scan(self, scan_root: Path, items: list[MediaItem]) -> None:
+        """Start a worker after discovery has prepared the pending rows."""
         self._set_busy(True)
         self.progress.setValue(0)
         self.status_label.setText(tr("Scan läuft..."))
@@ -271,24 +275,16 @@ class ScanFlowMixin:
         self._start_worker(worker, self.on_scan_finished)
 
     def on_scan_partial(self, results: list[AnalysisResult], plans: list[MediaPlan]) -> None:
-        """Render partial scan results while the worker continues."""
-        LOGGER.info("Scan partial received results=%s plans=%s existing_plans=%s", len(results), len(plans), len(self.plans))
-        if self._scan_merge:
-            new_paths = {r.item.path.resolve() for r in results}
-            self.results = [r for r in self.results if r.item.path.resolve() not in new_paths]
-            self.results.extend(results)
-            plan_map = {p.analysis.item.path.resolve(): p for p in plans}
-            self.plans = [p for p in self.plans if p.analysis.item.path.resolve() not in plan_map]
-            self.plans.extend(plans)
-        else:
-            self.results = results
-            if self.plans and len(self.plans) >= len(plans):
-                merged = self.plans.copy()
-                merged[: len(plans)] = plans
-                self.plans = merged
-            else:
-                self.plans = plans
-        self.populate_table()
+        """Replace only the new pending rows, preserving selection and scan order."""
+        first = len(self.results) - self._scan_start
+        self.results.extend(results[first:])
+        for row, plan in enumerate(plans[first:], start=self._scan_start + first):
+            if row >= len(self.plans) or self.plans[row].analysis.item.path != plan.analysis.item.path:
+                # The final snapshot rebuilds the full table if the rows changed.
+                LOGGER.warning("Scan row changed during discovery: %s", plan.analysis.item.path)
+                return
+            self.plans[row] = plan
+            self._refresh_table_row(row)
 
     def _process_pending_folders(self) -> None:
         """Start the scan for the next queued dropped folder, if any.
@@ -296,6 +292,8 @@ class ScanFlowMixin:
         Called from ``_clear_worker_refs`` (i.e. after the previous scan's
         QThread has fully finished), so ``_block_if_busy`` cannot veto it.
         """
+        if not self._pending_folders:
+            return
         while self._pending_folders:
             next_folder, replace_existing = self._pending_folders.pop(0)
             try:
@@ -316,35 +314,19 @@ class ScanFlowMixin:
                 continue
             self._add_folder(next_normalized)
             return
+        self._set_busy(False)
 
     def on_scan_finished(self, results: list[AnalysisResult], plans: list[MediaPlan]) -> None:
         """Render scan results, merging additively when in merge mode."""
-        if self._scan_merge:
-            existing_paths = {r.item.path.resolve() for r in self.results}
-            new_result_paths = set()
-            for result in results:
-                resolved_path = result.item.path.resolve()
-                new_result_paths.add(resolved_path)
-                if resolved_path not in existing_paths:
-                    self.results.append(result)
-                    existing_paths.add(resolved_path)
-            merged_plans = [p for p in self.plans if p.analysis.item.path.resolve() not in new_result_paths]
-            merged_plans.extend(plans)
-            self.plans = merged_plans
-            self._scan_merge = False
-            LOGGER.info("Scan merged: total results=%s plans=%s", len(self.results), len(self.plans))
-        else:
-            self.results = results
-            self.plans = plans
+        self.results[self._scan_start:] = results
+        self.plans[self._scan_start:] = plans
+        self._scan_merge = False
         all_plans = self.plans
         LOGGER.info("Scan finished in GUI results=%s plans=%s actionable=%s", len(self.results), len(all_plans), sum(1 for plan in all_plans if plan.actions))
         self.populate_table()
         if self._pending_folders:
             # Keep Apply/open controls disabled across the tiny gap between the
             # current QThread finishing and the next queued scan starting.
-            self._update_missing_exif_badge()
-            self._update_pairs_badge()
-            self._update_missing_gps_badge()
             self.status_label.setText(
                 tr("Ordnerscan abgeschlossen. Noch {count} Ordner in der Warteschlange.").format(
                     count=len(self._pending_folders)
@@ -352,18 +334,6 @@ class ScanFlowMixin:
             )
             return
         self._set_busy(False)
-        actionable_plans = [plan for plan in all_plans if plan.actions]
-        self.run_button.setEnabled(bool(actionable_plans))
-        self.run_images_button.setEnabled(any(plan.analysis.item.kind == MediaKind.IMAGE for plan in actionable_plans))
-        self.run_videos_button.setEnabled(any(plan.analysis.item.kind == MediaKind.VIDEO for plan in actionable_plans))
-        self.run_selected_button.setEnabled(bool(actionable_plans))
-        self.export_button.setEnabled(bool(actionable_plans))
-        self.missing_button.setEnabled(bool(actionable_plans))
-        self.lasso_button.setEnabled(bool(self.results))
-        self.gps_repair_button.setEnabled(bool(self.results))
-        self._update_missing_exif_badge()
-        self._update_pairs_badge()
-        self._update_missing_gps_badge()
         self.status_label.setText(tr("Plan bereit: {count} Dateien.").format(count=len(self.results)))
         span_warning = vacation_span_warning(
             [plan.analysis for plan in all_plans],

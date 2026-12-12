@@ -9,6 +9,7 @@ from ...core.i18n import tr
 from ...core.logging_config import get_logger
 from ...core.models import MediaKind, PipelineProgress
 from ...core.processes import active_process_count, kill_active_processes
+from ..workers import ScanWorker
 
 LOGGER = get_logger(__name__)
 
@@ -93,6 +94,11 @@ class WorkerLifecycleMixin:
 
     def on_worker_failed(self, message: str) -> None:
         """Show worker failure."""
+        if isinstance(self.worker, ScanWorker):
+            # Drop unfinished placeholders before a later additive scan.
+            del self.plans[len(self.results):]
+            self._scan_merge = False
+            self.populate_table()
         self._set_busy(False)
         if self._pending_folders:
             LOGGER.warning("Dropping %s queued folder(s) after worker failure", len(self._pending_folders))

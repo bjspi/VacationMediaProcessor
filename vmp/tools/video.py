@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections import deque
 from collections.abc import Callable
+from math import isfinite
 from pathlib import Path
 from threading import Lock
 
@@ -56,45 +58,37 @@ MP4_COPY_SAFE_AUDIO_CODECS: frozenset[str] = frozenset(
 
 
 
-def _probe_audio_codec(path: Path, settings: AppSettings) -> str | None:
-    """Return the first audio stream's codec name, or None when unavailable."""
-    try:
-        payload = probe_video(path, settings)
-    except Exception:  # noqa: BLE001
-        LOGGER.warning("Could not probe audio codec for %s; assuming stream copy is safe.", path)
-        return None
-    streams = payload.get("streams", [])
-    if not isinstance(streams, list):
-        return None
-    for stream in streams:
-        if isinstance(stream, dict) and stream.get("codec_type") == "audio":
-            name = stream.get("codec_name")
-            return str(name).lower() if name else None
-    return None
-
-
-
 def _audio_transcode_args(source: Path, settings: AppSettings) -> list[str]:
-    """Return ffmpeg audio arguments, forcing AAC when a copy would be unplayable.
-
-    ``copy`` keeps the original track only when it is an MP4-safe codec. A PCM or
-    other MP4-awkward track would otherwise be stream-copied into a technically
-    valid file that many players cannot play, and that file would then replace the
-    original — so such tracks are transparently re-encoded to AAC instead.
-    """
+    """Copy compatible tracks and encode only incompatible tracks as AAC."""
+    bitrate = settings.videos.audio_bitrate
     if settings.videos.audio_codec != "copy":
-        return ["-c:a", settings.videos.audio_codec, "-b:a", settings.videos.audio_bitrate]
-    source_codec = _probe_audio_codec(source, settings)
-    if source_codec is None or source_codec in MP4_COPY_SAFE_AUDIO_CODECS:
+        return ["-c:a", settings.videos.audio_codec, "-b:a", bitrate]
+    streams = probe_video(source, settings).get("streams")
+    if not isinstance(streams, list) or not all(isinstance(s, dict) for s in streams):
+        raise ExternalToolError(f"FFprobe returned no usable stream list for {source}")
+    codecs = [str(s.get("codec_name", "")).lower() for s in streams if s.get("codec_type") == "audio"]
+    if all(codec in MP4_COPY_SAFE_AUDIO_CODECS for codec in codecs):
         return ["-c:a", "copy"]
-    LOGGER.warning(
-        "Source audio codec '%s' is not MP4-safe for stream copy; re-encoding to AAC %s: %s",
-        source_codec,
-        settings.videos.audio_bitrate,
-        source,
-    )
-    return ["-c:a", "aac", "-b:a", settings.videos.audio_bitrate]
+    args = []
+    for index, codec in enumerate(codecs):
+        track = f"a:{index}" if len(codecs) > 1 else "a"
+        if codec in MP4_COPY_SAFE_AUDIO_CODECS:
+            args.extend([f"-c:{track}", "copy"])
+        else:
+            LOGGER.info("Encoding %s track %s as AAC: %s", codec, index, source)
+            args.extend([f"-c:{track}", "aac", f"-b:{track}", bitrate])
+    return args
 
+
+def video_duration(path: Path, settings: AppSettings) -> float:
+    """Return a finite duration for progress, or zero when unavailable."""
+    try:
+        fmt = probe_video(path, settings).get("format")
+        duration = float(fmt.get("duration", 0)) if isinstance(fmt, dict) else 0
+    except (OSError, ExternalToolError, ValueError, TypeError):
+        LOGGER.warning("Could not probe duration for progress: %s", path)
+        return 0.0
+    return duration if isfinite(duration) and duration > 0 else 0.0
 
 
 def probe_video(path: Path, settings: AppSettings) -> dict[str, object]:
@@ -161,18 +155,11 @@ def transcode_video(
         settings.videos.preset,
         crf,
     )
-    total_duration = 0.0
-    if progress_fn is not None:
-        try:
-            probe = probe_video(source, settings)
-            fmt = probe.get("format", {})
-            if isinstance(fmt, dict):
-                total_duration = float(fmt.get("duration", 0.0))
-        except Exception:  # noqa: BLE001
-            LOGGER.warning("Could not probe duration for progress, ETA will be unavailable: %s", source)
+    total_duration = video_duration(source, settings) if progress_fn else 0.0
     args = [
         settings.tools.ffmpeg,
         "-hide_banner",
+        "-nostdin",
         "-y",
         "-i",
         str(source),
@@ -203,9 +190,13 @@ def transcode_video(
     )
     video_filters: list[str] = []
     if max_dimensions is not None:
-        max_width, max_height = max_dimensions
+        # FFmpeg auto-rotates phone video before filtering. Use the actual
+        # displayed orientation, even when the stream dimensions are landscape.
+        long_edge, short_edge = sorted(max_dimensions, reverse=True)
         video_filters.append(
-            f"scale='min({max_width},iw)':'min({max_height},ih)':force_original_aspect_ratio=decrease",
+            f"scale='min(iw,if(gte(iw,ih),{long_edge},{short_edge}))':"
+            f"'min(ih,if(gte(iw,ih),{short_edge},{long_edge}))':"
+            "force_original_aspect_ratio=decrease:force_divisible_by=2",
         )
     if max_fps is not None:
         video_filters.append(f"fps={max_fps}")
@@ -223,7 +214,8 @@ def transcode_video(
 
     import threading
 
-    stderr_chunks: list[str] = []
+    # Retain only recent diagnostics, even for hours of FFmpeg status output.
+    stderr_chunks: deque[str] = deque(maxlen=100)
 
     def _drain_stderr() -> None:
         assert proc.stderr is not None
@@ -259,7 +251,7 @@ def transcode_video(
                 speed_text = ms.group(1)
             if line == "progress=end":
                 progress_fn(total_duration or current_sec, total_duration, speed_text)
-            elif line == "progress=continue" and total_duration > 0:
+            elif line == "progress=continue":
                 progress_fn(current_sec, total_duration, speed_text)
         proc.wait()
     finally:

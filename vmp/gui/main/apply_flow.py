@@ -175,13 +175,16 @@ class ApplyFlowMixin:
         if row is None:
             LOGGER.warning("Apply item update could not find row for source=%s", update.source_path)
             return
+        # Cancellation and size-policy skips leave the original plan retryable.
+        if not update.changed and not update.errors:
+            return
         plan = self.plans[row]
         old_path = plan.analysis.item.path
         final_path = (update.final_path or old_path) if update.changed else old_path
         plan.final_path = final_path
         if update.changed:
             plan.analysis.status = PlanStatus.DONE
-        elif update.errors or update.skipped:
+        else:
             plan.analysis.status = PlanStatus.SKIP
         if update.original_size is not None:
             self._original_sizes[update.source_path] = update.original_size
@@ -213,7 +216,6 @@ class ApplyFlowMixin:
 
     def on_apply_finished(self, report: PipelineReport) -> None:
         """Show apply report."""
-        self._set_busy(False)
         self._last_apply_run_id = report.run_id
         LOGGER.info(
             "Apply finished in GUI run_id=%s changed=%s skipped=%s errors=%s",
@@ -222,10 +224,6 @@ class ApplyFlowMixin:
             report.skipped,
             len(report.errors),
         )
-        self.run_button.setEnabled(False)
-        self.run_images_button.setEnabled(False)
-        self.run_videos_button.setEnabled(False)
-        self.run_selected_button.setEnabled(False)
         self.status_label.setText(tr("Apply abgeschlossen."))
         message = tr(
             "Run: {run_id}\n"
@@ -245,45 +243,8 @@ class ApplyFlowMixin:
         self._set_readback_diff_paths(self._readback_manifest_paths_for_run(report.run_id))
         QMessageBox.information(self, tr("Fertig"), message)
         self._refresh_backup_paths(report.run_id)
-        self._update_plan_references_after_apply(self._applied_plans)
-
-    def _update_plan_references_after_apply(self, applied_plans: list[MediaPlan] | None = None) -> None:
-        """Update internal file references to match post-apply paths on disk.
-
-        After apply, files may have been renamed, converted, or transcoded.
-        Instead of re-scanning (which would re-enable Apply on DONE files),
-        we update the in-memory plan/item paths to point to the final_path
-        that was actually written. This keeps preview and double-click working.
-        """
-        applied_plans = self._applied_plans if applied_plans is None else applied_plans
-        LOGGER.info("Updating plan references after apply (%s applied plans)", len(applied_plans))
-        for plan in applied_plans:
-            final = plan.final_path
-            old_path = plan.analysis.item.path
-            row = self._row_for_path(self._applied_plan_sources.get(id(plan), old_path))
-            if plan.analysis.status == PlanStatus.SKIP:
-                if row is not None:
-                    self._refresh_table_row(row)
-                continue
-            plan.analysis.status = PlanStatus.DONE
-            if final is None or final.resolve() == old_path.resolve():
-                if row is not None:
-                    self._refresh_table_row(row)
-                continue
-            LOGGER.info("Updating reference: %s -> %s", old_path, final)
-            plan.analysis.item.path = final
-            plan.analysis.metadata.source_file = str(final)
-            if old_path in self._original_sizes:
-                self._original_sizes[final] = self._original_sizes.pop(old_path)
-            for action in plan.actions:
-                if action.source == old_path:
-                    action.source = final
-                if action.target is not None and action.target.resolve() == old_path.resolve():
-                    action.target = final
-            if row is not None:
-                self._row_by_path[path_key(final)] = row
-                self._refresh_table_row(row)
-        self._applied_plans = []
+        # Only per-item updates know which outputs were actually published.
+        self._applied_plans.clear()
         self._update_stats()
         self._set_busy(False)
 

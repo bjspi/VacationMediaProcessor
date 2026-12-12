@@ -224,6 +224,8 @@ class TableActionsMixin:
 
     def remove_selected_rows_from_table(self) -> None:
         """Remove selected rows from the active pipeline list, not from disk."""
+        if self._block_if_busy():
+            return
         rows = self._selected_visible_rows()
         if not rows:
             return

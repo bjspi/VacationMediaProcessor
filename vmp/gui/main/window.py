@@ -103,6 +103,7 @@ class MainWindow(
         self.settings_model = load_settings()
         self.roots: list[Path] = []
         self._scan_merge: bool = False
+        self._scan_start = 0
         # (folder, replace_existing): queued folder scans are always sequential.
         self._pending_folders: list[tuple[Path, bool]] = []
         self._original_sizes: dict[Path, int] = {}

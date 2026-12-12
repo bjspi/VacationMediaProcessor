@@ -13,6 +13,17 @@ from .logging_config import get_logger
 LOGGER = get_logger(__name__)
 
 
+def require_unchanged_source(source: Path, original: os.stat_result) -> None:
+    """Refuse publication if another program replaced or edited the input during processing."""
+    current = source.stat()
+    if (
+        not os.path.samestat(current, original)
+        or current.st_size != original.st_size
+        or current.st_mtime_ns != original.st_mtime_ns
+    ):
+        raise OSError(f"Source changed during processing: {source}")
+
+
 def _rename_no_replace(source: Path, target: Path) -> None:
     """Publish on one filesystem with an atomic destination-exists check."""
     if os.name == "nt":

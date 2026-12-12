@@ -246,6 +246,9 @@ Double‑click a row to open the file; double‑click the size column to launch 
 
 ## Safety model
 
+- **GPS repair.** Coordinates are written to a temporary copy in the same folder and verified within two metres before publication. Keep enough free space for the working copy and any requested backup.
+- **External edits.** Apply, JPG Fix and GPS repair compare file identity, size and modification time just before replacement. Avoid editing originals during processing. These checks cannot prevent simultaneous writes.
+- **Interrupted runs.** A cooperative Apply cancellation records completed changes and the remaining source paths in the run manifest. A forced process exit or power loss can still interrupt reporting.
 - **Backups first.** `Run All` and the one‑by‑one buttons copy originals into `_VacationMediaProcessor_Backup/<run-id>/` before changing or replacing anything — unless you explicitly enable `Backup überspringen`.
 - **No fabricated times.** Date‑only files are never renamed or stamped with a fake `00:00:00`; they're held for review, cleanup‑only.
 - **One run at a time.** While a scan/apply/JPG‑Fix is running, opening a folder or starting another run is blocked, so a second run can never orphan the first (or its `ffmpeg`/`nconvert` processes).
@@ -256,7 +259,7 @@ Double‑click a row to open the file; double‑click the size column to launch 
 - **Safe to re‑run.** Files already normalized by this app are marked (a small VMP comment) and shown as `DONE`, so re‑scanning a folder never re‑converts or re‑transcodes them — only idempotent cleanup is re‑applied.
 - **Explicit confirmation.** Every apply/JPG‑Fix asks first and states whether backups will be created or skipped.
 - **Optional filesystem dates.** Can set the real file access/modify (and, on Windows, creation) time to the resolved local capture time.
-- **Full HD cap.** Videos above Full HD can get an aspect‑preserving downscale to max 1920×1080 (UI shows e.g. `4K -> FHD / CRF 25`).
+- **Full HD cap.** The cap fits landscape video into 1920×1080 and portrait video into 1080×1920 while preserving the aspect ratio (UI shows e.g. `4K -> FHD / CRF 25`).
 
 ## Settings
 
@@ -274,6 +277,8 @@ The settings dialog splits tools into **CMD Tools** (pipeline), **Difftools** (i
 
 ## Outputs
 
+New manifests omit the Mapy API key. Check older exports before sharing them and rotate any key you have shared. Manifests may still contain location data, file paths and other personal metadata. See the [changelog](CHANGELOG.md) for details.
+
 - `_VacationMediaProcessor_Work/<run-id>/` — temporary conversion/transcode files
 - `_VacationMediaProcessor_Backup/<run-id>/` — original backups (unless skipped)
 - `_VacationMediaProcessor_PairCleanup/` — duplicates cleared from the Pair Cleanup tool (moved here, never hard‑deleted)
@@ -283,6 +288,8 @@ The settings dialog splits tools into **CMD Tools** (pipeline), **Difftools** (i
 - `vmp_preview.xlsx` — optional Excel review export
 
 ## Performance
+
+Scan processes batches in discovery order and updates only newly analyzed rows during the scan. The toolbar Scan button rescans all open folders.
 
 Apply runs use a two‑phase schedule: image plans first with bounded thread parallelism (`images.parallel_workers`), then videos strictly serial (stable ETA/progress). ExifTool reads run in configurable batches (files‑per‑batch and parallel batches), and image conversion, preview decoding, and Lasso thumbnails each have their own worker‑count setting. FFprobe results are cached per file, and workflow‑setting changes refresh only the affected table columns.
 

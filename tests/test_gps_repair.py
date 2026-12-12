@@ -127,6 +127,16 @@ class GpsSuggestionTests(unittest.TestCase):
 
 
 class GpsMetadataTests(unittest.TestCase):
+    def test_unsigned_exiftool_dms_uses_separate_hemisphere_tags(self) -> None:
+        coords = gps_coordinates({
+            "GPS:GPSLatitude": "33 deg 51' 32.40\"",
+            "GPS:GPSLatitudeRef": "South",
+            "GPS:GPSLongitude": "71 deg 12' 36.00\"",
+            "GPS:GPSLongitudeRef": "West",
+        })
+        self.assertAlmostEqual(coords[0], -33.859)
+        self.assertAlmostEqual(coords[1], -71.21)
+
     def test_iso6709_quicktime_coordinates_are_read(self) -> None:
         self.assertEqual(
             gps_coordinates({"Keys:GPSCoordinates": "+52.520008+013.404954/"}),
@@ -251,6 +261,32 @@ class GpsMetadataTests(unittest.TestCase):
             self.assertTrue(report.entries[0].backup_path and report.entries[0].backup_path.is_file())
             self.assertEqual(len(report.manifest_paths), 1)
             self.assertTrue(report.manifest_paths[0].is_file())
+
+    def test_failed_or_cancelled_gps_write_never_touches_unbacked_original(self) -> None:
+        for cancel in (False, True):
+            with self.subTest(cancel=cancel), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                path = root / "photo.jpg"
+                path.write_bytes(b"original")
+                target = GpsRepairRecord(path, root, MediaKind.IMAGE, BASE, Confidence.HIGH, False)
+                assignment = GpsAssignment(target, 1, 2, GpsSuggestionMethod.MANUAL)
+                empty = RawMetadata(str(path), {})
+
+                def partial_write(args: list[str]) -> ProcessResult:
+                    Path(args[-1]).write_bytes(b"unverified")
+                    return exiftool_result()
+
+                with patch("vmp.pipeline.gps_repair._read_one", return_value=empty), patch(
+                    "vmp.pipeline.gps_repair.run_process", side_effect=partial_write
+                ) as writer:
+                    report = apply_gps_assignments(
+                        [assignment], _settings_from_payload({}), create_backups=False,
+                        cancel_callback=lambda cancel=cancel, writer=writer: cancel and writer.called,
+                    )
+                self.assertEqual(report.cancelled, cancel)
+                self.assertEqual(report.failed, int(not cancel))
+                self.assertEqual(path.read_bytes(), b"original")
+                self.assertEqual(list(root.rglob("*.jpg")), [path])
 
     def test_apply_skips_a_file_that_gained_gps_without_overwriting_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

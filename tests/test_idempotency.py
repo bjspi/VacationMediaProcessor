@@ -18,8 +18,10 @@ from vmp.planner import build_plans
 class GroupedMarkerTests(unittest.TestCase):
     def test_readback_comment_groups_prevent_reencoding(self) -> None:
         for kind, suffix, key in (
+            (MediaKind.IMAGE, ".jpg", "EXIF:UserComment"),
             (MediaKind.IMAGE, ".jpg", "ExifIFD:UserComment"),
             (MediaKind.IMAGE, ".heic", "ExifIFD:UserComment"),
+            (MediaKind.VIDEO, ".mp4", "QuickTime:Comment"),
             (MediaKind.VIDEO, ".mp4", "ItemList:Comment"),
             (MediaKind.VIDEO, ".mov", "UserData:Comment"),
             (MediaKind.VIDEO, ".mp4", "Keys:Comment"),
@@ -33,7 +35,7 @@ class GroupedMarkerTests(unittest.TestCase):
                 plan = build_plans([result], settings)[0]
                 self.assertEqual(result.status, PlanStatus.DONE)
                 self.assertEqual(plan.final_path, item.path)
-                self.assertFalse({a.kind for a in plan.actions} & {ActionKind.IMAGE_CONVERT, ActionKind.VIDEO_TRANSCODE})
+                self.assertEqual([a.kind for a in plan.actions], [ActionKind.METADATA_NORMALIZE])
 
     def test_unrelated_readback_comment_does_not_mark_done(self) -> None:
         root = Path.cwd()

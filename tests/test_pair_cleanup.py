@@ -19,7 +19,12 @@ from vmp.core.models import (
 )
 from vmp.metadata import _detect_depth
 from vmp.pair_cleanup import find_pairs
-from vmp.planner import final_extension, keeps_depth_heic, needs_image_conversion
+from vmp.planner import (
+    build_plans,
+    final_extension,
+    keeps_depth_heic,
+    needs_image_conversion,
+)
 
 ROOT = Path("C:/pics")
 
@@ -134,53 +139,16 @@ class KeepDepthHeicPlanningTests(unittest.TestCase):
 
 
 class CollisionSubsecTests(unittest.TestCase):
-    def test_subsec_suffix_used_on_collision(self) -> None:
-        from datetime import datetime as _dt
-
-        from vmp.planner import resolve_collision_target
-
-        parent = Path("C:/pics")
-        fmt = "%Y%m%d_%H%M%S"
-        reserved: set[Path] = set()
-        base_dt = _dt(2026, 5, 5, 15, 56, 3, 450000)  # .450s -> 450 ms
-        # First file claims the plain name.
-        first = resolve_collision_target(parent, base_dt, fmt, ".jpg", parent / "a.jpg", reserved,
-                                         microsecond=base_dt.microsecond, use_subsec=True)
-        self.assertEqual(first.name, "20260505_155603.jpg")
-        # Second file at the same second with ms -> gets the .450ms suffix.
-        second = resolve_collision_target(parent, base_dt, fmt, ".jpg", parent / "b.jpg", reserved,
-                                          microsecond=base_dt.microsecond, use_subsec=True)
-        self.assertEqual(second.name, "20260505_155603.450ms.jpg")
-
-    def test_numeric_suffix_when_no_subsec(self) -> None:
-        from datetime import datetime as _dt
-
-        from vmp.planner import resolve_collision_target
-
-        parent = Path("C:/pics")
-        fmt = "%Y%m%d_%H%M%S"
-        reserved: set[Path] = set()
-        base_dt = _dt(2026, 5, 5, 15, 56, 3, 0)  # no sub-second
-        resolve_collision_target(parent, base_dt, fmt, ".jpg", parent / "a.jpg", reserved,
-                                 microsecond=0, use_subsec=True)
-        second = resolve_collision_target(parent, base_dt, fmt, ".jpg", parent / "b.jpg", reserved,
-                                          microsecond=0, use_subsec=True)
-        self.assertEqual(second.name, "20260505_155603-2.jpg")
-
-    def test_numeric_suffix_when_toggle_off(self) -> None:
-        from datetime import datetime as _dt
-
-        from vmp.planner import resolve_collision_target
-
-        parent = Path("C:/pics")
-        fmt = "%Y%m%d_%H%M%S"
-        reserved: set[Path] = set()
-        base_dt = _dt(2026, 5, 5, 15, 56, 3, 450000)
-        resolve_collision_target(parent, base_dt, fmt, ".jpg", parent / "a.jpg", reserved,
-                                 microsecond=base_dt.microsecond, use_subsec=False)
-        second = resolve_collision_target(parent, base_dt, fmt, ".jpg", parent / "b.jpg", reserved,
-                                          microsecond=base_dt.microsecond, use_subsec=False)
-        self.assertEqual(second.name, "20260505_155603-2.jpg")
+    def test_collision_suffix_respects_precision_and_preference(self) -> None:
+        settings = AppSettings()
+        for enabled, micros, suffix in ((True, 450000, ".450ms"), (True, 0, "-2"), (False, 450000, "-2")):
+            with self.subTest(enabled=enabled, micros=micros):
+                settings.metadata.rename_collision_use_subsec = enabled
+                dt = datetime(2026, 5, 5, 15, 56, 3, micros)
+                results = [_result(name, 640, 480, dt) for name in ("a.jpg", "b.jpg")]
+                first, second = build_plans(results, settings)
+                self.assertEqual(first.final_path.name, "20260505_155603.jpg")
+                self.assertEqual(second.final_path.name, f"20260505_155603{suffix}.jpg")
 
 
 if __name__ == "__main__":

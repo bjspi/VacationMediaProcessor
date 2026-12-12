@@ -53,3 +53,11 @@ vmp/
   widget-build time from JSON catalogs in `vmp/assets/i18n/`.
   A language switch rebuilds the main window and carries the session state over
   (no rescan).
+
+## Scan and publication contracts
+
+- The scan worker consumes ordered ExifTool batches. A scan-wide set reserves rename targets. Manual renames of DONE files receive names after the bulk plans. Partial callbacks receive cumulative lists, and the final snapshot replaces the scanned range.
+- Discovery deduplicates resolved paths across roots and prepares pending rows in worker order. During a scan the table refreshes the new rows only. A failed scan drops any remaining placeholders.
+- Apply processes images through a bounded worker pool and videos serially. Only a successful per-item update marks a GUI row DONE. On cancellation the coordinator collects completed jobs and writes the run manifest before propagating cancellation.
+- GPS repair works on a same-volume copy with the original basename. It verifies the coordinates and checks the source file state before replacing the original. Temporary directories use the generated-folder prefix to keep them out of scans.
+- Manifest serialization omits dataclass fields marked as secret. Settings persistence uses its own serializer so local credentials survive restarts.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -181,9 +182,9 @@ def video_downscale_target(result: AnalysisResult, settings: AppSettings) -> tup
     height = result.height or 0
     if width <= 0 or height <= 0:
         return None
-    if width <= 1920 and height <= 1080:
+    if max(width, height) <= 1920 and min(width, height) <= 1080:
         return None
-    return 1920, 1080
+    return (1920, 1080) if width >= height else (1080, 1920)
 
 
 def video_fps_limit(result: AnalysisResult, settings: AppSettings) -> int | None:
@@ -215,14 +216,16 @@ def resolve_collision_target(
     precision (``microsecond`` > 0), a millisecond suffix like ``.450ms`` is tried
     first, giving a more meaningful disambiguator than a running index.
     """
-    source_resolved = source_path.resolve()
     base = base_dt.strftime(rename_format)
+    relative = Path(base)
+    if not relative.name or relative.anchor or ".." in relative.parts or ":" in base:
+        raise ValueError(f"Rename format must stay inside the source folder: {rename_format!r}")
 
     def _take(candidate: Path) -> Path | None:
-        if candidate.resolve() == source_resolved:
+        if candidate == source_path:
             reserved.add(candidate)
             return candidate
-        if candidate not in reserved and not candidate.exists():
+        if candidate not in reserved and not os.path.lexists(candidate):
             reserved.add(candidate)
             return candidate
         return None
@@ -253,7 +256,7 @@ def rename_target(
     local_dt = result.resolved.local_dt
     if local_dt is None or result.resolved.local_date_only:
         return None
-    target = resolve_collision_target(
+    return resolve_collision_target(
         result.item.path.parent,
         local_dt,
         settings.metadata.rename_format,
@@ -263,21 +266,44 @@ def rename_target(
         microsecond=local_dt.microsecond,
         use_subsec=settings.metadata.rename_collision_use_subsec,
     )
-    return target
 
 
-def build_plans(results: list[AnalysisResult], settings: AppSettings) -> list[MediaPlan]:
-    """Build dry-run media plans."""
-    reserved: set[Path] = set()
+def _plan_rename(result: AnalysisResult, settings: AppSettings, reserved: set[Path]) -> MediaPlan:
+    """Assign one rename-only target without changing the source format."""
+    item = result.item
+    target = rename_target(result, settings, item.path.suffix, reserved)
+    plan = MediaPlan(analysis=result, final_path=target)
+    if target is not None and target != item.path:
+        plan.actions.append(PlannedAction(
+            kind=ActionKind.RENAME,
+            description=tr("Umbenennen zu {name}.").format(name=target.name),
+            source=item.path,
+            target=target,
+        ))
+    return plan
+
+
+def finish_optional_renames(plans: list[MediaPlan], settings: AppSettings, reserved: set[Path]) -> None:
+    """Reserve names for manually selectable DONE files after all bulk targets."""
+    if settings.metadata.apply_mode == ApplyMode.RENAME_ONLY:
+        for index, plan in enumerate(plans):
+            if plan.analysis.status == PlanStatus.DONE:
+                plans[index] = _plan_rename(plan.analysis, settings, reserved)
+
+
+def build_plans(
+    results: list[AnalysisResult],
+    settings: AppSettings,
+    *,
+    reserved: set[Path] | None = None,
+) -> list[MediaPlan]:
+    """Plan a batch in discovery order, sharing reserved names across scan batches."""
+    standalone = reserved is None
+    if reserved is None:
+        reserved = set()
     plans: list[MediaPlan] = []
     mode = settings.metadata.apply_mode
     for result in results:
-        extension = final_extension(result, settings)
-        target = (
-            result.item.path
-            if mode in {ApplyMode.SAMSUNG_CLEANUP, ApplyMode.GPS_CLEANUP}
-            else rename_target(result, settings, extension, reserved)
-        )
         actions: list[PlannedAction] = []
 
         if result.status == PlanStatus.SKIP:
@@ -294,16 +320,10 @@ def build_plans(results: list[AnalysisResult], settings: AppSettings) -> list[Me
             continue
 
         if mode == ApplyMode.RENAME_ONLY:
-            if target is not None and target != result.item.path:
-                actions.append(
-                    PlannedAction(
-                        kind=ActionKind.RENAME,
-                        description=tr("Umbenennen zu {name}.").format(name=target.name),
-                        source=result.item.path,
-                        target=target,
-                    )
-                )
-            plans.append(MediaPlan(analysis=result, actions=actions, final_path=target))
+            if result.status == PlanStatus.DONE:
+                plans.append(MediaPlan(analysis=result, final_path=result.item.path))
+            else:
+                plans.append(_plan_rename(result, settings, reserved))
             continue
 
         if result.resolved.local_date_only:
@@ -339,6 +359,10 @@ def build_plans(results: list[AnalysisResult], settings: AppSettings) -> list[Me
             plans.append(MediaPlan(analysis=result, actions=actions, final_path=result.item.path))
             continue
 
+        target = result.item.path
+        if mode == ApplyMode.FULL_NORMALIZE:
+            target = rename_target(result, settings, final_extension(result, settings), reserved)
+
         if needs_image_conversion(result, settings):
             actions.append(
                 PlannedAction(
@@ -363,27 +387,18 @@ def build_plans(results: list[AnalysisResult], settings: AppSettings) -> list[Me
                         target=target,
                     )
                 )
+            description = [
+                tr("Transcode zu HEVC/x265 MP4, Bucket {bucket}, CRF {crf}").format(bucket=bucket, crf=crf)
+            ]
+            if downscale_target is not None:
+                description.append(tr("Full-HD-Downscale"))
+            if fps_limit is not None:
+                description.append(tr("max. 30 fps"))
+            description.append(_audio_transcode_description(settings))
             actions.append(
                 PlannedAction(
                     kind=ActionKind.VIDEO_TRANSCODE,
-                    description=(
-                        tr("Transcode zu HEVC/x265 MP4, Bucket {bucket}, CRF {crf}").format(bucket=bucket, crf=crf)
-                        + (
-                            "; "
-                            + ", ".join(
-                                option
-                                for option in (
-                                    tr("Full-HD-Downscale") if downscale_target is not None else "",
-                                    tr("max. 30 fps") if fps_limit is not None else "",
-                                )
-                                if option
-                            )
-                            + "; "
-                            if downscale_target is not None or fps_limit is not None
-                            else "; "
-                        )
-                        + _audio_transcode_description(settings)
-                    ),
+                    description="; ".join(description),
                     source=result.item.path,
                     target=target,
                 )
@@ -421,4 +436,6 @@ def build_plans(results: list[AnalysisResult], settings: AppSettings) -> list[Me
             )
 
         plans.append(MediaPlan(analysis=result, actions=actions, final_path=target))
+    if standalone:
+        finish_optional_renames(plans, settings, reserved)
     return plans

@@ -173,7 +173,7 @@ class MapSettings:
     """Shared map provider settings used by every map-based tool."""
 
     provider: str = "osm"
-    mapy_api_key: str = ""
+    mapy_api_key: str = field(default="", repr=False, metadata={"secret": True})
 
 
 @dataclass(slots=True)
@@ -327,3 +327,4 @@ class PipelineReport:
     skipped: int = 0
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    cancelled: bool = False

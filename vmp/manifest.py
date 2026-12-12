@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, is_dataclass
+from dataclasses import fields, is_dataclass
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
@@ -23,7 +23,13 @@ def json_default(value: Any) -> Any:
     if isinstance(value, Enum):
         return value.value
     if is_dataclass(value):
-        return asdict(value)
+        # Let the encoder traverse nested media records without deep-copying
+        # their complete metadata dictionaries for every snapshot.
+        return {
+            field.name: getattr(value, field.name)
+            for field in fields(value)
+            if not field.metadata.get("secret")
+        }
     raise TypeError(f"Cannot serialize {type(value)!r}")
 
 

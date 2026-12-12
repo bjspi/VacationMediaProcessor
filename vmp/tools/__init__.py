@@ -40,7 +40,7 @@ def write_metadata(result: AnalysisResult, path: Path, settings: AppSettings) ->
         return
     if set_tags or delete_tags:
         LOGGER.info("Writing metadata path=%s set_tags=%s delete_tags=%s", path, sorted(set_tags), sorted(delete_tags))
-        args = [settings.tools.exiftool, "-m", "-overwrite_original_in_place"]
+        args = [settings.tools.exiftool, "-m", "-overwrite_original"]
         args.extend(f"-{tag}={value}" for tag, value in set_tags.items())
         args.extend(f"-{tag}=" for tag in delete_tags)
         args.append(str(path))
@@ -139,7 +139,7 @@ def copy_all_metadata(source: Path, target: Path, settings: AppSettings, kind: M
     args = [
         settings.tools.exiftool,
         "-m",
-        "-overwrite_original_in_place",
+        "-overwrite_original",
         "-TagsFromFile",
         str(source),
         "-all:all",

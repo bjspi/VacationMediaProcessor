@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from fractions import Fraction
 from math import isfinite
 from pathlib import Path
@@ -21,7 +22,7 @@ from ..core.models import (
     RawMetadata,
 )
 from ..metadata import analyze_item, read_metadata_batch
-from ..planner import build_plans
+from ..planner import build_plans, finish_optional_renames
 from ..tools import probe_video
 from .shared import (
     CancelCallback,
@@ -68,95 +69,51 @@ def scan_items_and_plan(
     total = len(items)
     chunk_size = max(1, min(200, int(settings.exiftool_read_batch_size)))
     parallel_batches = max(1, min(8, int(settings.exiftool_parallel_batches)))
-    chunks = [(index, items[index : index + chunk_size]) for index in range(0, total, chunk_size)]
-    if parallel_batches <= 1 or len(chunks) <= 1:
-        for index, chunk in chunks:
-            raise_if_cancelled(cancel_callback)
-            emit(
-                callback,
-                Phase.METADATA_SCAN,
-                max(index, 1),
-                total,
-                tr("ExifTool liest Metadaten ({start}-{end} von {total})...").format(
-                    start=index + 1, end=index + len(chunk), total=total
-                ),
-            )
-            LOGGER.info("Reading metadata chunk %s-%s of %s", index + 1, index + len(chunk), total)
-            raw_records = read_metadata_batch(chunk, settings.tools.exiftool)
-            raise_if_cancelled(cancel_callback)
-            results.extend(_analyze_metadata_chunk(chunk, raw_records, settings))
-            if results_callback is not None:
-                results_callback(results.copy(), build_plans(results, settings))
-            emit(callback, Phase.METADATA_SCAN, min(index + len(chunk), total), total, "Metadata scan in progress...")
-    else:
+    chunks = [items[start : start + chunk_size] for start in range(0, total, chunk_size)]
+    plans: list[MediaPlan] = []
+    reserved: set[Path] = set()
+
+    def read_batch(chunk: list[MediaItem]) -> dict[Path, RawMetadata]:
+        raise_if_cancelled(cancel_callback)
+        return read_metadata_batch(chunk, settings.tools.exiftool)
+
+    # map yields in discovery order even when later reads finish first. Reserve
+    # each target once, so previews and the returned plan agree across batches.
+    parallel = parallel_batches > 1 and len(chunks) > 1
+    if chunks:
         emit(
-            callback,
-            Phase.METADATA_SCAN,
-            1 if total else 0,
-            total,
+            callback, Phase.METADATA_SCAN, 0, total,
             tr("ExifTool liest Metadaten in {count} Batches ({parallel} parallel)...").format(
-                count=len(chunks), parallel=parallel_batches
+                count=len(chunks), parallel=min(len(chunks), parallel_batches)
             ),
         )
-        LOGGER.info(
-            "Reading metadata in %s chunks of up to %s files with %s parallel ExifTool processes",
-            len(chunks), chunk_size, parallel_batches,
-        )
-        completed: dict[int, tuple[int, list[MediaItem], dict[Path, RawMetadata]]] = {}
-        next_flush = 0
-        completed_files = 0
-        with ThreadPoolExecutor(max_workers=parallel_batches) as executor:
-            futures = {
-                executor.submit(
-                    _read_metadata_chunk,
-                    chunk,
-                    settings.tools.exiftool,
-                    cancel_callback,
-                ): (chunk_index, index, chunk)
-                for chunk_index, (index, chunk) in enumerate(chunks)
-            }
-            for future in as_completed(futures):
-                raise_if_cancelled(cancel_callback)
-                chunk_index, index, chunk = futures[future]
-                raw_records = future.result()
-                completed[chunk_index] = (index, chunk, raw_records)
-                completed_files += len(chunk)
-                LOGGER.info("Metadata chunk %s-%s of %s finished", index + 1, index + len(chunk), total)
-                while next_flush in completed:
-                    _index, ready_chunk, ready_records = completed.pop(next_flush)
-                    results.extend(_analyze_metadata_chunk(ready_chunk, ready_records, settings))
-                    next_flush += 1
-                if results_callback is not None:
-                    results_callback(results.copy(), build_plans(results, settings))
-                emit(callback, Phase.METADATA_SCAN, completed_files, total, "Metadata scan in progress...")
+    with ThreadPoolExecutor(max_workers=parallel_batches) if parallel else nullcontext() as pool:
+        batches = pool.map(read_batch, chunks) if pool else map(read_batch, chunks)
+        for chunk, records in zip(chunks, batches, strict=True):
+            raise_if_cancelled(cancel_callback)
+            batch = _analyze_metadata_chunk(chunk, records, settings, cancel_callback)
+            results.extend(batch)
+            plans.extend(build_plans(batch, settings, reserved=reserved))
+            if results_callback is not None:
+                results_callback(results.copy(), plans.copy())
+            emit(callback, Phase.METADATA_SCAN, len(results), total, "Metadata scan in progress...")
     raise_if_cancelled(cancel_callback)
-    emit(callback, Phase.PLANNING, total, total, "Building dry-run plan...")
-    plans = build_plans(results, settings)
+    finish_optional_renames(plans, settings, reserved)
+    emit(callback, Phase.PLANNING, total, total, "Dry-run plan ready.")
     LOGGER.info("Item scan finished with %s results and %s plans", len(results), len(plans))
     return results, plans
-
-
-def _read_metadata_chunk(
-    chunk: list[MediaItem],
-    exiftool: str,
-    cancel_callback: CancelCallback | None,
-) -> dict[Path, RawMetadata]:
-    """Read one scheduled batch only if it has not been cancelled meanwhile."""
-    raise_if_cancelled(cancel_callback)
-    records = read_metadata_batch(chunk, exiftool)
-    raise_if_cancelled(cancel_callback)
-    return records
-
 
 
 def _analyze_metadata_chunk(
     chunk: list[MediaItem],
     raw_records: dict[Path, RawMetadata],
     settings: AppSettings,
+    cancel_callback: CancelCallback | None,
 ) -> list[AnalysisResult]:
     """Analyze one metadata chunk while preserving discovery order."""
     results: list[AnalysisResult] = []
     for item in chunk:
+        raise_if_cancelled(cancel_callback)
         raw = raw_records.get(item.path.resolve())
         if raw is None:
             results.append(_missing_metadata_result(item))

@@ -45,7 +45,7 @@ def _parse_position(value: str | None) -> tuple[float, float] | None:
 
 
 
-def _parse_coordinate(value: str | None) -> float | None:
+def _parse_coordinate(value: str | None, fallback_ref: str | None = None) -> float | None:
     """Parse a single GPS coordinate (decimal or 'D deg M' S" H') into a float."""
     if value is None:
         return None
@@ -53,7 +53,8 @@ def _parse_coordinate(value: str | None) -> float | None:
     if not value:
         return None
     try:
-        return float(value)
+        decimal = float(value)
+        return -abs(decimal) if fallback_ref and fallback_ref.upper().startswith(("S", "W")) else decimal
     except ValueError:
         pass
     match = _GPS_DMS_RE.search(value)
@@ -63,7 +64,9 @@ def _parse_coordinate(value: str | None) -> float | None:
     minutes = float(match.group("min") or 0.0)
     seconds = float(match.group("sec") or 0.0)
     decimal = abs(degrees) + minutes / 60.0 + seconds / 3600.0
-    ref = (match.group("ref") or "").upper()
+    # ExifTool reports unsigned DMS plus a separate "West" or "South".
+    # The e in "deg" must never be treated as an east hemisphere marker.
+    ref = (match.group("ref") or fallback_ref or "")[:1].upper()
     negative = degrees < 0 or ref in ("S", "W")
     return -decimal if negative else decimal
 
@@ -109,12 +112,8 @@ def gps_coordinates(tags: dict[str, Any]) -> tuple[float, float] | None:
         return None
     lat_ref = get_first_str(tags, "GPS:GPSLatitudeRef", "Composite:GPSLatitudeRef")
     lon_ref = get_first_str(tags, "GPS:GPSLongitudeRef", "Composite:GPSLongitudeRef")
-    if lat_ref and not re.search(r"[NSEW]", lat_raw, re.IGNORECASE):
-        lat_raw = f"{lat_raw} {lat_ref}"
-    if lon_ref and not re.search(r"[NSEW]", lon_raw, re.IGNORECASE):
-        lon_raw = f"{lon_raw} {lon_ref}"
-    latitude = _parse_coordinate(lat_raw)
-    longitude = _parse_coordinate(lon_raw)
+    latitude = _parse_coordinate(lat_raw, lat_ref)
+    longitude = _parse_coordinate(lon_raw, lon_ref)
     if latitude is None or longitude is None:
         return None
     if latitude == 0.0 and longitude == 0.0:
