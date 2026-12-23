@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from PyQt6.QtWidgets import QApplication
-
+from tests.qt_app import qt_application
 from vmp.core.models import AppSettings, MapSettings
 from vmp.core.settings import load_settings, save_settings, settings_from_payload
 from vmp.gui.common.map_provider import MapProviderSwitch
@@ -58,8 +56,7 @@ class MapSettingsPersistenceTests(unittest.TestCase):
 class MapProviderWidgetTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        cls.app = QApplication.instance() or QApplication([])
+        qt_application()
 
     def test_tool_combo_updates_shared_settings_and_calls_common_callback(self) -> None:
         settings = MapSettings()

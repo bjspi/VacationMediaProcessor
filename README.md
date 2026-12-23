@@ -43,7 +43,7 @@ Converts HEIC/HEIF (and optionally PNG) to JPEG, and transcodes videos to modern
 
 **Because not every random vacation clip needs 60 fps.** If your partner's iPhone is once again set to 60 fps for a perfectly ordinary walk to the beach, tick **Limit video to a maximum of 30 FPS**. VMP caps only clips above 30 fps, leaves 24/25/30‑fps footage alone, and folds the frame‑rate reduction into the same FFmpeg pass as HEVC encoding and optional Full‑HD downscaling — no second quality hit.
 
-**HDR stays HDR.** 10‑bit footage is encoded in 10 bit with its color information. Cover pictures and Apple's spatial‑audio track, which FFmpeg cannot handle, are left out; the regular audio track is kept. This applies to videos: re‑encoding a *picture* drops its HDR gain map (Ultra HDR, Apple HDR). The picture itself looks the same, but it no longer lights up on HDR screens.
+**HDR stays HDR.** 10‑bit footage is encoded in 10 bit with its color information. Cover pictures and Apple's spatial‑audio track, which FFmpeg cannot handle, are left out; the regular audio track is kept. This applies to videos: re‑encoding a *picture* drops its HDR gain map (Ultra HDR, Apple HDR). The picture itself looks the same, but it no longer lights up on HDR screens. The same goes for depth maps that Android phones attach to a JPEG; **JPG Fix** and **Rename only** keep all of it.
 
 **One pass, per-resolution — something HandBrake and Shutter Encoder can't do.** Neither of them lets you assign a *separate CRF per source resolution*, or downscale 4K → Full HD *with its own quality target*, in a single batch pass — you'd script it or queue each resolution by hand. Here FHD/QHD/4K each carry their own CRF, oversized clips are capped to Full HD on the way through, and every clip is handled in the same run. → **[See the per-resolution buckets ↓](#video-quality)**
 
@@ -57,7 +57,7 @@ When GDepth preservation is enabled for a detected depth-bearing HEIC/HEIF, the 
 A dedicated timestamp resolver cross‑checks every date source, derives the timezone offset, and even corrects Samsung clips that store the *end* of the recording in UTC. A time zone is only written when it is known, never guessed from a lagging GPS clock. Real capture tags always win over guesses, each result carries a **confidence** rating (high/medium/low), and any conflict is flagged for you. It even **warns when your trip spans more weeks than expected**, so a single file with a wrong year stands out instead of scattering your library across the calendar.
 
 ### 🧹 "There's junk metadata everywhere"
-Removes Samsung motion‑photo trailers, depth‑map cruft, and other unwanted tags — with dedicated **Samsung cleanup** and **Samsung + GPS cleanup** modes when you *only* want a cleanup and nothing else.
+Removes Samsung motion‑photo trailers, depth‑map cruft, empty `0/0` GPS positions and other unwanted tags — with dedicated **Samsung cleanup** and **Samsung + GPS cleanup** modes when you *only* want a cleanup and nothing else.
 
 ### 🗺️ "One giant folder — I want to split it into separate trips"
 Open the **Trip Lasso**: draw a polygon on a **map** (photos plotted by GPS), and/or pick days on an interactive **date histogram** (click‑and‑drag to select date ranges). Review the matches as a **thumbnail strip**, then **move or copy** just those files into a new subfolder — whose name is even suggested via reverse geocoding. Perfect for untangling a year‑end dump into per‑trip folders.
@@ -319,3 +319,5 @@ Qt-free core (`core/`, `timestamps/`, `metadata/`, `gps/`, `tools/`, `pipeline/`
 ```powershell
 python -m unittest
 ```
+
+To check the app against your own pictures, put them into a folder below `temp_samples/` (ignored by Git) and describe the expected results in an `expected.toml`. `tests/test_real_samples.py` explains the format and compares names, time zones, positions, sizes, color profiles and camera tags.

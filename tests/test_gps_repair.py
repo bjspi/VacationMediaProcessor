@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import os
 import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
+from tests.qt_app import qt_application
 from vmp.core.models import (
     Confidence,
     GpsRepairSettings,
@@ -351,9 +349,8 @@ class GpsMetadataTests(unittest.TestCase):
 class GpsRepairDialogTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        from PyQt6.QtWidgets import QApplication
 
-        cls.app = QApplication.instance() or QApplication([])
+        qt_application()
 
     @patch("vmp.gui.gps.map_panel.webengine_available", return_value=False)
     def test_offline_dialog_starts_unchecked_and_safe_button_selects_only_safe(self, _webengine) -> None:

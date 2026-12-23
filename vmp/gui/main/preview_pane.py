@@ -55,6 +55,12 @@ class PreviewLabel(QLabel):
             )
 
 
+class _DecodedPreview(QObject):
+    """Hands a decoded file to the GUI thread; has no parent, as it may outlive the window."""
+
+    ready = pyqtSignal(int, object)  # request, QImage | None
+
+
 class PreviewController(QObject):
     """Decodes the selected file in the background.
 
@@ -62,15 +68,14 @@ class PreviewController(QObject):
     files but the last one are skipped.
     """
 
-    _decoded = pyqtSignal(int, object)  # request, QImage | None
-
     def __init__(self, label: PreviewLabel, settings: AppSettings) -> None:
         super().__init__(label)
         self._label = label
         self._settings = settings
         self._latest_request = 0
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="preview")
-        self._decoded.connect(self._show)
+        self._decoded = _DecodedPreview()
+        self._decoded.ready.connect(self._show)
 
     def clear(self) -> None:
         """Show nothing, also when a file is still being decoded."""
@@ -86,7 +91,7 @@ class PreviewController(QObject):
     def _decode(self, request: int, path: Path) -> None:
         """Decode a file unless another one was selected in the meantime (background thread)."""
         if request == self._latest_request:
-            self._decoded.emit(request, decode_image(path, self._settings.tools.ffmpeg, _DECODE_SIZE))
+            self._decoded.ready.emit(request, decode_image(path, self._settings.tools.ffmpeg, _DECODE_SIZE))
 
     def _show(self, request: int, image: QImage | None) -> None:
         """Show a decoded image if it still belongs to the selected file."""

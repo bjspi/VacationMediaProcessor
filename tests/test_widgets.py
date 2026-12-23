@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
-import os
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PyQt6 import sip
+from PyQt6.QtWidgets import QWidget
 
-from PyQt6.QtWidgets import QApplication, QWidget
-
+from tests.qt_app import qt_application
+from vmp.core.models import AppSettings
 from vmp.gui.common.widgets import BadgeHeaderButton
+from vmp.gui.lasso.folder_name import FolderNameSuggester
 from vmp.gui.main.header import build_header
+from vmp.gui.main.preview_pane import PreviewController, PreviewLabel
 
 
 class BadgeHeaderButtonTests(unittest.TestCase):
@@ -18,7 +22,7 @@ class BadgeHeaderButtonTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.app = QApplication.instance() or QApplication([])
+        qt_application()
 
     def test_zero_badge_is_hidden_and_positive_badge_is_visible(self) -> None:
         button = BadgeHeaderButton()
@@ -51,3 +55,25 @@ class BadgeHeaderButtonTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClosedWindowTests(unittest.TestCase):
+    """Background threads may finish after the window they work for is gone."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        qt_application()
+
+    def test_preview_may_finish_after_its_window(self) -> None:
+        label = PreviewLabel()
+        controller = PreviewController(label, AppSettings())
+        sip.delete(label)
+        with patch("vmp.gui.main.preview_pane.decode_image", return_value=None):
+            controller._decode(controller._latest_request, Path("photo.jpg"))
+
+    def test_place_lookup_may_finish_after_its_dialog(self) -> None:
+        dialog = QWidget()
+        names = FolderNameSuggester(dialog)
+        sip.delete(dialog)
+        with patch("vmp.gui.lasso.folder_name.reverse_geocode_place", return_value="Palma"):
+            names._look_up(39.57, 2.65, " 2026", 0)

@@ -33,6 +33,8 @@ _SW_SHOWNORMAL = 1
 _QUICK_EXIT_SECONDS = 2.0
 _QUICK_EXIT_LOG_CHARS = 4000
 
+_UTF8_FILE_NAMES = ("-charset", "filename=utf8")
+
 
 @dataclass(slots=True)
 class ProcessResult:
@@ -141,15 +143,21 @@ def run_process(args: list[str], *, check: bool = True, stdin_lines: Sequence[st
     return result
 
 
-def run_exiftool(args: list[str], *, check: bool = True) -> ProcessResult:
+def run_exiftool(args: list[str], *next_commands: list[str], check: bool = True) -> ProcessResult:
     """Run ExifTool (``args[0]``) with the remaining arguments as a UTF-8 argfile.
+
+    ``next_commands`` run one after the other in the same process, as starting ExifTool
+    takes longer than most edits.
 
     Windows hands ExifTool its command line in the ANSI code page, so folders such as
     "Český Krumlov" cannot be opened and "Österreich" is reported back garbled. An
     argfile is read as UTF-8 and is not subject to the command-line length limit.
     """
     executable, *arguments = args
-    return run_process([executable, "-@", "-"], check=check, stdin_lines=("-charset", "filename=utf8", *arguments))
+    lines = [*_UTF8_FILE_NAMES, *arguments]
+    for command in next_commands:
+        lines.extend(["-execute", *_UTF8_FILE_NAMES, *command])
+    return run_process([executable, "-@", "-"], check=check, stdin_lines=lines)
 
 
 def _visible_window_startupinfo() -> subprocess.STARTUPINFO | None:  # type: ignore[name-defined]

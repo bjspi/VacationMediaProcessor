@@ -18,6 +18,10 @@ from ..timestamps.parsing import (
     format_iso_z,
     format_offset,
 )
+from .gps import has_gps
+
+_IPTC_DATE_TAG = "IPTC:DateCreated"
+_IPTC_TIME_TAG = "IPTC:TimeCreated"
 
 # Identifies files VMP already normalized. Released versions wrote it, so it must stay.
 _NORMALIZER_MARKER = "VacationMediaProcessor"
@@ -89,8 +93,13 @@ def _present_cleanup_tags(tags: dict[str, Any], candidates: Iterable[str]) -> li
 
 def _full_cleanup_tags(result: AnalysisResult) -> list[str]:
     """Return the leftovers Full normalize removes from this file."""
+    tags = result.metadata.tags
     candidates = _IMAGE_CLEANUP_TAGS if result.item.kind == MediaKind.IMAGE else _VIDEO_CLEANUP_TAGS
-    return _present_cleanup_tags(result.metadata.tags, candidates)
+    cleanup_tags = _present_cleanup_tags(tags, candidates)
+    if "GPS:GPSLatitude" in tags and not has_gps(tags):
+        # Without a GPS fix, phones store an empty position or 0/0, which maps show off Africa.
+        cleanup_tags.append("GPS:All")
+    return cleanup_tags
 
 
 def metadata_write_tags(result: AnalysisResult, settings: MetadataSettings) -> tuple[dict[str, str], list[str]]:
@@ -110,9 +119,24 @@ def metadata_write_tags(result: AnalysisResult, settings: MetadataSettings) -> t
     if not is_image and result.resolved.utc_dt is None:
         # FFmpeg repeats the header date here and calls it UTC, although nobody knows its zone.
         delete_tags.append("Keys:CreationTime")
+    if is_image and _IPTC_TIME_TAG in result.metadata.tags:
+        set_tags.update(_iptc_date_tags(result.resolved))
+        if result.resolved.offset is None:
+            delete_tags.append(_IPTC_TIME_TAG)
     if settings.write_comment and not has_existing_normalizer_comment(result.metadata.tags, result.item.kind):
-        set_tags["EXIF:UserComment" if is_image else "QuickTime:Comment"] = build_normalizer_note(result.resolved)
+        note = build_normalizer_note(result.resolved)
+        if is_image:
+            # The comment may hold something worth keeping: iPhones mark a "Screenshot" here.
+            comment = _single_line(str(result.metadata.tags.get("ExifIFD:UserComment", "")))
+            set_tags["EXIF:UserComment"] = f"{comment}; {note}" if comment else note
+        else:
+            set_tags["QuickTime:Comment"] = note
     return set_tags, delete_tags
+
+
+def _single_line(text: str) -> str:
+    """Return printable text in one line; ExifTool would read a further line as another argument."""
+    return " ".join("".join(char if char.isprintable() else " " for char in text).split())
 
 
 def _image_date_tags(resolved: ResolvedTimestamp) -> dict[str, str]:
@@ -123,6 +147,15 @@ def _image_date_tags(resolved: ResolvedTimestamp) -> dict[str, str]:
     if resolved.offset is not None:
         offset_keys = ("EXIF:OffsetTimeOriginal", "EXIF:OffsetTime", "EXIF:OffsetTimeDigitized")
         tags.update(dict.fromkeys(offset_keys, format_offset(resolved.offset)))
+    return tags
+
+
+def _iptc_date_tags(resolved: ResolvedTimestamp) -> dict[str, str]:
+    """Return the IPTC capture date; the time only with its zone, or ExifTool adds the one of this computer."""
+    assert resolved.local_dt is not None
+    tags = {_IPTC_DATE_TAG: f"{resolved.local_dt:%Y:%m:%d}"}
+    if resolved.offset is not None:
+        tags[_IPTC_TIME_TAG] = f"{resolved.local_dt:%H:%M:%S}{format_offset(resolved.offset)}"
     return tags
 
 

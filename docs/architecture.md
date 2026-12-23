@@ -56,6 +56,12 @@ vmp/
   costs nothing until they are visible. `table/columns.py` holds every column with its
   minimum width and `fit_widths`, a pure function that shares the available space among
   the columns the user has not sized.
+- **Metadata of converted pictures:** the EXIF data is copied as one block, everything else
+  tag by tag, and both the copy and the edits run in one ExifTool process. Copied tag by
+  tag, pictures with two EXIF blocks or duplicate maker notes lose data.
+- **Background threads and Qt:** a thread reports through a small `QObject` without a
+  parent, which may outlive the window, and `gui/app.py` keeps the `QApplication` until the
+  process ends. Otherwise closing a window during a preview crashes.
 - **Settings:** each option is declared once in `core/models.py` with its default and its
   range or choices. The loader, the spin boxes and the settings dialog read them there.
 - **Colors:** `gui/common/colors.py` is the only place with color values. The QSS files,

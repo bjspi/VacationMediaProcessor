@@ -17,6 +17,10 @@ from .main import MainWindow
 
 LOGGER = get_logger(__name__)
 
+# Lives until the process ends. A preview that is still being decoded when the window closes
+# reports to Qt afterwards, which crashes if the application is gone by then.
+_application: QApplication | None = None
+
 
 def _report_unexpected_error(kind: type[BaseException], error: BaseException, trace: TracebackType | None) -> None:
     """Log and show an error nobody handled; without this hook PyQt would end the app at once."""
@@ -26,12 +30,13 @@ def _report_unexpected_error(kind: type[BaseException], error: BaseException, tr
 
 def run_app() -> int:
     """Run the Qt application."""
+    global _application
     # Required before the QApplication exists so the Trip Lasso QtWebEngine map
     # renders (otherwise the embedded web view stays black).
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
     # QtWebEngine's Chromium needs argv[0]; an empty list crashes it with
     # "the program name is not passed to QCoreApplication".
-    app = QApplication(sys.argv or ["vacation-media-processor"])
+    app = _application = QApplication(sys.argv or ["vacation-media-processor"])
     sys.excepthook = _report_unexpected_error
     # Resolve the UI language before any window builds its (translated) strings.
     init_language(load_settings().language, QLocale.system().name())

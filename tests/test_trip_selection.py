@@ -9,6 +9,7 @@ from pathlib import Path
 
 from PyQt6.QtGui import QImage
 
+from tests.qt_app import qt_application
 from vmp.gps.positions import Position
 from vmp.gui.common.file_transfer import parent_directory, transfer_file, unique_target
 from vmp.gui.common.thumbnails import ThumbnailService, ThumbRelay
@@ -246,9 +247,8 @@ class ThumbStripToggleTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        from PyQt6.QtWidgets import QApplication
 
-        cls.app = QApplication.instance() or QApplication([])
+        qt_application()
 
     def _strip_with_items(self, count: int):
         from PyQt6.QtCore import QSize, Qt
@@ -266,7 +266,7 @@ class ThumbStripToggleTests(unittest.TestCase):
             item.setSizeHint(QSize(140, 154))
             strip.addItem(item)
         strip.show()
-        self.app.processEvents()
+        qt_application().processEvents()
         return strip
 
     @staticmethod
@@ -350,9 +350,8 @@ class DayHistogramWidgetTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        from PyQt6.QtWidgets import QApplication
 
-        cls.app = QApplication.instance() or QApplication([])
+        qt_application()
 
     def test_date_at_position_maps_horizontal_bars(self) -> None:
         widget = DayHistogramWidget()
@@ -378,9 +377,8 @@ class SelectionViewTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        from PyQt6.QtWidgets import QApplication
 
-        cls.app = QApplication.instance() or QApplication([])
+        qt_application()
 
     def test_unchecked_files_are_left_out(self) -> None:
         from PyQt6.QtCore import Qt

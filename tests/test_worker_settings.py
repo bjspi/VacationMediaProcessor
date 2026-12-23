@@ -1,12 +1,10 @@
 """Settings isolation at the GUI/pipeline boundary."""
 
-import os
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from PyQt6.QtWidgets import QApplication
-
+from tests.qt_app import qt_application
 from vmp.core.models import AppSettings, PipelineReport
 from vmp.gui.main.window import MainWindow
 from vmp.gui.workers import (
@@ -20,8 +18,7 @@ from vmp.gui.workers import (
 class WorkerSettingsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        cls.app = QApplication.instance() or QApplication([])
+        qt_application()
 
     def test_all_workers_snapshot_nested_settings_before_start(self) -> None:
         for factory in (

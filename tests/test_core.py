@@ -16,8 +16,9 @@ from unittest.mock import MagicMock, patch
 
 from PIL import ExifTags, Image
 from PyQt6.QtGui import QCloseEvent
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import QMessageBox
 
+from tests.qt_app import qt_application
 from vmp.core.models import (
     ActionKind,
     AnalysisResult,
@@ -881,9 +882,7 @@ class SettingsDialogTests(unittest.TestCase):
 
     def test_diff_tool_template_directory_shows_error_and_does_not_save(self) -> None:
         """Saving should reject a diff template whose command points at a folder."""
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        app = QApplication.instance() or QApplication([])
-        self.assertIsNotNone(app)
+        qt_application()
         with tempfile.TemporaryDirectory() as tmp:
             settings = AppSettings()
             settings.diff_tools.video = f'"{tmp}" "$source" "$target"'
@@ -899,9 +898,7 @@ class SettingsDialogTests(unittest.TestCase):
 
     def test_surface_settings_save_parallel_worker_values(self) -> None:
         """The settings dialog should persist UI/parallelism settings into AppSettings."""
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        app = QApplication.instance() or QApplication([])
-        self.assertIsNotNone(app)
+        qt_application()
         settings = AppSettings()
         with patch("vmp.gui.settings.dialog.save_settings") as save_settings_mock:
             dialog = SettingsDialog(settings)
@@ -927,8 +924,11 @@ class SettingsDialogTests(unittest.TestCase):
 
 class WindowTestCase(unittest.TestCase):
     def setUp(self) -> None:
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        self._app = QApplication.instance() or QApplication([])
+        qt_application()
+        # A preview still being decoded would keep a file open that the test is about to delete.
+        no_preview = patch("vmp.gui.main.preview_pane.decode_image", return_value=None)
+        no_preview.start()
+        self.addCleanup(no_preview.stop)
 
     def _window(self, settings: AppSettings | None = None) -> MainWindow:
         with (
@@ -1872,6 +1872,41 @@ class MetadataCleanupTests(unittest.TestCase):
         self.assertIn("Keys:CreationTime", delete_tags)
         self.assertFalse([tag for tag in set_tags if tag.startswith("Keys:Creation")])
 
+    def _picture_edits(self, tags: dict[str, str], offset: timedelta | None) -> tuple[dict[str, str], list[str]]:
+        """Return the tags set and deleted for a picture with these extra tags."""
+        item = MediaItem(Path("photo.jpg"), Path(), MediaKind.IMAGE)
+        resolved = ResolvedTimestamp(datetime(2025, 10, 11, 12, 6, 36), None, offset, Confidence.HIGH)
+        analysis = AnalysisResult(item, RawMetadata("photo.jpg", tags), resolved, PlanStatus.OK)
+        return metadata_write_tags(analysis, AppSettings().metadata)
+
+    def test_existing_comment_is_kept_in_front_of_the_note(self) -> None:
+        for comment, kept in (
+            ("Screenshot", "Screenshot"),
+            ("mode: 1;\n-delete_original!\0", "mode: 1; -delete_original!"),
+        ):
+            set_tags, _delete_tags = self._picture_edits({"ExifIFD:UserComment": comment}, timedelta(hours=2))
+            self.assertRegex(set_tags["EXIF:UserComment"], f"^{kept}; VacationMediaProcessor normalized")
+
+    def test_position_without_a_fix_is_removed(self) -> None:
+        """Huawei stores an empty position, vivo 0/0, which maps show off the coast of Africa."""
+        for latitude, longitude, is_removed in (
+            ("", "", True),
+            ("0 deg 0' 0.00\"", "0 deg 0' 0.00\"", True),
+            ("48 deg 8' 14.00\" N", "11 deg 34' 31.00\" E", False),
+        ):
+            tags = {"GPS:GPSLatitude": latitude, "GPS:GPSLongitude": longitude}
+            _set_tags, delete_tags = self._picture_edits(tags, timedelta(hours=2))
+            self.assertEqual("GPS:All" in delete_tags, is_removed, latitude)
+
+    def test_iptc_time_never_gets_the_zone_of_this_computer(self) -> None:
+        tags = {"IPTC:DateCreated": "2025:10:11", "IPTC:TimeCreated": "12:06:36"}
+        set_tags, _delete_tags = self._picture_edits(tags, timedelta(hours=2))
+        self.assertEqual(set_tags["IPTC:TimeCreated"], "12:06:36+02:00")
+
+        set_tags, delete_tags = self._picture_edits(tags, None)
+        self.assertNotIn("IPTC:TimeCreated", set_tags)
+        self.assertIn("IPTC:TimeCreated", delete_tags)
+
 
 class ImageConversionOrientationTests(unittest.TestCase):
     """Regression tests for the double-rotation fix during image conversion."""
@@ -1910,8 +1945,8 @@ class ImageConversionOrientationTests(unittest.TestCase):
             result = analyze_item(item, RawMetadata(name, {"IFD0:Orientation": "Rotate 90 CW"}), MetadataSettings())
             with self.subTest(name=name), patch("vmp.tools.run_exiftool") as run_exiftool:
                 write_metadata(result, Path("out"), AppSettings(), copy_from=item.path)
-            args = run_exiftool.call_args.args[0]
-            for expected in ("-IFD0:Orientation=", "-IFD1:All=", "-ICC_Profile"):
+            args = [arg for command in run_exiftool.call_args.args for arg in command]
+            for expected in ("-IFD0:Orientation=", "-IFD1:All=", "-ICC_Profile", "-EXIF"):
                 self.assertEqual(expected in args, kind == MediaKind.IMAGE)
 
 

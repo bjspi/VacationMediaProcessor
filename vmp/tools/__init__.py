@@ -23,7 +23,8 @@ __all__ = ["convert_image", "embed_gdepth", "maintain_jpeg", "transcode_video", 
 
 LOGGER = get_logger(__name__)
 
-_UPRIGHT_ORIENTATION = "Horizontal (normal)"
+# Some phones store an orientation of 0, which says nothing and is no reason to turn anything.
+_TURNED_ORIENTATIONS = ("Rotate", "Mirror")
 
 
 def write_metadata(
@@ -40,9 +41,12 @@ def write_metadata(
     """
     set_tags, delete_tags = metadata_write_tags(result, settings.metadata)
     edits = [*(f"-{tag}={value}" for tag, value in set_tags.items()), *(f"-{tag}=" for tag in delete_tags)]
+    commands = [edits] if edits else []
     if copy_from is not None:
-        edits = [*_metadata_copy_args(result, copy_from), *edits]
-    if edits:
+        commands = [[*_tag_copy_args(result, copy_from), *edits]]
+        if result.item.kind == MediaKind.IMAGE:
+            commands.insert(0, _exif_block_copy_args(copy_from))
+    if commands:
         LOGGER.info(
             "Writing metadata path=%s copy_from=%s set_tags=%s delete_tags=%s",
             path,
@@ -50,7 +54,8 @@ def write_metadata(
             sorted(set_tags),
             sorted(delete_tags),
         )
-        run_exiftool([settings.tools.exiftool, "-m", "-overwrite_original", *edits, str(path)])
+        first, *others = (["-m", "-overwrite_original", *command, str(path)] for command in commands)
+        run_exiftool([settings.tools.exiftool, *first], *others)
     local_dt = result.resolved.local_dt
     if local_dt is not None and _should_set_filesystem_dates(result, settings):
         # Naive on purpose: the file manager should show the capture wall-clock time.
@@ -66,8 +71,18 @@ def _should_set_filesystem_dates(result: AnalysisResult, settings: AppSettings) 
     )
 
 
-def _metadata_copy_args(result: AnalysisResult, source: Path) -> list[str]:
-    """Return ExifTool arguments that copy the metadata of ``source``.
+def _exif_block_copy_args(source: Path) -> list[str]:
+    """Return ExifTool arguments that copy the EXIF data of a picture unchanged.
+
+    Copied tag by tag, some phones lose data: Huawei stores a second, nearly empty EXIF
+    block whose values would win, and maker notes that are stored twice survive only by
+    chance. As a block, the first one counts, as in every viewer.
+    """
+    return ["-TagsFromFile", str(source), "-EXIF"]
+
+
+def _tag_copy_args(result: AnalysisResult, source: Path) -> list[str]:
+    """Return ExifTool arguments that copy the metadata of ``source``, for pictures all but EXIF.
 
     ``-all:all`` leaves out the ICC profile, without which Display-P3 photos look
     washed out. The Orientation tag is deleted because ``convert_image`` already baked
@@ -78,8 +93,9 @@ def _metadata_copy_args(result: AnalysisResult, source: Path) -> list[str]:
     args = ["-n", "-TagsFromFile", str(source), "-all:all", "-unsafe"]
     if result.item.kind != MediaKind.IMAGE:
         return args
+    args.extend(["--EXIF:all", "--MakerNotes:all"])
     args.extend(["-ICC_Profile", "-IFD0:Orientation=", "-XMP-tiff:Orientation="])
     args.extend(f"-{tag}=" for tag in LOST_BY_CONVERSION_TAGS)
-    if result.metadata.tags.get("IFD0:Orientation", _UPRIGHT_ORIENTATION) != _UPRIGHT_ORIENTATION:
+    if str(result.metadata.tags.get("IFD0:Orientation")).startswith(_TURNED_ORIENTATIONS):
         args.append("-IFD1:All=")
     return args

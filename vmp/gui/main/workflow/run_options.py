@@ -102,7 +102,8 @@ class RunOptions(OptionGroup):
             metadata.cleanup_enabled,
             tr(
                 "Entfernt beim Schreiben typische Metadaten-Reste: XMP-xmp:CreateDate, XMP-xmp:ModifyDate, "
-                "XMP-photoshop:DateCreated, GPS:GPSDateStamp und GPS:GPSTimeStamp; bei Videos zusätzlich Trailer."
+                "XMP-photoshop:DateCreated, GPS:GPSDateStamp, GPS:GPSTimeStamp und GPS-Daten ohne gültige Position; "
+                "bei Videos zusätzlich Trailer."
             ),
         )
         self.filesystem_dates_check = self._add_checkbox(

@@ -110,7 +110,7 @@
   "Difftool 2 (Videos): {tool}": "Diff tool 2 (videos): {tool}",
   "Difftools": "Diff Tools",
   "Doppelte iPhone-Paare (IMG / IMG_E) aufräumen": "Clean up duplicate iPhone pairs (IMG / IMG_E)",
-  "Entfernt beim Schreiben typische Metadaten-Reste: XMP-xmp:CreateDate, XMP-xmp:ModifyDate, XMP-photoshop:DateCreated, GPS:GPSDateStamp und GPS:GPSTimeStamp; bei Videos zusätzlich Trailer.": "When writing, removes typical metadata leftovers: XMP-xmp:CreateDate, XMP-xmp:ModifyDate, XMP-photoshop:DateCreated, GPS:GPSDateStamp and GPS:GPSTimeStamp; for videos also trailers.",
+  "Entfernt beim Schreiben typische Metadaten-Reste: XMP-xmp:CreateDate, XMP-xmp:ModifyDate, XMP-photoshop:DateCreated, GPS:GPSDateStamp, GPS:GPSTimeStamp und GPS-Daten ohne gültige Position; bei Videos zusätzlich Trailer.": "When writing, removes typical metadata leftovers: XMP-xmp:CreateDate, XMP-xmp:ModifyDate, XMP-photoshop:DateCreated, GPS:GPSDateStamp, GPS:GPSTimeStamp and GPS data without a valid position; for videos also trailers.",
   "Enthält…": "Contains…",
   "Erkannt": "Detected",
   "Erster/letzter Tag – Reisetag prüfen": "First/last day – check travel day",

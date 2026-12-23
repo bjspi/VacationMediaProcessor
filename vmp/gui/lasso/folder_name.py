@@ -13,11 +13,16 @@ from .trip_selection import TripSelection, centroid_of
 _LOOKUP_DELAY_MS = 400
 
 
+class _FoundName(QObject):
+    """Hands a name to the GUI thread; has no parent, as it may outlive the dialog."""
+
+    ready = pyqtSignal(str, int)  # name, number of the request
+
+
 class FolderNameSuggester(QObject):
     """Looks up the place of a selection once the user stops changing it."""
 
     suggested = pyqtSignal(str)
-    _answered = pyqtSignal(str, int)  # name, number of the request; emitted by the lookup thread
 
     def __init__(self, parent: QObject) -> None:
         super().__init__(parent)
@@ -27,7 +32,8 @@ class FolderNameSuggester(QObject):
         self._timer.setSingleShot(True)
         self._timer.setInterval(_LOOKUP_DELAY_MS)
         self._timer.timeout.connect(self._start_lookup)
-        self._answered.connect(self._deliver)
+        self._found = _FoundName()
+        self._found.ready.connect(self._deliver)
 
     def look_up(self, selection: TripSelection) -> None:
         """Search a name for the selection; answers for earlier ones are dropped."""
@@ -48,7 +54,7 @@ class FolderNameSuggester(QObject):
         """Translate the position into a place name (runs on its own thread)."""
         place = reverse_geocode_place(latitude, longitude)
         if place is not None:
-            self._answered.emit(sanitize_folder_name(f"{place}{year}"), request)
+            self._found.ready.emit(sanitize_folder_name(f"{place}{year}"), request)
 
     def _deliver(self, name: str, request: int) -> None:
         """Pass on a name unless the selection changed in the meantime."""

@@ -18,6 +18,11 @@ Major rework: smaller modules, a faster scan and media table, and many fixes fou
 - JPG Fix no longer re-encodes a picture just to renew its thumbnail, and the new thumbnail matches the rotated picture.
 - JPG Fix rotates only if nothing gets lost. It keeps what phones store behind the picture (time stamp, depth map, unblurred portrait, embedded video). Pictures with an index of further pictures, such as GoPro and DJI previews or HDR gain maps, and sizes that would be cropped keep their EXIF orientation.
 - Open files in folders whose names NConvert cannot read, for example `Český Krumlov`.
+- Copy the EXIF data as a whole instead of tag by tag. Pictures with two EXIF blocks (Huawei Mate 50 Pro) lost exposure time, ISO and focal length, and maker notes of Honor and Huawei survived only by chance.
+- Keep the embedded thumbnail of phones that store an orientation of 0 (Huawei, Oppo, Poco, Realme).
+- Remove empty and 0/0 GPS positions, which phones store without a GPS fix and maps show off the coast of Africa. This is part of "Remove junk tags".
+- Keep an existing EXIF comment, such as `Screenshot` from iPhones, in front of the note of the app. It used to be replaced.
+- Write the IPTC capture time with the time zone of the picture. It used to get the zone of the computer.
 - Do not let a converted picture announce an HDR gain map or an embedded video that it no longer contains. Re-encoding a picture drops its gain map.
 
 ### Videos
@@ -44,6 +49,7 @@ Major rework: smaller modules, a faster scan and media table, and many fixes fou
 - Offer the backup of the right run in the diff view.
 - Cancel a run without leaving empty work folders or an error message behind.
 - Show progress texts in the selected language and keep selected rows readable.
+- Do not crash when the window or the Trip Lasso closes while a preview or a place name is still being loaded.
 - Leave no log files in the temp folder after starting a diff tool.
 - Remove settings that no control could reach. Unknown entries in an existing settings file are ignored.
 
@@ -54,7 +60,8 @@ Major rework: smaller modules, a faster scan and media table, and many fixes fou
 
 ### Verification
 
-- 68 real files (HEIC, HEIF, JPEG, PNG, MOV, MP4 from iPhone, Samsung and GoPro in several time zones) and 219 public samples from other cameras went through a full run on copies. So did 62 original pictures from 21 recent phones by Google, Honor, Huawei, Motorola, OnePlus, Oppo, Realme, Samsung, Sony, vivo, Xiaomi and others. Dates, names, offsets, GPS, sizes and color profiles were read back afterwards.
+- 68 real files (HEIC, HEIF, JPEG, PNG, MOV, MP4 from iPhone, Samsung and GoPro in several time zones) and 219 public samples from other cameras went through a full run on copies. So did 83 original pictures from 29 recent phones by Apple, Google, Honor, Huawei, Motorola, Nothing, OnePlus, Oppo, Realme, Samsung, Sony, vivo and Xiaomi. Dates, names, offsets, GPS, sizes and color profiles were read back afterwards.
+- `tests/test_real_samples.py` compares local sample pictures with a list of expected results and fails if a tag gets lost that is not meant to. It is skipped without the pictures, which are not part of the repository.
 - The README screenshots were taken again with the current interface.
 
 ## Included in 0.3.0 · 2026-12-12
