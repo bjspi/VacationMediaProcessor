@@ -10,7 +10,7 @@ from vmp.core.discovery import discover_media
 class GeneratedFolderTests(unittest.TestCase):
     def test_all_generated_and_hidden_directories_are_pruned(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             for name in (
                 "_VacationMediaProcessor_PairCleanup",
                 "_vacationmediaprocessor_backup",
@@ -38,7 +38,7 @@ class GeneratedFolderTests(unittest.TestCase):
 
     def test_prefix_on_a_file_does_not_hide_an_ordinary_media_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             path = root / "_VacationMediaProcessor_photo.jpg"
             path.write_bytes(b"media")
             self.assertEqual([item.path for item in discover_media(root, recursive=False)], [path])

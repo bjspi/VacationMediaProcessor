@@ -1433,7 +1433,7 @@ class ManifestSnapshotTests(unittest.TestCase):
             )
             plan = MediaPlan(analysis=analysis, final_path=after_file)
             after_metadata = {
-                after_file.resolve(): RawMetadata(
+                after_file: RawMetadata(
                     str(after_file),
                     {
                         "ZZZ:LastTag": "last",

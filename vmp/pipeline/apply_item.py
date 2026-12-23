@@ -10,7 +10,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 
-from ..core.discovery import normalize_root
 from ..core.file_ops import copy_no_replace, move_no_replace, require_unchanged_source
 from ..core.file_times import restore_file_times
 from ..core.logging_config import get_logger
@@ -208,8 +207,7 @@ def _back_up(outcome: ApplyOutcome, run: ApplyRun) -> None:
 
 def back_up_source(source: Path, root: Path, run_id: str) -> Path:
     """Copy an original into the backup tree of a run and return the copy's path."""
-    item_root = normalize_root(root)
-    target = backup_dir(item_root, run_id) / source.relative_to(item_root)
+    target = backup_dir(root, run_id) / source.relative_to(root)
     LOGGER.info("Backing up source %s -> %s", source, target)
     copy_no_replace(source, target)
     return target
