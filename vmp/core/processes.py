@@ -8,10 +8,12 @@ import shutil
 import subprocess
 import tempfile
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from string import Template
 from threading import Lock
+from typing import IO
 
 from .i18n import tr
 from .logging_config import get_logger
@@ -23,7 +25,13 @@ _ACTIVE_PROCESSES_LOCK = Lock()
 # When the app runs without a console (pythonw / .lnk launch on Windows), every
 # child console tool (ffprobe, exiftool, ffmpeg, taskkill) would otherwise pop up
 # its own black CMD window. CREATE_NO_WINDOW suppresses that. No-op off Windows.
-NO_WINDOW_CREATIONFLAGS: int = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+NO_WINDOW_CREATIONFLAGS: int = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+
+_SW_SHOWNORMAL = 1
+
+# A GUI tool that is gone after this many seconds most likely failed to start.
+_QUICK_EXIT_SECONDS = 2.0
+_QUICK_EXIT_LOG_CHARS = 4000
 
 
 @dataclass(slots=True)
@@ -70,8 +78,8 @@ def kill_active_processes() -> int:
             if os.name == "nt":
                 subprocess.run(
                     ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                    capture_output=True,
-                    text=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
                     check=False,
                     creationflags=NO_WINDOW_CREATIONFLAGS,
                 )
@@ -79,7 +87,7 @@ def kill_active_processes() -> int:
                 proc.kill()
             killed += 1
         except Exception:
-            LOGGER.exception("Failed to kill external process pid=%s", getattr(proc, "pid", None))
+            LOGGER.exception("Failed to kill external process pid=%s", proc.pid)
     return killed
 
 
@@ -92,12 +100,17 @@ def resolve_executable(value: str) -> str | None:
     return found
 
 
-def run_process(args: list[str], *, check: bool = True) -> ProcessResult:
-    """Run a process and capture text output."""
-    LOGGER.info("Running external process: %s", " ".join(shlex.quote(part) for part in args))
+def run_process(args: list[str], *, check: bool = True, stdin_lines: Sequence[str] = ()) -> ProcessResult:
+    """Run a process and capture text output.
+
+    ``stdin_lines`` are sent as UTF-8 text, one per line, and logged with the command.
+    """
+    command = shlex.join((*args, *stdin_lines))
+    LOGGER.info("Running external process: %s", command)
     try:
         proc = subprocess.Popen(
             args,
+            stdin=subprocess.PIPE if stdin_lines else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -106,11 +119,11 @@ def run_process(args: list[str], *, check: bool = True) -> ProcessResult:
             creationflags=NO_WINDOW_CREATIONFLAGS,
         )
     except OSError:
-        LOGGER.exception("External process could not be started: %s", " ".join(shlex.quote(part) for part in args))
+        LOGGER.exception("External process could not be started: %s", command)
         raise
     register_process(proc)
     try:
-        stdout, stderr = proc.communicate()
+        stdout, stderr = proc.communicate("\n".join(stdin_lines) if stdin_lines else None)
     finally:
         unregister_process(proc)
     LOGGER.info("External process finished with return code %s", proc.returncode)
@@ -123,17 +136,37 @@ def run_process(args: list[str], *, check: bool = True) -> ProcessResult:
         stderr=stderr,
     )
     if check and proc.returncode != 0:
-        command = " ".join(shlex.quote(part) for part in args)
         LOGGER.error("External process failed (%s): %s", proc.returncode, command)
         raise ExternalToolError(f"Command failed ({proc.returncode}): {command}\n{stderr.strip()}")
     return result
+
+
+def run_exiftool(args: list[str], *, check: bool = True) -> ProcessResult:
+    """Run ExifTool (``args[0]``) with the remaining arguments as a UTF-8 argfile.
+
+    Windows hands ExifTool its command line in the ANSI code page, so folders such as
+    "Český Krumlov" cannot be opened and "Österreich" is reported back garbled. An
+    argfile is read as UTF-8 and is not subject to the command-line length limit.
+    """
+    executable, *arguments = args
+    return run_process([executable, "-@", "-"], check=check, stdin_lines=("-charset", "filename=utf8", *arguments))
+
+
+def _visible_window_startupinfo() -> subprocess.STARTUPINFO | None:  # type: ignore[name-defined]
+    """Ask Windows to show a launched GUI tool normally; other systems need nothing."""
+    if os.name != "nt":
+        return None
+    startupinfo = subprocess.STARTUPINFO()  # type: ignore[attr-defined]
+    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW  # type: ignore[attr-defined]
+    startupinfo.wShowWindow = _SW_SHOWNORMAL
+    return startupinfo
 
 
 def expand_command_template(template: str, *, source: Path, target: Path) -> list[str]:
     """Expand a diff-tool command template into argv parts."""
     rendered = Template(template).safe_substitute(source=str(source), target=str(target))
     args = shlex.split(rendered, posix=os.name != "nt")
-    return [part.strip('"') if len(part) >= 2 else part for part in args]
+    return [part.strip('"') for part in args]
 
 
 def command_template_error(template: str, *, source: Path | None = None, target: Path | None = None) -> str | None:
@@ -156,14 +189,14 @@ def command_template_error(template: str, *, source: Path | None = None, target:
     return None
 
 
-def launch_command_template(template: str, *, source: Path, target: Path) -> subprocess.Popen[str]:
+def launch_command_template(template: str, *, source: Path, target: Path) -> subprocess.Popen[bytes]:
     """Launch a diff-tool template as a detached process."""
     args = expand_command_template(template, source=source, target=target)
     if not args:
         raise ExternalToolError("Diff tool command template resolved to an empty command.")
     error = command_template_error(template, source=source, target=target)
     if error is not None:
-        LOGGER.warning("Invalid command template: %s", error.replace("\n", " "))
+        LOGGER.warning("Invalid command template: %r", error)
         raise ExternalToolError(error)
     resolved = resolve_executable(args[0])
     cwd = None
@@ -171,47 +204,39 @@ def launch_command_template(template: str, *, source: Path, target: Path) -> sub
         executable_path = Path(resolved)
         args[0] = str(executable_path)
         cwd = str(executable_path.parent)
-    startupinfo = None
-    if os.name == "nt":
-        startupinfo = subprocess.STARTUPINFO()  # type: ignore[attr-defined]
-        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW  # type: ignore[attr-defined]
-        startupinfo.wShowWindow = 1  # SW_SHOWNORMAL
-    command_text = " ".join(shlex.quote(part) for part in args)
-    # Per-launch unique files: two concurrently launched diffs must not truncate
-    # each other's diagnostics.
-    stdout_fd, stdout_name = tempfile.mkstemp(prefix="vmp_diff_stdout_", suffix=".log")
-    stderr_fd, stderr_name = tempfile.mkstemp(prefix="vmp_diff_stderr_", suffix=".log")
-    os.close(stdout_fd)
-    os.close(stderr_fd)
-    stdout_path = Path(stdout_name)
-    stderr_path = Path(stderr_name)
-    LOGGER.info(
-        "Launching command template: %s cwd=%s stdout=%s stderr=%s", command_text, cwd, stdout_path, stderr_path
-    )
-    stdout_file = stdout_path.open("w", encoding="utf-8", errors="replace")
-    stderr_file = stderr_path.open("w", encoding="utf-8", errors="replace")
+    command_text = shlex.join(args)
+    LOGGER.info("Launching command template: %s cwd=%s", command_text, cwd)
+    # The system deletes this file as soon as VMP and the tool have closed it.
+    output = tempfile.TemporaryFile()  # noqa: SIM115 - the watching thread closes it
     try:
         proc = subprocess.Popen(
-            args,
-            cwd=cwd,
-            startupinfo=startupinfo,
-            stdout=stdout_file,
-            stderr=stderr_file,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
+            args, cwd=cwd, startupinfo=_visible_window_startupinfo(), stdout=output, stderr=subprocess.STDOUT
         )
     except OSError as exc:
-        stdout_file.close()
-        stderr_file.close()
+        output.close()
         LOGGER.exception("Command template could not be launched: %s", command_text)
         raise ExternalToolError(tr("Diff tool konnte nicht gestartet werden:\n{error}").format(error=exc)) from exc
-    finally:
-        stdout_file.close()
-        stderr_file.close()
     LOGGER.info("Command template launched pid=%s", proc.pid)
-    _log_if_process_exits_quickly(proc, command_text, stdout_path, stderr_path)
+    watch = threading.Thread(target=_log_quick_exit, args=(proc, command_text, output), daemon=True)
+    watch.start()
     return proc
+
+
+def _log_quick_exit(proc: subprocess.Popen[bytes], command_text: str, output: IO[bytes]) -> None:
+    """Log what a diff tool printed if it closes right away, which usually means an error."""
+    with output:
+        try:
+            returncode = proc.wait(timeout=_QUICK_EXIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            return
+        output.seek(0)
+        text = output.read().decode("utf-8", errors="replace").strip()
+    LOGGER.warning(
+        "Command template exited shortly after launch returncode=%s command=%s output=%s",
+        returncode,
+        command_text,
+        text[-_QUICK_EXIT_LOG_CHARS:],
+    )
 
 
 def launch_gui_tool(executable: str, extra_args: list[str] | None = None) -> subprocess.Popen[bytes]:
@@ -224,65 +249,9 @@ def launch_gui_tool(executable: str, extra_args: list[str] | None = None) -> sub
     """
     executable_path = Path(executable)
     command: list[str] = [str(executable_path), *(extra_args or [])]
-    startupinfo = None
-    if os.name == "nt":
-        startupinfo = subprocess.STARTUPINFO()  # type: ignore[attr-defined]
-        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW  # type: ignore[attr-defined]
-        startupinfo.wShowWindow = 1  # SW_SHOWNORMAL
     LOGGER.info("Launching GUI tool command=%s cwd=%s", command, executable_path.parent)
     return subprocess.Popen(
         command,
         cwd=str(executable_path.parent),
-        startupinfo=startupinfo,
+        startupinfo=_visible_window_startupinfo(),
     )
-
-
-def _log_if_process_exits_quickly(
-    proc: subprocess.Popen[str],
-    command_text: str,
-    stdout_path: Path,
-    stderr_path: Path,
-) -> None:
-    """Log stderr/stdout when a detached GUI tool immediately exits."""
-
-    def _cleanup_logs() -> None:
-        for path in (stdout_path, stderr_path):
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                pass
-
-    def _watch() -> None:
-        # Best-effort diagnostics on a daemon thread: it may still be running
-        # during interpreter shutdown, so it must never raise.
-        try:
-            try:
-                proc.wait(timeout=2.0)
-            except subprocess.TimeoutExpired:
-                # Long-running GUI tool: wait for it so the per-launch
-                # diagnostic logs do not accumulate in %TEMP% forever.
-                proc.wait()
-                _cleanup_logs()
-                return
-            stdout = _read_tail(stdout_path)
-            stderr = _read_tail(stderr_path)
-            LOGGER.warning(
-                "Command template exited shortly after launch returncode=%s command=%s stdout=%s stderr=%s",
-                proc.returncode,
-                command_text,
-                stdout,
-                stderr,
-            )
-            _cleanup_logs()
-        except Exception:  # noqa: BLE001, S110 - best-effort daemon diagnostics
-            pass
-
-    threading.Thread(target=_watch, name="vmp-diff-launch-watch", daemon=True).start()
-
-
-def _read_tail(path: Path, limit: int = 4000) -> str:
-    """Read a short diagnostic tail from a process output file."""
-    try:
-        return path.read_text(encoding="utf-8", errors="replace").strip()[-limit:]
-    except OSError:
-        return ""

@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="map.js"></script>
+<style>
+html, body, #map { height: 100%; margin: 0; background: var(--window); }
+
+.leaflet-tooltip.media-tooltip { padding: 7px; max-width: 300px; border-radius: 7px; }
+.leaflet-tooltip.media-tooltip.expanded { max-width: 430px; }
+.media-card { display: flex; gap: 8px; align-items: center; min-width: 180px; }
+.media-card + .media-card { border-top: 1px solid var(--border_soft); margin-top: 6px; padding-top: 6px; }
+.media-card img {
+  width: 82px; height: 62px; object-fit: cover; border-radius: 4px; background: var(--control);
+  transition: width .15s ease, height .15s ease;
+}
+.expanded .media-card { min-width: 300px; }
+.expanded .media-card img { width: 176px; height: 132px; }
+.media-name { font: 600 12px/1.25 sans-serif; overflow-wrap: anywhere; }
+.media-role { font: 11px/1.3 sans-serif; color: var(--text_muted); margin-top: 3px; }
+
+.anchor {
+  display: flex; align-items: center; justify-content: center; box-sizing: border-box;
+  border: 2px solid var(--surface); border-radius: 50%; box-shadow: 0 1px 5px var(--shadow);
+  color: var(--surface); background: var(--marker); font: 700 10px/1 sans-serif;
+}
+.anchor.used { background: var(--marker_highlight); }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+'use strict';
+
+const TOOLTIP = {direction: 'top', className: 'media-tooltip', opacity: 0.98};
+const EXPAND_TOOLTIP_AFTER_MS = 700;
+const ANCHOR_SIZE = [18, 18];
+const VIEW_MARGIN = {padding: [35, 35], maxZoom: 16};
+
+let bridge = null;
+let anchors = null;
+let pin = null;
+let target = null;
+// Image elements and picture data by file. A picture decoded later is added without redrawing
+// the map; that of the target may even arrive before the target has a card.
+let previews = {};
+let thumbnails = {};
+
+function report(status) {
+  console.log(`GPS map status: ${status}`);
+  bridge?.map_status(status);
+}
+
+window.onerror = (message, source, line, column) => {
+  console.error(`GPS map error: ${message} @${source}:${line}:${column}`);
+  report('javascript_error');
+};
+
+function element(tag, className = '', text = '') {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.textContent = text;
+  return node;
+}
+
+function mediaCard({id, label, role}) {
+  const card = element('div', 'media-card');
+  const text = element('div');
+  text.append(element('div', 'media-name', label), element('div', 'media-role', role));
+  previews[id] = element('img');
+  previews[id].hidden = true;
+  showThumbnail(id);
+  card.append(previews[id], text);
+  return card;
+}
+
+function showThumbnail(id) {
+  const image = previews[id];
+  if (image && thumbnails[id]) {
+    image.src = thumbnails[id];
+    image.hidden = false;
+  }
+}
+
+// Files from the same spot share one marker, which shows how many there are.
+function groupByPlace(files) {
+  const places = new Map();
+  for (const file of files) {
+    const key = `${file.lat.toFixed(6)},${file.lon.toFixed(6)}`;
+    places.set(key, [...(places.get(key) ?? []), file]);
+  }
+  return [...places.values()];
+}
+
+function addAnchor(files) {
+  const isUsed = files.some((file) => file.immediate);
+  const icon = L.divIcon({
+    className: isUsed ? 'anchor used' : 'anchor',
+    html: files.length > 1 ? files.length : '',
+    iconSize: ANCHOR_SIZE,
+  });
+  const cards = element('div');
+  cards.append(...files.map(mediaCard));
+  const marker = L.marker([files[0].lat, files[0].lon], {icon}).bindTooltip(cards, TOOLTIP).addTo(anchors);
+  enlargeTooltipOnLongHover(marker);
+}
+
+function enlargeTooltipOnLongHover(marker) {
+  let timer = null;
+  const setExpanded = (isExpanded) => {
+    marker.getTooltip().getElement()?.classList.toggle('expanded', isExpanded);
+  };
+  marker.on('mouseover', () => {
+    timer = setTimeout(setExpanded, EXPAND_TOOLTIP_AFTER_MS, true);
+  });
+  marker.on('mouseout remove', () => {
+    clearTimeout(timer);
+    setExpanded(false);
+  });
+}
+
+function setPin(position) {
+  if (pin) {
+    pin.setLatLng(position);
+    return;
+  }
+  pin = L.marker(position, {draggable: true}).bindTooltip(mediaCard(target), TOOLTIP).addTo(map);
+  pin.on('dragend', () => reportPin(pin.getLatLng()));
+}
+
+// Leaflet repeats the world horizontally, so a click or drag east of the dateline yields a
+// longitude outside -180..180. The marker stays where the user put it, but Python only ever
+// sees the canonical position.
+function reportPin(position) {
+  const {lat, lng} = position.wrap();
+  bridge.pin_moved(lat, lng);
+}
+
+function start(scene) {
+  createMap();
+  anchors = L.layerGroup().addTo(map);
+  map.on('click', ({latlng}) => {
+    if (!target) { return; }
+    setPin(latlng);
+    reportPin(latlng);
+  });
+  if (scene) { render(JSON.parse(scene)); }
+  report('ready');
+}
+
+// The functions below are called from Python.
+
+function render(scene) {
+  anchors.clearLayers();
+  pin?.remove();
+  pin = null;
+  previews = {};
+  thumbnails = scene.thumbnails;
+  target = scene.target;
+  groupByPlace(scene.context).forEach(addAnchor);
+  const shown = scene.context.map(({lat, lon}) => [lat, lon]);
+  if (scene.pin) {
+    setPin(scene.pin);
+    shown.push(scene.pin);
+  }
+  showBounds(shown, VIEW_MARGIN);
+}
+
+function setThumbnail(id, url) {
+  thumbnails[id] = url;
+  showThumbnail(id);
+}
+
+connectBridge((connected) => {
+  bridge = connected;
+  if (typeof L === 'undefined') {
+    report('leaflet_missing');
+    return;
+  }
+  bridge.get_scene(start);
+});
+</script>
+</body>
+</html>

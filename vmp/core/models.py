@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import datetime, timedelta
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
 
-class MediaKind(str, Enum):
+class MediaKind(StrEnum):
     """High-level media kind."""
 
     IMAGE = "image"
     VIDEO = "video"
 
 
-class Confidence(str, Enum):
+class Confidence(StrEnum):
     """Confidence for resolved capture timestamps."""
 
     ZERO = "zero"
@@ -25,7 +25,7 @@ class Confidence(str, Enum):
     HIGH = "high"
 
 
-class PlanStatus(str, Enum):
+class PlanStatus(StrEnum):
     """Analysis and planning status."""
 
     OK = "ok"
@@ -34,7 +34,7 @@ class PlanStatus(str, Enum):
     DONE = "done"
 
 
-class ActionKind(str, Enum):
+class ActionKind(StrEnum):
     """Supported planned action categories."""
 
     IMAGE_CONVERT = "image_convert"
@@ -43,11 +43,10 @@ class ActionKind(str, Enum):
     WRITE_EXIF_FROM_FILENAME = "write_exif_from_filename"
     METADATA_NORMALIZE = "metadata_normalize"
     RENAME = "rename"
-    BACKUP_ORIGINAL = "backup_original"
     REVIEW = "review"
 
 
-class ApplyMode(str, Enum):
+class ApplyMode(StrEnum):
     """Metadata apply modes inherited from MediaTimeNormalizer."""
 
     RENAME_ONLY = "rename_only"
@@ -56,7 +55,7 @@ class ApplyMode(str, Enum):
     FULL_NORMALIZE = "full_normalize"
 
 
-class Phase(str, Enum):
+class Phase(StrEnum):
     """Pipeline phases shown in the GUI."""
 
     DISCOVERY = "discovery"
@@ -65,15 +64,32 @@ class Phase(str, Enum):
     IMAGE_CONVERSION = "image_conversion"
     JPEG_MAINTENANCE = "jpeg_maintenance"
     VIDEO_TRANSCODE = "video_transcode"
-    METADATA_WRITE = "metadata_write"
-    RENAME = "rename"
     MANIFEST = "manifest"
     GPS_REPAIR = "gps_repair"
 
 
-IMAGE_EXTENSIONS: frozenset[str] = frozenset({".jpg", ".jpeg", ".png", ".heic", ".heif"})
+JPEG_EXTENSIONS: frozenset[str] = frozenset({".jpg", ".jpeg"})
+HEIF_EXTENSIONS: frozenset[str] = frozenset({".heic", ".heif"})
+IMAGE_EXTENSIONS: frozenset[str] = JPEG_EXTENSIONS | HEIF_EXTENSIONS | {".png"}
 VIDEO_EXTENSIONS: frozenset[str] = frozenset({".mp4", ".mov", ".m4v"})
-SUPPORTED_EXTENSIONS: frozenset[str] = IMAGE_EXTENSIONS | VIDEO_EXTENSIONS
+
+# Named as a tag source when a capture time was read from the filename.
+FILENAME_SOURCE = "System:FileName"
+
+
+def _number(default: float, minimum: float, maximum: float) -> Any:
+    """A setting whose range applies to the settings file and to the input fields alike."""
+    return field(default=default, metadata={"range": (minimum, maximum)})
+
+
+def _choice(default: str, *others: str) -> Any:
+    """A setting that only knows a few values."""
+    return field(default=default, metadata={"choices": (default, *others)})
+
+
+def allowed_range(settings_type: type, name: str) -> tuple[Any, Any]:
+    """Return the lowest and highest value of a number setting."""
+    return next(item.metadata["range"] for item in fields(settings_type) if item.name == name)
 
 
 @dataclass(slots=True)
@@ -102,18 +118,18 @@ class DiffToolSettings:
 class VideoSettings:
     """Video transcoding settings."""
 
-    fhd_crf: int = 25
-    qhd_crf: int = 26
-    uhd_crf: int = 28
+    fhd_crf: int = _number(25, 10, 40)
+    qhd_crf: int = _number(26, 10, 40)
+    uhd_crf: int = _number(28, 10, 40)
     limit_to_fhd: bool = False
     limit_to_30_fps: bool = False
-    qhd_long_edge_threshold: int = 2000
-    uhd_long_edge_threshold: int = 3000
+    qhd_long_edge_threshold: int = _number(2000, 720, 7999)
+    uhd_long_edge_threshold: int = _number(3000, 721, 8000)
     preset: str = "medium"
     replace_if_larger: bool = False
     always_replace_below_mb: int = 50
     encoder: str = "libx265"
-    audio_codec: str = "aac"  # "aac" | "ac3" | "copy"
+    audio_codec: str = _choice("aac", "ac3", "copy")
     audio_bitrate: str = "160k"
 
 
@@ -121,15 +137,15 @@ class VideoSettings:
 class ImageSettings:
     """Image conversion settings."""
 
-    jpeg_quality: int = 83
+    jpeg_quality: int = _number(83, 1, 100)
     heic_heif_to_jpg: bool = True
-    heic_heif_jpeg_quality: int = 83
+    heic_heif_jpeg_quality: int = _number(83, 1, 100)
     skip_depth_heic_conversion: bool = False
     preserve_depth_as_gdepth: bool = False
     png_to_jpg: bool = False
     jpeg_rotate_by_exif: bool = True
     jpeg_rebuild_exif_thumbnail: bool = True
-    parallel_workers: int = 8
+    parallel_workers: int = _number(8, 1, 16)
 
 
 @dataclass(slots=True)
@@ -141,31 +157,27 @@ class MetadataSettings:
     apply_mode: ApplyMode = ApplyMode.FULL_NORMALIZE
     stop_on_conflict: bool = True
     write_comment: bool = True
-    sanity_tolerance_seconds: int = 180
-    vacation_span_weeks: int = 6
-    write_missing_from_filename_after_review: bool = True
+    sanity_tolerance_seconds: int = _number(180, 0, 3600)
+    vacation_span_weeks: int = _number(6, 0, 104)
     rename_format: str = "%Y%m%d_%H%M%S"
     rename_collision_use_subsec: bool = False
-    out_of_range_marks_only: bool = True
-    range_start: datetime | None = None
-    range_end: datetime | None = None
 
 
 @dataclass(slots=True)
 class GpsRepairSettings:
     """Persistent confidence thresholds for GPS suggestion generation."""
 
-    single_safe_minutes: int = 2
-    pair_safe_minutes: int = 30
-    pair_safe_distance_km: float = 5.0
-    pair_safe_speed_kmh: float = 20.0
-    cluster_min_anchors: int = 3
-    cluster_min_span_minutes: int = 5
-    cluster_radius_m: int = 200
-    cluster_max_gap_minutes: int = 60
-    review_pair_max_hours: int = 4
-    review_pair_max_distance_km: float = 50.0
-    review_single_max_minutes: int = 30
+    single_safe_minutes: int = _number(2, 1, 120)
+    pair_safe_minutes: int = _number(30, 1, 1440)
+    pair_safe_distance_km: float = _number(5.0, 0.1, 500.0)
+    pair_safe_speed_kmh: float = _number(20.0, 1.0, 300.0)
+    cluster_min_anchors: int = _number(3, 3, 20)
+    cluster_min_span_minutes: int = _number(5, 1, 1440)
+    cluster_radius_m: int = _number(200, 10, 5000)
+    cluster_max_gap_minutes: int = _number(60, 1, 1440)
+    review_pair_max_hours: int = _number(4, 1, 48)
+    review_pair_max_distance_km: float = _number(50.0, 1.0, 2000.0)
+    review_single_max_minutes: int = _number(30, 1, 1440)
 
 
 @dataclass(slots=True)
@@ -181,27 +193,26 @@ class AppSettings:
     """User-configurable application settings."""
 
     recursive: bool = True
-    language: str = "auto"  # 'auto' (system), 'de', 'en'
-    folder_drop_behavior: str = "ask"  # 'ask', 'add', 'replace'
+    language: str = "auto"  # or a language code; "auto" follows the system
+    folder_drop_behavior: str = _choice("ask", "add", "replace")
     skip_backup: bool = False
     read_after_exif: bool = False
-    table_font_size: int = 10
-    window_x: int | None = None
-    window_y: int | None = None
-    window_width: int = 1080
-    window_height: int = 680
+    table_font_size: int = _number(10, 7, 20)
+    # Only columns the user resized or hid; all others are fitted automatically.
+    table_column_widths: dict[str, int] = field(default_factory=dict)
+    table_hidden_columns: list[str] = field(default_factory=list)
     main_window_geometry: str = ""
     lasso_window_geometry: str = ""
     pair_window_geometry: str = ""
     pair_viewer_geometry: str = ""
     gps_repair_window_geometry: str = ""
     lasso_load_target_after_move: bool = False
-    lasso_thumbnail_cache_mode: str = "ram"
-    lasso_thumbnail_workers: int = 8
-    lasso_thumbnail_display_size: int = 132
-    pair_check_workers: int = 8
-    exiftool_read_batch_size: int = 20
-    exiftool_parallel_batches: int = 1
+    lasso_thumbnail_cache_mode: str = _choice("ram", "disk", "off")
+    lasso_thumbnail_workers: int = _number(8, 1, 12)
+    lasso_thumbnail_display_size: int = _number(132, 90, 240)
+    pair_check_workers: int = _number(8, 1, 16)
+    exiftool_read_batch_size: int = _number(20, 1, 200)
+    exiftool_parallel_batches: int = _number(4, 1, 8)
     tools: ToolPaths = field(default_factory=ToolPaths)
     diff_tools: DiffToolSettings = field(default_factory=DiffToolSettings)
     images: ImageSettings = field(default_factory=ImageSettings)
@@ -218,6 +229,8 @@ class MediaItem:
     path: Path
     root: Path
     kind: MediaKind
+    # Remembered, because asking the disk for thousands of sizes blocks the window.
+    size: int = 0
 
     @property
     def suffix(self) -> str:
@@ -281,7 +294,6 @@ class PlannedAction:
     source: Path
     target: Path | None = None
     enabled: bool = True
-    requires_review: bool = False
 
 
 @dataclass(slots=True)
@@ -312,7 +324,6 @@ class ApplyItemUpdate:
     final_path: Path | None = None
     backup_path: Path | None = None
     changed: bool = False
-    skipped: bool = False
     errors: list[str] = field(default_factory=list)
     original_size: int | None = None
     current_size: int | None = None

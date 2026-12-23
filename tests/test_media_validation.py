@@ -11,7 +11,8 @@ from PIL import Image
 from vmp.core.models import AppSettings, MediaItem, MediaKind, RawMetadata
 from vmp.core.processes import ExternalToolError
 from vmp.metadata import analyze_item
-from vmp.pipeline.apply import _apply_one_plan, maintain_jpegs
+from vmp.pipeline import maintain_jpegs
+from vmp.pipeline.apply_item import ApplyRun, apply_one_plan
 from vmp.planner import build_plans
 from vmp.tools.validation import validate_media_output
 
@@ -36,12 +37,16 @@ class ImageValidationTests(unittest.TestCase):
                     settings.metadata,
                 )
                 plan = build_plans([result], settings)[0]
+
+                def convert(src, dst, run_settings, candidate=candidate):
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    dst.write_bytes(candidate.read_bytes())
+
                 with (
-                    patch("vmp.pipeline.apply._produce_output", return_value=candidate),
-                    patch("vmp.pipeline.apply.copy_all_metadata"),
-                    patch("vmp.pipeline.apply.write_metadata"),
+                    patch("vmp.pipeline.encode.convert_image", side_effect=convert),
+                    patch("vmp.pipeline.apply_item.write_metadata"),
                 ):
-                    outcome = _apply_one_plan(plan, settings, "test", None, 1, 1)
+                    outcome = apply_one_plan(plan, ApplyRun("test", settings))
                 self.assertFalse(outcome.changed)
                 self.assertTrue(outcome.errors)
                 self.assertEqual(source.read_bytes(), original)
@@ -68,8 +73,8 @@ class ImageValidationTests(unittest.TestCase):
                 dst.write_bytes(b"broken JPEG")
 
             with (
-                patch("vmp.pipeline.apply._resolve_required_tool"),
-                patch("vmp.pipeline.apply.maintain_jpeg", side_effect=broken_fix),
+                patch("vmp.pipeline.jpeg_maintenance.resolve_required_tool"),
+                patch("vmp.pipeline.jpeg_maintenance.maintain_jpeg", side_effect=broken_fix),
             ):
                 report = maintain_jpegs(root, AppSettings(skip_backup=True))
             self.assertEqual(report.changed, 0)
@@ -83,7 +88,7 @@ class VideoValidationTests(unittest.TestCase):
             "format": {"duration": "2.000"},
             "streams": [
                 {"codec_type": "video", "duration": "2.000", "avg_frame_rate": "25/1"},
-                {"codec_type": "audio", "duration": "2.000"},
+                {"codec_type": "audio", "codec_name": "aac", "duration": "2.000"},
             ],
         }
 
@@ -101,8 +106,23 @@ class VideoValidationTests(unittest.TestCase):
 
     def test_shortened_video_is_rejected(self) -> None:
         before, after = self._probe(), self._probe()
+        after["streams"][0]["duration"] = "0.2"
+        with self.assertRaisesRegex(ValueError, "video duration changed"):
+            self._validate(before, after)
+
+    def test_gopro_telemetry_may_outlast_the_picture(self) -> None:
+        before, after = self._probe(), self._probe()
+        before["format"]["duration"] = "3.000"
+        before["streams"].append({"codec_type": "data", "duration": "3.000"})
+        self._validate(before, after)
+
+    def test_total_counts_where_the_tracks_have_no_own_length(self) -> None:
+        before, after = self._probe(), self._probe()
+        for stream in before["streams"]:
+            del stream["duration"]
+        self._validate(before, after)
         after["format"]["duration"] = "0.2"
-        with self.assertRaisesRegex(ValueError, "duration changed"):
+        with self.assertRaisesRegex(ValueError, "video duration changed"):
             self._validate(before, after)
 
     def test_missing_audio_track_is_rejected(self) -> None:
@@ -111,7 +131,7 @@ class VideoValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "streams changed"):
             self._validate(before, after)
 
-    def test_shortened_audio_is_rejected_even_when_container_duration_matches(self) -> None:
+    def test_shortened_audio_is_rejected_even_when_total_matches(self) -> None:
         before, after = self._probe(), self._probe()
         after["streams"][1]["duration"] = "0.2"
         with self.assertRaisesRegex(ValueError, "audio duration changed"):
@@ -121,7 +141,7 @@ class VideoValidationTests(unittest.TestCase):
         for duration in (None, "N/A", "nan", "inf", "0"):
             with self.subTest(duration=duration):
                 before, after = self._probe(), self._probe()
-                after["format"]["duration"] = duration
+                after["streams"][0]["duration"] = duration
                 with self.assertRaisesRegex(ValueError, "Cannot verify"):
                     self._validate(before, after)
 

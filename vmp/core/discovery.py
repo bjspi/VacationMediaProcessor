@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
+from .generated_dirs import is_generated_dir_name
 from .models import (
     IMAGE_EXTENSIONS,
-    SUPPORTED_EXTENSIONS,
     VIDEO_EXTENSIONS,
     MediaItem,
     MediaKind,
@@ -35,39 +36,37 @@ def classify_media(path: Path) -> MediaKind | None:
 
 
 def _is_ignored_dir(name: str) -> bool:
-    """Return True for generated/backup and hidden directories."""
-    return name.casefold().startswith(("_vacationmediaprocessor_", "."))
+    """Return True for hidden folders and those this app created."""
+    return name.startswith(".") or is_generated_dir_name(name)
 
 
 def discover_media(root: Path, recursive: bool = True) -> list[MediaItem]:
     """Discover supported media files below a root folder.
 
-    Uses ``os.walk`` with in-place pruning so the (potentially huge) backup/work
-    trees and hidden directories are never descended into, and filters on the
-    cheap suffix check before touching the filesystem again.
+    The (potentially huge) backup and work trees and hidden folders are skipped entirely.
     """
     normalized_root = normalize_root(root)
     # Selecting a run subfolder directly must not bypass backup protection.
     if any(_is_ignored_dir(part) for part in normalized_root.parts):
         return []
-    items: list[MediaItem] = []
+    items = [
+        MediaItem(path=path, root=normalized_root, kind=kind, size=_file_size(path))
+        for path in _walk_files(normalized_root, recursive)
+        if (kind := classify_media(path)) is not None
+    ]
+    return sorted(items, key=lambda item: str(item.path).lower())
 
-    def _append_candidates(directory: str, filenames: list[str]) -> None:
-        for filename in filenames:
-            path = Path(directory) / filename
-            if path.suffix.lower() not in SUPPORTED_EXTENSIONS:
-                continue
-            kind = classify_media(path)
-            if kind is None:
-                continue
-            items.append(MediaItem(path=path, root=normalized_root, kind=kind))
 
-    if recursive:
-        for dirpath, dirnames, filenames in os.walk(normalized_root):
-            dirnames[:] = [name for name in dirnames if not _is_ignored_dir(name)]
-            _append_candidates(dirpath, filenames)
-    else:
-        with os.scandir(normalized_root) as entries:
-            filenames = [entry.name for entry in entries if entry.is_file()]
-        _append_candidates(str(normalized_root), filenames)
-    return sorted(items, key=lambda item: str(item.relative_path).lower())
+def _file_size(path: Path) -> int:
+    """Return the size of a file, or 0 if it was removed or locked in the meantime."""
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _walk_files(root: Path, recursive: bool) -> Iterator[Path]:
+    """Yield the files in ``root`` and, if wanted, below it; ignored folders are never entered."""
+    for folder, subfolders, filenames in os.walk(root):
+        subfolders[:] = [name for name in subfolders if recursive and not _is_ignored_dir(name)]
+        yield from (Path(folder, filename) for filename in filenames)

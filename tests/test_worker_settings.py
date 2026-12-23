@@ -25,7 +25,7 @@ class WorkerSettingsTests(unittest.TestCase):
 
     def test_all_workers_snapshot_nested_settings_before_start(self) -> None:
         for factory in (
-            lambda settings: ScanWorker(Path.cwd(), settings),
+            lambda settings: ScanWorker([], set(), settings),
             lambda settings: ApplyWorker(Path.cwd(), [], settings),
             lambda settings: JpegMaintenanceWorker(Path.cwd(), settings),
             lambda settings: GpsRepairWorker([], settings, True),
@@ -62,13 +62,13 @@ class WorkerSettingsTests(unittest.TestCase):
             patch("vmp.gui.main.window.configure_logging", return_value=Path("log.txt")),
             patch("vmp.gui.main.window.setup_gui_logging"),
             patch("vmp.gui.main.window.resolve_executable", return_value="tool"),
-            patch("vmp.gui.main.window.save_settings"),
+            patch("vmp.gui.main.settings_flow.save_settings"),
         ):
             window = MainWindow()
             try:
                 window._set_busy(True)
-                self.assertFalse(window.skip_backup_check.isEnabled())
-                self.assertFalse(window.quality_spin.isEnabled())
+                self.assertFalse(window.workflow.run.skip_backup_check.isEnabled())
+                self.assertFalse(window.workflow.images.quality_spin.isEnabled())
                 with (
                     patch.object(window, "_has_running_work", return_value=True),
                     patch.object(window, "_sync_settings_from_ui") as sync,
@@ -78,6 +78,6 @@ class WorkerSettingsTests(unittest.TestCase):
                 sync.assert_not_called()
                 refresh.assert_not_called()
                 window._set_busy(False)
-                self.assertTrue(window.skip_backup_check.isEnabled())
+                self.assertTrue(window.workflow.run.skip_backup_check.isEnabled())
             finally:
                 window.close()

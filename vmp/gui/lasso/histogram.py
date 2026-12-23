@@ -9,7 +9,8 @@ from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import QWidget
 
 from ...core.i18n import tr
-from .trip_selection import TripRecord, build_day_buckets
+from ..common.colors import Color
+from .trip_selection import DayBucket, TripRecord, build_day_buckets
 
 
 class DayHistogramWidget(QWidget):
@@ -19,7 +20,7 @@ class DayHistogramWidget(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._buckets = []
+        self._buckets: list[DayBucket] = []
         self._selected: set[date] = set()
         self._paint_state: bool | None = None
         self._last_anchor: date | None = None
@@ -27,24 +28,11 @@ class DayHistogramWidget(QWidget):
         self.setMouseTracking(True)
 
     def set_records(self, records: list[TripRecord]) -> None:
-        """Rebuild buckets from the active lasso records."""
+        """Show the days of other records; no day is marked at first."""
         self._buckets = build_day_buckets(records)
-        known = {bucket.day for bucket in self._buckets}
-        self._selected.intersection_update(known)
-        if self._last_anchor not in known:
-            self._last_anchor = None
+        self._selected.clear()
+        self._last_anchor = None
         self.update()
-
-    def set_selected_dates(self, days: set[date]) -> None:
-        """Replace the selected days, dropping dates that are not visible."""
-        known = {bucket.day for bucket in self._buckets}
-        self._selected = set(days) & known
-        self._last_anchor = max(self._selected) if self._selected else None
-        self.update()
-
-    def selected_dates(self) -> set[date]:
-        """Return a copy of the currently selected days."""
-        return set(self._selected)
 
     @staticmethod
     def day_label(day: date) -> str:
@@ -76,16 +64,16 @@ class DayHistogramWidget(QWidget):
         super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QColor("#f8fafc"))
+        painter.fillRect(self.rect(), QColor(Color.SURFACE_SOFT))
         if not self._buckets:
-            painter.setPen(QColor("#64748b"))
+            painter.setPen(QColor(Color.TEXT_FAINT))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, tr("Keine datierten Medien"))
             return
 
         rect, bar_width, gap = self._bar_geometry()
         max_total = max(bucket.total for bucket in self._buckets)
         label_stride = max(1, int(34 / max(1, bar_width + gap)))
-        painter.setPen(QPen(QColor("#cbd5e1"), 1))
+        painter.setPen(QPen(QColor(Color.BORDER), 1))
         painter.drawLine(rect.left(), rect.bottom(), rect.right(), rect.bottom())
 
         small_font = painter.font()
@@ -94,21 +82,21 @@ class DayHistogramWidget(QWidget):
             x = rect.left() + int(index * (bar_width + gap))
             height = max(4, int(rect.height() * bucket.total / max_total))
             y = rect.bottom() - height
-            color = QColor("#2563eb") if bucket.day in self._selected else QColor("#94a3b8")
+            color = QColor(Color.ACCENT if bucket.day in self._selected else Color.BORDER_STRONG)
             painter.fillRect(x, y, int(bar_width), height, color)
             if bucket.gps_count:
-                painter.fillRect(x, y, int(bar_width), 3, QColor("#16a34a"))
+                painter.fillRect(x, y, int(bar_width), 3, QColor(Color.SUCCESS))
             if bucket.day in self._selected or index % label_stride == 0:
                 painter.save()
                 painter.setFont(small_font)
-                painter.setPen(QColor("#334155"))
+                painter.setPen(QColor(Color.TEXT))
                 label = self.day_label(bucket.day)
                 label_width = painter.fontMetrics().horizontalAdvance(label)
                 label_x = int(x + bar_width / 2 - label_width / 2)
                 painter.drawText(label_x, max(10, y - 4), label)
                 painter.restore()
 
-        painter.setPen(QColor("#475569"))
+        painter.setPen(QColor(Color.TEXT_MUTED))
         first = self._buckets[0].day.isoformat()
         last = self._buckets[-1].day.isoformat()
         painter.drawText(8, self.height() - 8, first)

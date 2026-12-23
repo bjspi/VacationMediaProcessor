@@ -9,29 +9,29 @@ from pathlib import Path
 
 from PIL import Image
 
-from ..core.models import AppSettings, MediaKind
+from ..core.heif import enable_heif_support
+from ..core.models import HEIF_EXTENSIONS, AppSettings, MediaKind
 from ..core.processes import run_process
-from .video import probe_video
+from .image import display_size
+from .video import probe_video, transcodable_streams
 
-
-def _display_size(image: Image.Image) -> tuple[int, int]:
-    width, height = image.size
-    return (height, width) if image.getexif().get(274) in {5, 6, 7, 8} else (width, height)
+# Allow frame rounding and audio encoder padding, not a percentage of a long
+# recording (which could hide seconds or minutes of missing footage).
+_MIN_DURATION_TOLERANCE_SECONDS = 0.1
+_DURATION_TOLERANCE_FRAMES = 2
 
 
 def _validate_image(source: Path, target: Path) -> None:
-    if {source.suffix.lower(), target.suffix.lower()} & {".heic", ".heif"}:
-        import pillow_heif
-
-        pillow_heif.register_heif_opener()
+    if {source.suffix.lower(), target.suffix.lower()} & HEIF_EXTENSIONS:
+        enable_heif_support()
     with Image.open(source) as image:
-        expected_size = _display_size(image)
+        expected_size = display_size(image)
     with Image.open(target) as image:
         image.verify()
     # verify() checks structure; load() also forces decoding of the full raster.
     with Image.open(target) as image:
         image.load()
-        actual_size = _display_size(image)
+        actual_size = display_size(image)
     if actual_size != expected_size:
         raise ValueError(f"Image dimensions changed: expected {expected_size}, got {actual_size}: {target}")
 
@@ -58,18 +58,14 @@ def _frame_interval(stream: dict) -> float:
 def _validate_video(source: Path, target: Path, settings: AppSettings) -> None:
     before = probe_video(source, settings)
     after = probe_video(target, settings)
-    kinds = {"video", "audio", "subtitle"}
-    before_streams = [s for s in before.get("streams", []) if isinstance(s, dict) and s.get("codec_type") in kinds]
-    after_streams = [s for s in after.get("streams", []) if isinstance(s, dict) and s.get("codec_type") in kinds]
+    before_streams = transcodable_streams(before)
+    after_streams = transcodable_streams(after)
     before_counts = Counter(s["codec_type"] for s in before_streams)
     after_counts = Counter(s["codec_type"] for s in after_streams)
     if not before_counts["video"] or before_counts != after_counts:
         raise ValueError(f"Media streams changed: expected {dict(before_counts)}, got {dict(after_counts)}: {target}")
-    # Allow frame rounding and audio encoder padding, not a percentage of a
-    # long recording (which could hide seconds or minutes of missing footage).
-    tolerance = max(
-        0.1, *(2 * _frame_interval(s) for s in before_streams + after_streams if s["codec_type"] == "video")
-    )
+    longest_frame = max(_frame_interval(s) for s in before_streams + after_streams if s["codec_type"] == "video")
+    tolerance = max(_MIN_DURATION_TOLERANCE_SECONDS, _DURATION_TOLERANCE_FRAMES * longest_frame)
 
     def check_duration(expected: object, actual: object, label: str) -> None:
         expected_seconds, actual_seconds = _positive_number(expected), _positive_number(actual)
@@ -80,7 +76,6 @@ def _validate_video(source: Path, target: Path, settings: AppSettings) -> None:
                 f"{label} duration changed from {expected_seconds:.3f}s to {actual_seconds:.3f}s: {target}"
             )
 
-    check_duration(before.get("format", {}).get("duration"), after.get("format", {}).get("duration"), "Video")
     for kind in ("video", "audio"):
         pairs = zip(
             (s for s in before_streams if s["codec_type"] == kind),
@@ -88,8 +83,11 @@ def _validate_video(source: Path, target: Path, settings: AppSettings) -> None:
             strict=True,
         )
         for original, produced in pairs:
-            if _positive_number(original.get("duration")) is not None:
-                check_duration(original["duration"], produced.get("duration"), kind)
+            # The total of a GoPro clip includes telemetry that outlasts the picture, so
+            # it only counts where the track has no length of its own (e.g. MKV).
+            has_own_length = _positive_number(original.get("duration")) is not None
+            expected, actual = (original, produced) if has_own_length else (before["format"], after["format"])
+            check_duration(expected.get("duration"), actual.get("duration"), kind)
     run_process(
         [
             settings.tools.ffmpeg,

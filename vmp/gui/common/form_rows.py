@@ -1,10 +1,12 @@
-"""Small form-row builders shared by the main window sidebar."""
+"""Small form-row builders shared by the sidebar and the settings dialog."""
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from html import escape
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtWidgets import (
     QAbstractSpinBox,
     QCheckBox,
@@ -21,6 +23,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ...core.i18n import tr
+from ...core.models import allowed_range
 
 # Total width of a styled QCheckBox indicator (14px box + 1px border each side).
 CHECKBOX_INDICATOR_WIDTH = 16
@@ -34,18 +37,31 @@ def rich_tooltip(title: str, lines: list[str]) -> str:
             parts.append(f"<div style='margin-top:4px;'>{escape(chunk)}</div>")
     body = "".join(parts)
     return (
-        "<div style='font-family:Segoe UI; font-size:10pt; color:#f8fafc;'>"
+        "<div style='font-family:Segoe UI; font-size:10pt; '>"
         f"<div style='font-weight:700; margin-bottom:4px;'>{escape(title)}</div>"
         f"{body}"
         "</div>"
     )
 
 
-def style_spinbox(spinbox: QSpinBox, suffix: str) -> None:
-    """Apply common spinbox behavior and suffixes."""
+def setting_spinbox(settings: object, name: str, suffix: str = "") -> QSpinBox:
+    """Create the input field of a number setting; :func:`stepper_row` adds the buttons."""
+    spinbox = QSpinBox()
+    spinbox.setRange(*allowed_range(type(settings), name))
+    spinbox.setValue(getattr(settings, name))
     spinbox.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
     spinbox.setSuffix(suffix)
     spinbox.setMinimumHeight(26)
+    return spinbox
+
+
+def choice_combo(selected: str, choices: Iterable[tuple[str, str]]) -> QComboBox:
+    """Build a combo box from (label, value) pairs; an unknown value selects the first."""
+    combo = QComboBox()
+    for label, value in choices:
+        combo.addItem(label, value)
+    combo.setCurrentIndex(max(combo.findData(selected), 0))
+    return combo
 
 
 def collapsible_section(title: str) -> tuple[QFrame, QFormLayout]:
@@ -60,11 +76,6 @@ def collapsible_section(title: str) -> tuple[QFrame, QFormLayout]:
     toggle.setCheckable(True)
     toggle.setChecked(True)
     toggle.setCursor(Qt.CursorShape.PointingHandCursor)
-    toggle.setStyleSheet(
-        "QPushButton#sectionToggle { text-align: left; border: none; background: transparent;"
-        " color: #111827; font-size: 14px; font-weight: 800; padding: 0 0 2px 0; }"
-        "QPushButton#sectionToggle:hover { color: #1d6fe0; }"
-    )
     form_container = QWidget()
     form = QFormLayout(form_container)
     form.setContentsMargins(0, 0, 0, 0)
@@ -106,87 +117,69 @@ def stepper_row(spinbox: QSpinBox) -> QWidget:
     return row
 
 
-def stepper_pair_row(label_a: str, spin_a: QSpinBox, label_b: str, spin_b: QSpinBox) -> QWidget:
-    """Build a row with two labeled stepper pairs side by side."""
-    row = QWidget()
-    layout = QHBoxLayout(row)
+def labeled_field(label: str, field: QWidget) -> QWidget:
+    """Put a small label above a field."""
+    container = QWidget()
+    layout = QVBoxLayout(container)
     layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(10)
-    pair_a_widget = QWidget()
-    pair_a = QVBoxLayout(pair_a_widget)
-    pair_a.setContentsMargins(0, 0, 0, 0)
-    pair_a.setSpacing(2)
-    label_a_widget = QLabel(label_a)
-    label_a_widget.setObjectName("fieldLabel")
-    pair_a.addWidget(label_a_widget)
-    pair_a.addWidget(stepper_row(spin_a), 1)
-    pair_b_widget = QWidget()
-    pair_b = QVBoxLayout(pair_b_widget)
-    pair_b.setContentsMargins(0, 0, 0, 0)
-    pair_b.setSpacing(2)
-    label_b_widget = QLabel(label_b)
-    label_b_widget.setObjectName("fieldLabel")
-    pair_b.addWidget(label_b_widget)
-    pair_b.addWidget(stepper_row(spin_b), 1)
-    layout.addWidget(pair_a_widget, 1)
-    layout.addWidget(pair_b_widget, 1)
-    row.second_group = pair_b_widget  # type: ignore[attr-defined]
-    return row
+    layout.setSpacing(2)
+    label_widget = QLabel(label)
+    label_widget.setObjectName("fieldLabel")
+    layout.addWidget(label_widget)
+    layout.addWidget(field, 1)
+    return container
 
 
-def stepper_triple_row(
-    label_a: str,
-    spin_a: QSpinBox,
-    label_b: str,
-    spin_b: QSpinBox,
-    label_c: str,
-    spin_c: QSpinBox,
-) -> QWidget:
-    """Build a row with three labeled stepper pairs side by side."""
+def side_by_side(*fields: QWidget) -> QWidget:
+    """Lay out fields in one row with equal widths."""
     row = QWidget()
     layout = QHBoxLayout(row)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(8)
-    for label, spin in ((label_a, spin_a), (label_b, spin_b), (label_c, spin_c)):
-        pair = QVBoxLayout()
-        pair.setContentsMargins(0, 0, 0, 0)
-        pair.setSpacing(2)
-        label_widget = QLabel(label)
-        label_widget.setObjectName("fieldLabel")
-        pair.addWidget(label_widget)
-        pair.addWidget(stepper_row(spin), 1)
-        layout.addLayout(pair, 1)
-    return row
-
-
-def combo_pair_row(label_a: str, combo_a: QComboBox, label_b: str, combo_b: QComboBox) -> QWidget:
-    """Build a row with two labeled comboboxes side by side."""
-    row = QWidget()
-    layout = QHBoxLayout(row)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(10)
-    for label_text, combo in ((label_a, combo_a), (label_b, combo_b)):
-        pair_widget = QWidget()
-        pair = QVBoxLayout(pair_widget)
-        pair.setContentsMargins(0, 0, 0, 0)
-        pair.setSpacing(2)
-        label_widget = QLabel(label_text)
-        label_widget.setObjectName("fieldLabel")
-        pair.addWidget(label_widget)
-        pair.addWidget(combo, 1)
-        layout.addWidget(pair_widget, 1)
+    for field in fields:
+        layout.addWidget(field, 1)
     return row
 
 
 def checkbox_pair_row(check_a: QCheckBox, check_b: QCheckBox) -> QWidget:
     """Build a row with two checkboxes side by side."""
-    row = QWidget()
-    layout = QHBoxLayout(row)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(10)
-    layout.addWidget(wrapping_checkbox(check_a), 1)
-    layout.addWidget(wrapping_checkbox(check_b), 1)
-    return row
+    return side_by_side(wrapping_checkbox(check_a), wrapping_checkbox(check_b))
+
+
+def _info_icon(title: str, tooltip: str) -> QLabel:
+    """Return the small "i" that explains an option on hover."""
+    info = QLabel("i")
+    info.setObjectName("infoButton")
+    info.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    info.setFixedSize(18, 18)
+    info.setToolTip(rich_tooltip(title, [tooltip]))
+    return info
+
+
+class _CheckLabel(QLabel):
+    """Text of a checkbox that is a widget of its own but still toggles it."""
+
+    def __init__(self, checkbox: QCheckBox) -> None:
+        super().__init__(checkbox.text())
+        self.setObjectName("checkLabel")
+        self._checkbox = checkbox
+
+    def mousePressEvent(self, _event: QMouseEvent) -> None:
+        """Behave like a click on the box; a disabled one ignores it."""
+        self._checkbox.click()
+
+
+def _detach_label(checkbox: QCheckBox) -> QLabel:
+    """Move the text of a checkbox into a label of its own that still toggles it.
+
+    A textless QCheckBox keeps its indicator-to-text spacing (6px) as trailing width, so
+    it is pinned to the indicator width; the gap then matches a plain QCheckBox exactly.
+    """
+    label = _CheckLabel(checkbox)
+    checkbox.setText("")
+    checkbox.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    checkbox.setFixedWidth(CHECKBOX_INDICATOR_WIDTH)
+    return label
 
 
 def label_info_row(label_text: str, tooltip: str) -> QWidget:
@@ -197,13 +190,8 @@ def label_info_row(label_text: str, tooltip: str) -> QWidget:
     layout.setSpacing(6)
     label = QLabel(label_text)
     label.setObjectName("fieldLabel")
-    info = QLabel("i")
-    info.setObjectName("infoButton")
-    info.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    info.setFixedSize(18, 18)
-    info.setToolTip(rich_tooltip(label_text, [tooltip]))
     layout.addWidget(label)
-    layout.addWidget(info)
+    layout.addWidget(_info_icon(label_text, tooltip))
     layout.addStretch(1)
     return row
 
@@ -211,73 +199,31 @@ def label_info_row(label_text: str, tooltip: str) -> QWidget:
 def wrapping_checkbox(checkbox: QCheckBox) -> QWidget:
     """Wrap a checkbox so its label can break onto multiple lines.
 
-    A plain ``QCheckBox`` reports its full one-line text width as its minimum
-    size, which would force the whole sidebar wider than needed. We move the
-    text into a word-wrapping ``QLabel`` next to a textless checkbox and let
-    clicks on the label toggle the box.
+    A plain ``QCheckBox`` reports its full one-line text width as its minimum size,
+    which would force the whole sidebar wider than needed.
     """
-    text = checkbox.text()
-    checkbox.setText("")
-    checkbox.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-    # A textless QCheckBox still reserves its indicator-to-text spacing (6px)
-    # as trailing width, which would push the label further from the indicator
-    # than a native checkbox. Pin the checkbox to the indicator width so the
-    # gap to the label matches a plain QCheckBox exactly.
-    checkbox.setFixedWidth(CHECKBOX_INDICATOR_WIDTH)
+    label = _detach_label(checkbox)
+    label.setWordWrap(True)
+    label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
     container = QWidget()
     layout = QHBoxLayout(container)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(6)
-    label = QLabel(text)
-    label.setObjectName("checkLabel")
-    label.setWordWrap(True)
-    label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-
-    def _toggle(_event: object, box: QCheckBox = checkbox) -> None:
-        if box.isEnabled():
-            box.toggle()
-
-    label.mousePressEvent = _toggle  # type: ignore[method-assign]
     layout.addWidget(checkbox, 0, Qt.AlignmentFlag.AlignTop)
     layout.addWidget(label, 1)
     return container
 
 
 def checkbox_with_info(checkbox: QCheckBox, tooltip: str) -> QWidget:
-    """Build a checkbox row whose info icon sits directly after the label text.
-
-    The label sizes to its content so the info icon follows the text instead of
-    being pushed to the far right. Long labels wrap within a bounded width so a
-    single long option cannot widen the whole sidebar.
-    """
+    """Build a checkbox row whose info icon sits directly after the label text."""
+    title = checkbox.text()
+    label = _detach_label(checkbox)
     row = QWidget()
     layout = QHBoxLayout(row)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(6)
-    title = checkbox.text()
-    checkbox.setText("")
-    checkbox.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-    checkbox.setFixedWidth(CHECKBOX_INDICATOR_WIDTH)
-    label = QLabel(title)
-    label.setObjectName("checkLabel")
-    # Single line, sized to the text, so the info icon follows the text
-    # directly instead of being pushed to the right by a filling label. These
-    # option labels comfortably fit the sidebar width, so no wrapping is needed.
-    label.setWordWrap(False)
-    label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
-
-    def _toggle(_event: object, box: QCheckBox = checkbox) -> None:
-        if box.isEnabled():
-            box.toggle()
-
-    label.mousePressEvent = _toggle  # type: ignore[method-assign]
-    info = QLabel("i")
-    info.setObjectName("infoButton")
-    info.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    info.setFixedSize(18, 18)
-    info.setToolTip(rich_tooltip(title, [tooltip]))
     layout.addWidget(checkbox, 0, Qt.AlignmentFlag.AlignTop)
     layout.addWidget(label, 0, Qt.AlignmentFlag.AlignVCenter)
-    layout.addWidget(info, 0, Qt.AlignmentFlag.AlignVCenter)
+    layout.addWidget(_info_icon(title, tooltip), 0, Qt.AlignmentFlag.AlignVCenter)
     layout.addStretch(1)
     return row

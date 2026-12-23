@@ -9,18 +9,12 @@ from pathlib import Path
 
 from PyQt6.QtGui import QImage
 
-from vmp.gui.lasso.dialog import (
-    LassoDialog,
-    ThumbnailService,
-    _DayHistogramWidget,
-    _parent_directory,
-    _remaining_records,
-    _thumb_cache_key,
-    _ThumbRelay,
-    _ThumbStrip,
-    _unique_target,
-    perform_transfer,
-)
+from vmp.gps.positions import Position
+from vmp.gui.common.file_transfer import parent_directory, transfer_file, unique_target
+from vmp.gui.common.thumbnails import ThumbnailService, ThumbRelay
+from vmp.gui.lasso.histogram import DayHistogramWidget
+from vmp.gui.lasso.selection_view import SelectionView
+from vmp.gui.lasso.thumb_strip import ThumbStrip
 from vmp.gui.lasso.trip_selection import (
     TripRecord,
     build_day_buckets,
@@ -33,30 +27,25 @@ from vmp.gui.lasso.trip_selection import (
 )
 
 # A simple square around Mallorca-ish coordinates (lat, lon).
-SQUARE: list[tuple[float, float]] = [
-    (39.0, 2.0),
-    (40.0, 2.0),
-    (40.0, 4.0),
-    (39.0, 4.0),
-]
+SQUARE = [Position(39.0, 2.0), Position(40.0, 2.0), Position(40.0, 4.0), Position(39.0, 4.0)]
 
 
-def rec(name: str, lat=None, lon=None, dt=None, date_only=False, kind="image") -> TripRecord:
+def rec(name: str, lat=None, lon=None, dt=None) -> TripRecord:
     """Build a TripRecord with a synthetic path."""
     local_dt = datetime.fromisoformat(dt) if isinstance(dt, str) else dt
-    return TripRecord(Path(f"/m/{name}"), lat, lon, local_dt, date_only=date_only, kind=kind)
+    return TripRecord(Path(f"/m/{name}"), Position(lat, lon) if lat is not None else None, local_dt)
 
 
 class PointInPolygonTests(unittest.TestCase):
     def test_inside(self) -> None:
-        self.assertTrue(point_in_polygon(39.5, 3.0, SQUARE))
+        self.assertTrue(point_in_polygon(Position(39.5, 3.0), SQUARE))
 
     def test_outside(self) -> None:
-        self.assertFalse(point_in_polygon(50.0, 3.0, SQUARE))
-        self.assertFalse(point_in_polygon(39.5, 10.0, SQUARE))
+        self.assertFalse(point_in_polygon(Position(50.0, 3.0), SQUARE))
+        self.assertFalse(point_in_polygon(Position(39.5, 10.0), SQUARE))
 
     def test_degenerate_polygon(self) -> None:
-        self.assertFalse(point_in_polygon(39.5, 3.0, [(39.0, 2.0), (40.0, 2.0)]))
+        self.assertFalse(point_in_polygon(Position(39.5, 3.0), SQUARE[:2]))
 
 
 class SelectByPolygonTests(unittest.TestCase):
@@ -71,7 +60,6 @@ class SelectByPolygonTests(unittest.TestCase):
         sel = select_by_polygon(records, SQUARE)
         paths = {p.path.name for p in sel.included}
         self.assertEqual(paths, {"a_in", "b_in", "c_nogps"})
-        self.assertEqual({a.path.name for a in sel.anchors}, {"a_in", "b_in"})
         self.assertIsNotNone(sel.window)
 
     def test_window_padded_to_whole_days(self) -> None:
@@ -95,14 +83,6 @@ class SelectByPolygonTests(unittest.TestCase):
         edge_names = {p.name for p in sel.edge_day}
         self.assertEqual(edge_names, {"first", "last"})
 
-    def test_date_only_anchor_is_included(self) -> None:
-        records = [
-            rec("anchor", 39.5, 3.0, "2024-06-12T10:00:00"),
-            rec("dateonly", None, None, "2024-06-12T00:00:00", date_only=True),
-        ]
-        sel = select_by_polygon(records, SQUARE)
-        self.assertIn("dateonly", {p.path.name for p in sel.included})
-
     def test_anchor_without_time_still_included(self) -> None:
         records = [rec("gps_no_time", 39.5, 3.0, None)]
         sel = select_by_polygon(records, SQUARE)
@@ -122,7 +102,6 @@ class SelectByPolygonTests(unittest.TestCase):
         records = [rec("far", 10.0, 10.0, "2024-06-12T10:00:00")]
         sel = select_by_polygon(records, SQUARE)
         self.assertEqual(sel.included, [])
-        self.assertEqual(sel.anchors, [])
 
     def test_empty_input(self) -> None:
         sel = select_by_polygon([], SQUARE)
@@ -137,19 +116,16 @@ class SelectByDateRangeTests(unittest.TestCase):
             rec("out", None, None, "2024-07-01T10:00:00"),
             rec("notime", None, None, None),
         ]
-        start = datetime(2024, 6, 12, 0, 0, 0)
-        end = datetime(2024, 6, 19, 23, 59, 59)
-        sel = select_by_date_range(records, start, end)
+        sel = select_by_date_range(records, date(2024, 6, 12), date(2024, 6, 19))
         self.assertEqual({p.path.name for p in sel.included}, {"in1", "in2"})
         self.assertEqual({p.path.name for p in sel.unplaceable}, {"notime"})
-        self.assertEqual({a.path.name for a in sel.anchors}, {"in2"})
 
 
 class DayHistogramTests(unittest.TestCase):
     def test_build_day_buckets_counts_media_per_day(self) -> None:
         records = [
             rec("a.jpg", 39.5, 3.0, "2024-06-12T10:00:00"),
-            rec("b.mov", None, None, "2024-06-12T11:00:00", kind="video"),
+            rec("b.mov", None, None, "2024-06-12T11:00:00"),
             rec("c.jpg", None, None, "2024-06-13T09:00:00"),
             rec("notime.jpg", None, None, None),
         ]
@@ -158,12 +134,8 @@ class DayHistogramTests(unittest.TestCase):
 
         self.assertEqual([bucket.day for bucket in buckets], [date(2024, 6, 12), date(2024, 6, 13)])
         self.assertEqual(buckets[0].total, 2)
-        self.assertEqual(buckets[0].images, 1)
-        self.assertEqual(buckets[0].videos, 1)
         self.assertEqual(buckets[0].gps_count, 1)
         self.assertEqual(buckets[1].total, 1)
-        self.assertEqual(buckets[1].images, 1)
-        self.assertEqual(buckets[1].videos, 0)
         self.assertEqual(buckets[1].gps_count, 0)
 
     def test_select_by_days_uses_explicit_days_not_full_min_max_range(self) -> None:
@@ -177,7 +149,6 @@ class DayHistogramTests(unittest.TestCase):
         selection = select_by_days(records, {date(2024, 6, 12), date(2024, 6, 14)})
 
         self.assertEqual([record.path.name for record in selection.included], ["first.jpg", "last.jpg"])
-        self.assertEqual({record.path.name for record in selection.anchors}, {"last.jpg"})
         self.assertEqual({path.name for path in selection.edge_day}, {"first.jpg", "last.jpg"})
         self.assertEqual({record.path.name for record in selection.unplaceable}, {"notime.jpg"})
         self.assertIsNotNone(selection.window)
@@ -219,107 +190,55 @@ class HelperTests(unittest.TestCase):
 
     def test_parent_directory_moves_one_level_up(self) -> None:
         path = Path("D:/Fotos/2026/HandyImport")
-        self.assertEqual(_parent_directory(path), Path("D:/Fotos/2026"))
+        self.assertEqual(parent_directory(path), Path("D:/Fotos/2026"))
 
     def test_parent_directory_keeps_root_unchanged(self) -> None:
         root = Path("D:/")
-        self.assertEqual(_parent_directory(root), root)
+        self.assertEqual(parent_directory(root), root)
 
-    def test_remaining_records_removes_moved_paths(self) -> None:
-        records = [rec("a.jpg"), rec("b.jpg"), rec("c.jpg")]
-
-        remaining = _remaining_records(records, [Path("/m/b.jpg")])
-
-        self.assertEqual([item.path.name for item in remaining], ["a.jpg", "c.jpg"])
-
-    def test_thumb_cache_key_changes_with_size(self) -> None:
+    def test_dialogs_share_decoded_thumbnails(self) -> None:
+        """Opening a dialog again must not decode everything a second time."""
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "photo.jpg"
-            path.write_text("data")
-
-            key_small = _thumb_cache_key(path, "image", 128)
-            key_large = _thumb_cache_key(path, "image", 256)
-
-        self.assertNotEqual(key_small, key_large)
-
-    def test_thumbnail_services_share_ram_cache(self) -> None:
-        relay_a = _ThumbRelay()
-        relay_b = _ThumbRelay()
-
-        first = ThumbnailService(None, relay_a, workers=0, cache_mode="ram")
-        second = ThumbnailService(None, relay_b, workers=0, cache_mode="ram")
-        try:
-            self.assertIs(first._memory_cache, second._memory_cache)
-        finally:
-            first.stop()
-            second.stop()
-
-    def test_thumbnail_service_can_peek_shared_ram_cache(self) -> None:
-        relay_a = _ThumbRelay()
-        relay_b = _ThumbRelay()
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "photo.jpg"
-            path.write_text("data")
-            first = ThumbnailService(None, relay_a, workers=0, cache_mode="ram")
-            second = ThumbnailService(None, relay_b, workers=0, cache_mode="ram")
-            try:
-                image = QImage(4, 4, QImage.Format.Format_RGB32)
-                image.fill(0x00FF00)
-                first._memory_cache[_thumb_cache_key(path, "image", first._size)] = image
-
-                cached = second.cached(path, "image")
-
-                self.assertIs(cached, image)
-            finally:
-                first.stop()
-                second.stop()
+            path = Path(tmp) / "photo.png"
+            photo = QImage(400, 200, QImage.Format.Format_RGB32)
+            photo.fill(0x00FF00)
+            self.assertTrue(photo.save(str(path)))
+            first = ThumbnailService(None, ThumbRelay(), size=100, workers=0)
+            decoded = first._load(path)
+            self.assertEqual((decoded.width(), decoded.height()), (100, 50))
+            self.assertIs(ThumbnailService(None, ThumbRelay(), size=100, workers=0).cached(path), decoded)
+            self.assertIsNone(ThumbnailService(None, ThumbRelay(), size=50, workers=0).cached(path))
+            self.assertIsNone(ThumbnailService(None, ThumbRelay(), size=100, workers=0, cache_mode="off").cached(path))
 
 
 class TransferTests(unittest.TestCase):
-    def test_move_creates_dest_and_removes_source(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            src = root / "photo.jpg"
-            src.write_text("data")
-            dest = root / "trip"
-            moved, errors = perform_transfer([src], dest, copy=False)
-            self.assertEqual(moved, [src])
-            self.assertEqual(errors, [])
-            self.assertFalse(src.exists())
-            self.assertTrue((dest / "photo.jpg").exists())
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.source = Path(temporary.name) / "photo.jpg"
+        self.source.write_text("new")
+        self.trip = Path(temporary.name) / "trip"
+
+    def test_move_creates_folder_and_removes_source(self) -> None:
+        self.assertIsNone(transfer_file(self.source, self.trip, copy=False))
+        self.assertFalse(self.source.exists())
+        self.assertTrue((self.trip / "photo.jpg").exists())
 
     def test_copy_keeps_source(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            src = root / "photo.jpg"
-            src.write_text("data")
-            dest = root / "trip"
-            moved, _ = perform_transfer([src], dest, copy=True)
-            self.assertEqual(moved, [src])
-            self.assertTrue(src.exists())
-            self.assertTrue((dest / "photo.jpg").exists())
+        self.assertIsNone(transfer_file(self.source, self.trip, copy=True))
+        self.assertTrue(self.source.exists())
+        self.assertTrue((self.trip / "photo.jpg").exists())
 
-    def test_collision_gets_suffix(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            dest = root / "trip"
-            dest.mkdir()
-            (dest / "photo.jpg").write_text("existing")
-            src = root / "photo.jpg"
-            src.write_text("new")
-            self.assertEqual(_unique_target(dest, "photo.jpg"), dest / "photo (1).jpg")
-            perform_transfer([src], dest, copy=False)
-            self.assertTrue((dest / "photo (1).jpg").exists())
-            self.assertEqual((dest / "photo.jpg").read_text(), "existing")
+    def test_existing_file_is_never_overwritten(self) -> None:
+        self.trip.mkdir()
+        (self.trip / "photo.jpg").write_text("existing")
+        self.assertEqual(unique_target(self.trip, "photo.jpg"), self.trip / "photo (1).jpg")
+        self.assertIsNone(transfer_file(self.source, self.trip, copy=False))
+        self.assertEqual((self.trip / "photo (1).jpg").read_text(), "new")
+        self.assertEqual((self.trip / "photo.jpg").read_text(), "existing")
 
-    def test_missing_source_reported_as_error(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            ghost = root / "gone.jpg"
-            moved, errors = perform_transfer([ghost], root / "trip", copy=False)
-            self.assertEqual(moved, [])
-            self.assertEqual(len(errors), 1)
-            self.assertEqual(errors[0][0], ghost)
+    def test_missing_source_is_reported(self) -> None:
+        self.assertIsNotNone(transfer_file(self.source.with_name("gone.jpg"), self.trip, copy=False))
 
 
 class ThumbStripToggleTests(unittest.TestCase):
@@ -335,10 +254,10 @@ class ThumbStripToggleTests(unittest.TestCase):
         from PyQt6.QtCore import QSize, Qt
         from PyQt6.QtWidgets import QListWidgetItem
 
-        strip = _ThumbStrip()
-        strip.setViewMode(_ThumbStrip.ViewMode.IconMode)
+        strip = ThumbStrip()
+        strip.setViewMode(ThumbStrip.ViewMode.IconMode)
         strip.setIconSize(QSize(120, 120))
-        strip.setSelectionMode(_ThumbStrip.SelectionMode.NoSelection)
+        strip.setSelectionMode(ThumbStrip.SelectionMode.NoSelection)
         strip.resize(800, 240)
         for index in range(count):
             item = QListWidgetItem(f"img{index}.jpg")
@@ -435,21 +354,8 @@ class DayHistogramWidgetTests(unittest.TestCase):
 
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_set_selected_dates_round_trips_known_days_only(self) -> None:
-        widget = _DayHistogramWidget()
-        widget.set_records(
-            [
-                rec("a.jpg", None, None, "2024-06-12T10:00:00"),
-                rec("b.jpg", None, None, "2024-06-13T10:00:00"),
-            ]
-        )
-
-        widget.set_selected_dates({date(2024, 6, 13), date(2024, 6, 20)})
-
-        self.assertEqual(widget.selected_dates(), {date(2024, 6, 13)})
-
     def test_date_at_position_maps_horizontal_bars(self) -> None:
-        widget = _DayHistogramWidget()
+        widget = DayHistogramWidget()
         widget.resize(300, 140)
         widget.set_records(
             [
@@ -464,11 +370,11 @@ class DayHistogramWidgetTests(unittest.TestCase):
         self.assertEqual(widget.date_at_position(292), date(2024, 6, 14))
 
     def test_day_label_uses_day_and_month_without_year(self) -> None:
-        self.assertEqual(_DayHistogramWidget.day_label(date(2024, 6, 7)), "07.06.")
+        self.assertEqual(DayHistogramWidget.day_label(date(2024, 6, 7)), "07.06.")
 
 
-class LassoDialogConstructionTests(unittest.TestCase):
-    """Constructor-level Trip Lasso wiring tests that avoid loading the web map."""
+class SelectionViewTests(unittest.TestCase):
+    """The view turns a selection into thumbnails and back into the chosen files."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -476,30 +382,18 @@ class LassoDialogConstructionTests(unittest.TestCase):
 
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_configured_thumbnail_worker_count_is_forwarded_to_service(self) -> None:
-        from unittest.mock import patch
+    def test_unchecked_files_are_left_out(self) -> None:
+        from PyQt6.QtCore import Qt
 
-        with (
-            patch.object(LassoDialog, "_build_ui"),
-            patch.object(LassoDialog, "_prefill_dates"),
-            patch.object(LassoDialog, "_update_strip"),
-            patch("vmp.gui.lasso.dialog.ThumbnailService") as thumbnail_service,
-        ):
-            LassoDialog(None, [], None, None, thumbnail_workers=7)
+        records = [rec("a.jpg", dt="2024-06-12T10:00:00"), rec("b.jpg", dt="2024-06-12T11:00:00")]
+        view = SelectionView(None, "off", workers=0, thumbnail_size=188)
+        self.addCleanup(view.stop)
 
-        self.assertEqual(thumbnail_service.call_args.kwargs["workers"], 7)
+        view.show_selection(select_by_days(records, {date(2024, 6, 12)}))
+        view._items[records[0].path].setCheckState(Qt.CheckState.Unchecked)
 
-    def test_configured_thumbnail_display_size_is_used(self) -> None:
-        from unittest.mock import patch
-
-        with (
-            patch.object(LassoDialog, "_build_ui"),
-            patch.object(LassoDialog, "_prefill_dates"),
-            patch.object(LassoDialog, "_update_strip"),
-        ):
-            dialog = LassoDialog(None, [], None, None, thumbnail_display_size=188)
-
-        self.assertEqual(dialog.thumbnail_display_size(), 188)
+        self.assertEqual(view.checked_paths(), [records[1].path])
+        self.assertEqual(view.thumbnail_size(), 188)
 
 
 if __name__ == "__main__":

@@ -43,6 +43,8 @@ Converts HEIC/HEIF (and optionally PNG) to JPEG, and transcodes videos to modern
 
 **Because not every random vacation clip needs 60 fps.** If your partner's iPhone is once again set to 60 fps for a perfectly ordinary walk to the beach, tick **Limit video to a maximum of 30 FPS**. VMP caps only clips above 30 fps, leaves 24/25/30‑fps footage alone, and folds the frame‑rate reduction into the same FFmpeg pass as HEVC encoding and optional Full‑HD downscaling — no second quality hit.
 
+**HDR stays HDR.** 10‑bit footage is encoded in 10 bit with its color information. Cover pictures and Apple's spatial‑audio track, which FFmpeg cannot handle, are left out; the regular audio track is kept. This applies to videos: re‑encoding a *picture* drops its HDR gain map (Ultra HDR, Apple HDR). The picture itself looks the same, but it no longer lights up on HDR screens.
+
 **One pass, per-resolution — something HandBrake and Shutter Encoder can't do.** Neither of them lets you assign a *separate CRF per source resolution*, or downscale 4K → Full HD *with its own quality target*, in a single batch pass — you'd script it or queue each resolution by hand. Here FHD/QHD/4K each carry their own CRF, oversized clips are capped to Full HD on the way through, and every clip is handled in the same run. → **[See the per-resolution buckets ↓](#video-quality)**
 
 **Verify the compression in one click.** Wire [`video-compare`](https://github.com/pixop/video-compare) in as the video diff tool (just like Beyond Compare for images): after processing, clicking a file's **size** plays the original and the transcode **side by side**, so you can judge the before/after quality instantly.
@@ -52,7 +54,7 @@ Converts HEIC/HEIF (and optionally PNG) to JPEG, and transcodes videos to modern
 When GDepth preservation is enabled for a detected depth-bearing HEIC/HEIF, the embedded depth PNG is read back and compared before replacing the original. Extraction, write or verification failures leave the original in place and report an error, even with backups disabled. GDepth stores the primary depth image; it does not preserve every native Portrait editing feature.
 
 ### 🌍 "The timestamps are just wrong"
-A dedicated timestamp resolver cross‑checks every date source, derives the timezone offset, and even corrects Samsung clips that store the *end* of the recording in UTC. Real capture tags always win over guesses, each result carries a **confidence** rating (high/medium/low), and any conflict is flagged for you. It even **warns when your trip spans more weeks than expected**, so a single file with a wrong year stands out instead of scattering your library across the calendar.
+A dedicated timestamp resolver cross‑checks every date source, derives the timezone offset, and even corrects Samsung clips that store the *end* of the recording in UTC. A time zone is only written when it is known, never guessed from a lagging GPS clock. Real capture tags always win over guesses, each result carries a **confidence** rating (high/medium/low), and any conflict is flagged for you. It even **warns when your trip spans more weeks than expected**, so a single file with a wrong year stands out instead of scattering your library across the calendar.
 
 ### 🧹 "There's junk metadata everywhere"
 Removes Samsung motion‑photo trailers, depth‑map cruft, and other unwanted tags — with dedicated **Samsung cleanup** and **Samsung + GPS cleanup** modes when you *only* want a cleanup and nothing else.
@@ -67,6 +69,8 @@ Open the **Missing GPS Locations — Interpolation Tool** to recover coordinates
 
 Only missing latitude and longitude are added; existing valid locations stay untouched, and every write can be backed up and is verified through ExifTool.
 
+→ **[See the GPS repair in action ↓](#gps-repair)**
+
 ### 👯 "Burst mode and iPhone edits dumped duplicate pairs on me"
 Yo — do you also get **HEIC files with the same capture time** (hello, burst mode) or those weird `IMG_Exxxx` **edited/cropped copies** the iPhone transfers next to every `IMG_xxxx` (a 9:16 crop you never asked for)… and just want to declutter your albums *fast*? Open the **Pair Cleanup** tool (toolbar button with a live **count badge**):
 
@@ -79,7 +83,7 @@ Yo — do you also get **HEIC files with the same capture time** (hello, burst m
 → **[See Pair Cleanup in action ↓](#pair-cleanup)**
 
 ### 🔁 "Some photos are sideways / thumbnails are stale"
-The standalone **JPG Fix** losslessly rotates JPEGs to their EXIF orientation (no re‑encode, no quality loss) and rebuilds the embedded EXIF thumbnail — independent of the full normalize pass.
+The standalone **JPG Fix** losslessly rotates JPEGs to their EXIF orientation (no re‑encode, no quality loss) and rebuilds the embedded EXIF thumbnail — independent of the full normalize pass. It only rotates when nothing gets lost: pictures that would be cropped (JPEG rotates whole 8/16‑pixel blocks) or that carry further indexed pictures (GoPro previews, HDR gain maps) keep their EXIF orientation. What phones store behind the picture stays in the file.
 
 **HEIC/HEIF orientation is handled carefully.** Normally a recent NConvert (via libheif) applies the stored HEIF rotation (`irot`) automatically when it decodes the file, so the JPEG comes out already upright. But we researched this and found HEIC orientation handling is notoriously *build- and version-dependent* — several upstream projects (photoprism, ImageMagick, heic-convert) have shipped bugs where the rotation is dropped or double-applied. So the app **doesn't just trust it: it verifies.** After conversion it compares the source's true display dimensions (decoded via pillow‑heif) against the produced JPEG's actual pixel size; if they're transposed — meaning the converter *didn't* rotate — it transparently **re-renders the JPEG from pillow‑heif** in the correct orientation. The Orientation tag is then normalized so viewers never rotate an already-upright image a second time. (A pure 180°/mirror flip doesn't change dimensions and so still relies on the decoder.)
 
@@ -113,6 +117,15 @@ _Click any image to open it full size._
 </tr>
 </table>
 
+<a id="gps-repair"></a>
+
+### 📍 Missing GPS — fill the gaps from neighboring shots
+
+<p align="center">
+<a href="docs/images/gps-repair.jpg"><img src="docs/images/gps-repair.jpg" width="100%" alt="Missing GPS repair — list of files with ratings next to a map with the suggested position"></a>
+<br><sub><b>Suggestions you can check on the map.</b> Files taken close to geotagged neighbors are rated <b>Safe</b> and can be selected as a batch; the rest is up for review. Drag the pin or assign one position to several files.</sub>
+</p>
+
 <a id="pair-cleanup"></a>
 
 ### 👯 Pair Cleanup — clear iPhone/burst duplicates
@@ -144,7 +157,7 @@ _Click any image to open it full size._
 <tr>
 <td colspan="2" align="center" valign="top">
 <a href="docs/images/video-quality-buckets.jpg"><img src="docs/images/video-quality-buckets.jpg" width="100%" alt="Per-resolution video CRF buckets shown in the plan"></a>
-<br><sub><b>Per-resolution video quality.</b> Clips are bucketed FHD/QHD/4K each with its own CRF (e.g. <code>4K / CRF 28</code>, <code>x265 [4K]</code>), HEIC→JPEG keeps a separate quality, and capture metadata is preserved throughout.</sub>
+<br><sub><b>Per-resolution video quality.</b> Clips are bucketed FHD/QHD/4K each with its own CRF (e.g. <code>4K / CRF 28</code>), the codec column shows resolution and frame rate of the source, HEIC→JPEG keeps a separate quality, and capture metadata is preserved throughout.</sub>
 </td>
 </tr>
 <tr>
@@ -155,6 +168,9 @@ _Click any image to open it full size._
 <td width="58%" align="center" valign="top">
 <a href="docs/images/column-filter.jpg"><img src="docs/images/column-filter.jpg" width="62%" alt="Excel-style column filter popup"></a>
 <br><sub><b>Excel-style column filters.</b> Click any header to filter by text or a value list — e.g. show only videos, only <code>WARN</code> rows, or a single bucket.</sub>
+<br><br>
+<a href="docs/images/column-menu.jpg"><img src="docs/images/column-menu.jpg" width="50%" alt="Header context menu to show or hide columns"></a>
+<br><sub><b>Your columns.</b> Right-click the header to hide or show columns, drag an edge for a fixed width. Both survive a restart.</sub>
 <br><br>
 <a href="docs/images/depth-map-preserve.jpg"><img src="docs/images/depth-map-preserve.jpg" width="92%" alt="Evidence panel showing a depth-bearing HEIC kept as HEIC"></a>
 <br><sub><b>Depth maps are handled with care.</b> Depth-bearing HEICs can be <b>kept as HEIC</b> (renamed/normalized only) so the Portrait depth map survives — the evidence panel spells out exactly what will happen.</sub>
@@ -229,6 +245,7 @@ Double‑click a row to open the file; double‑click the size column to launch 
 
 - **Built‑in preview & evidence** — image and video preview (HEIC/HEIF via libheif, video frames via FFmpeg) plus a per‑file panel showing the resolved time, its confidence, and exactly which metadata tags produced it.
 - **Excel‑style column filters** — click any column header to filter by text or a value list (e.g. show only videos, only `WARN` rows, or one date).
+- **Columns your way** — drag a column edge for a fixed width, which survives a restart; all other columns stay automatic and share the space when the window grows. Double‑click the edge to make a column automatic again, right‑click the header to hide or show columns.
 - **Live status bar** — image and video counts with total sizes, and a **before → after** delta once files are processed, so you can see how much space you saved.
 - **Process exactly what you want** — apply all, images only, videos only, or just the selected rows; ideal for handling a single problem file.
 - **Standalone JPG Fix** — lossless EXIF‑orientation rotation and EXIF‑thumbnail rebuild, separate from the normalize pipeline.
@@ -255,7 +272,7 @@ Double‑click a row to open the file; double‑click the size column to launch 
 - **Fixed run settings.** Each worker uses its own settings snapshot. Workflow controls are disabled during processing, so backup and quality choices cannot change halfway through a run.
 - **No clobbering new targets.** Apply, backups, Trip Lasso and Pair Cleanup reject a destination that becomes occupied after planning. Cross-volume transfers finish a temporary copy before publishing it and removing the source.
 - **Metadata writes use working copies.** Apply writes metadata to a temporary file even when conversion and backups are disabled. A failed or cancelled metadata write leaves the original in place; replacement happens only after the write succeeds.
-- **Validate before replacement.** Images must decode completely and retain their display dimensions. Videos must retain their video/audio/subtitle stream counts and comparable container and timed video/audio stream durations (allowing frame rounding and audio padding), then pass a full video/audio decode check. Unverifiable durations or failed validation keep the original, even with backups disabled. Video validation adds a decoding pass, including for metadata-only video changes.
+- **Validate before replacement.** Images must decode completely and retain their display dimensions. Videos must retain their video/audio/subtitle stream counts and the length of every video and audio track (allowing frame rounding and audio padding), then pass a full video/audio decode check. Unverifiable durations or failed validation keep the original, even with backups disabled. Video validation adds a decoding pass, including for metadata-only video changes.
 - **Safe to re‑run.** Files already normalized by this app are marked (a small VMP comment) and shown as `DONE`, so re‑scanning a folder never re‑converts or re‑transcodes them — only idempotent cleanup is re‑applied.
 - **Explicit confirmation.** Every apply/JPG‑Fix asks first and states whether backups will be created or skipped.
 - **Optional filesystem dates.** Can set the real file access/modify (and, on Windows, creation) time to the resolved local capture time.
@@ -289,13 +306,13 @@ New manifests omit the Mapy API key. Check older exports before sharing them and
 
 ## Performance
 
-Scan processes batches in discovery order and updates only newly analyzed rows during the scan. The toolbar Scan button rescans all open folders.
+All files appear in the table right away, and the rows fill as their metadata arrives. The table only renders visible rows, so folders with more than 10,000 files stay responsive. The toolbar Scan button rescans all open folders.
 
-Apply runs use a two‑phase schedule: image plans first with bounded thread parallelism (`images.parallel_workers`), then videos strictly serial (stable ETA/progress). ExifTool reads run in configurable batches (files‑per‑batch and parallel batches), and image conversion, preview decoding, and Lasso thumbnails each have their own worker‑count setting. FFprobe results are cached per file, and workflow‑setting changes refresh only the affected table columns.
+Apply runs use a two‑phase schedule: image plans first with bounded thread parallelism (`images.parallel_workers`), then videos strictly serial (stable ETA/progress). ExifTool reads run in configurable batches: `Settings > Misc` sets the files per batch and the number of parallel ExifTool processes (default 4; the reads are limited by the CPU, so more cores allow more). Also, image conversion, preview decoding, and Lasso thumbnails each have their own worker‑count setting. FFprobe results are cached per file, and workflow‑setting changes refresh only the affected table columns.
 
 ## Code layout
 
-Qt-free core (`core/`, `timestamps/`, `metadata/`, `tools/`, `pipeline/`, planners) strictly separated from the PyQt6 GUI (`gui/common`, `gui/main`, `gui/lasso`, `gui/pairs`). The full module map and design notes live in [docs/architecture.md](docs/architecture.md).
+Qt-free core (`core/`, `timestamps/`, `metadata/`, `gps/`, `tools/`, `pipeline/`, planners) strictly separated from the PyQt6 GUI (`gui/common`, `gui/main`, `gui/lasso`, `gui/gps`, `gui/pairs`, `gui/settings`). The full module map and design notes live in [docs/architecture.md](docs/architecture.md).
 
 ## Tests
 

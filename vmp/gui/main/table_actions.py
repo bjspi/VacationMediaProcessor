@@ -7,16 +7,16 @@ import subprocess
 import webbrowser
 from pathlib import Path
 
-from PyQt6.QtCore import QPoint
+from PyQt6.QtCore import QModelIndex, QPoint
 from PyQt6.QtWidgets import QMenu, QMessageBox
 
 from ...core.i18n import tr
 from ...core.logging_config import get_logger
-from ...core.models import AnalysisResult, MediaKind, MediaPlan, PlanStatus
+from ...core.models import MediaKind, MediaPlan, PlanStatus
 from ...metadata import gps_coordinates
-from ..common.file_transfer import path_key, same_path
 from ..common.plan_display import details_markdown, video_bucket_label_text
-from ..common.widgets import MediaTableColumns
+from ..common.tool_launcher import open_in_default_app
+from .table import Column
 
 LOGGER = get_logger(__name__)
 
@@ -24,19 +24,15 @@ LOGGER = get_logger(__name__)
 class TableActionsMixin:
     """Double-click/context-menu behaviour, row bookkeeping, and active-list removal."""
 
-    def _on_table_double_clicked(self, row: int, _column: int) -> None:
-        """Open the media file with the default OS application."""
-        if row < 0 or row >= len(self.plans):
-            LOGGER.warning("Double-click on invalid row %s (plans=%s)", row, len(self.plans))
-            return
-        plan = self.plans[row]
-        file_path = plan.analysis.item.path
-        if _column == MediaTableColumns.index("gps"):
+    def _on_table_double_clicked(self, index: QModelIndex) -> None:
+        """Open the position on a map, the diff of a processed file, or the file itself."""
+        plan = self.plans[index.row()]
+        if index.column() == Column.GPS:
             self._open_gps_maps(plan)
             return
-        if _column == MediaTableColumns.index("size") and self._open_diff_for_row(row):
+        if index.column() == Column.SIZE and self._open_media_diff(plan):
             return
-        self._open_file(file_path)
+        open_in_default_app(self, plan.analysis.item.path)
 
     def _open_gps_maps(self, plan: MediaPlan) -> None:
         """Open Google Maps at the media file's GPS coordinates."""
@@ -59,10 +55,7 @@ class TableActionsMixin:
         if not index.isValid():
             return
         row = index.row()
-        if row < 0 or row >= len(self.plans):
-            return
-        selected_rows = set(self._selected_visible_rows())
-        if row not in selected_rows:
+        if row not in self.table.selected_rows():
             self.table.selectRow(row)
         plan = self.plans[row]
         path = plan.analysis.item.path
@@ -71,39 +64,23 @@ class TableActionsMixin:
         explorer_action = menu.addAction(tr("Datei im Explorer anzeigen"))
         explorer_action.triggered.connect(lambda: self._open_file_location(path))
         open_action = menu.addAction(tr("Datei öffnen"))
-        open_action.triggered.connect(lambda: self._open_file(path))
+        open_action.triggered.connect(lambda: open_in_default_app(self, path))
         remove_action = menu.addAction(tr("Aus Tabelle entfernen"))
         remove_action.triggered.connect(self.remove_selected_rows_from_table)
 
-        diff_actions: list[tuple[str, object]] = []
-        media_diff = self._matching_media_diff_template(plan)
-        if media_diff is not None:
-            label, template_kind = media_diff
-            diff_actions.append((label, lambda checked=False, kind=template_kind: self._open_diff_for_row(row, kind)))
-        text_label = self._text_diff_label_for_plan(plan)
-        if text_label is not None:
-            diff_actions.append((text_label, lambda: self._open_exif_text_diff_for_row(row)))
-        if diff_actions:
-            menu.addSeparator()
-            for label, callback in diff_actions:
-                action = menu.addAction(label)
-                action.triggered.connect(callback)
-
+        self._add_diff_actions(menu, plan)
         menu.exec(self.table.viewport().mapToGlobal(position))
 
     def update_selection(self) -> None:
         """Update preview and details for the selected row."""
-        rows = self._selected_visible_rows()
+        rows = self.table.selected_rows()
         if not rows:
             return
-        row = rows[0]
-        if row < 0 or row >= len(self.plans):
-            return
-        plan = self.plans[row]
+        plan = self.plans[rows[0]]
         # Show the action/details immediately; the image decodes in the background.
         bucket = video_bucket_label_text(plan.analysis, self.settings_model)
         self.details.setMarkdown(details_markdown(plan, bucket))
-        self._preview_controller.request(plan)
+        self._preview_controller.request(plan.analysis.item.path)
 
     def _open_file_location(self, path: Path) -> None:
         """Open the containing folder and select the file when possible."""
@@ -117,22 +94,6 @@ class TableActionsMixin:
                 self, "Explorer", tr("Konnte Ordner nicht öffnen:\n{path}\n\n{error}").format(path=path, error=exc)
             )
 
-    def _open_file(self, path: Path) -> None:
-        """Open one media file with the default OS application."""
-        LOGGER.info("Opening file via OS default app: %s", path)
-        try:
-            if os.name == "nt":
-                os.startfile(str(path))  # type: ignore[attr-defined]
-            else:
-                subprocess.Popen(["xdg-open", str(path)])
-        except OSError as exc:
-            LOGGER.error("Could not open file '%s': %s", path, exc)
-            QMessageBox.warning(
-                self,
-                tr("Datei öffnen"),
-                tr("Konnte Datei nicht öffnen:\n{path}\n\n{error}").format(path=path, error=exc),
-            )
-
     def open_active_item_location(self) -> None:
         """Open the folder of the selected or first available media item."""
         path = self._active_item_path()
@@ -143,74 +104,42 @@ class TableActionsMixin:
 
     def _active_item_path(self) -> Path | None:
         """Return the selected row path, or the first plan when nothing is selected."""
-        rows = self._selected_visible_rows()
-        if rows:
-            row = rows[0]
-            if 0 <= row < len(self.plans):
-                return self.plans[row].analysis.item.path
-        if self.plans:
-            return self.plans[0].analysis.item.path
-        return None
-
-    def _rebuild_row_map(self) -> None:
-        """Map current plan paths, and known original paths, to table rows."""
-        self._row_by_path.clear()
-        for row, plan in enumerate(self.plans):
-            self._row_by_path[path_key(plan.analysis.item.path)] = row
-            original = self._applied_plan_sources.get(id(plan))
-            if original is not None:
-                self._row_by_path[path_key(original)] = row
-
-    def _row_for_path(self, path: Path) -> int | None:
-        """Return the row for a current or original media path."""
-        row = self._row_by_path.get(path_key(path))
-        if row is not None and 0 <= row < len(self.plans):
-            return row
-        for index, plan in enumerate(self.plans):
-            if same_path(plan.analysis.item.path, path):
-                self._row_by_path[path_key(path)] = index
-                return index
-            original = self._applied_plan_sources.get(id(plan))
-            if original is not None and same_path(original, path):
-                self._row_by_path[path_key(path)] = index
-                return index
-        return None
+        if not self.plans:
+            return None
+        rows = self.table.selected_rows() or [0]
+        return self.plans[rows[0]].analysis.item.path
 
     def _active_actionable_plans(self) -> list[MediaPlan]:
         """Return active plans that can still participate in pipeline operations."""
         return [plan for plan in self.plans if plan.analysis.status != PlanStatus.SKIP and plan.final_path is not None]
 
-    def _refresh_active_buttons(self) -> None:
-        """Refresh action buttons from the active table-backed pipeline."""
-        actionable_plans = self._active_actionable_plans()
-        self.run_button.setEnabled(bool(actionable_plans))
-        self.run_selected_button.setEnabled(False)
-        self.run_images_button.setEnabled(any(plan.analysis.item.kind == MediaKind.IMAGE for plan in actionable_plans))
-        self.run_videos_button.setEnabled(any(plan.analysis.item.kind == MediaKind.VIDEO for plan in actionable_plans))
-        self.export_button.setEnabled(bool(self.plans))
-        self.missing_button.setEnabled(bool(self.results))
-        self.lasso_button.setEnabled(bool(self.results))
+    def _refresh_active_buttons(self, *, busy: bool = False) -> None:
+        """Enable exactly the buttons that have something to work on."""
+        kinds = {plan.analysis.item.kind for plan in self._active_actionable_plans()}
+        has_results = bool(self.results)
+        for button, useful in (
+            (self.run_button, bool(kinds)),
+            (self.run_selected_button, bool(kinds)),
+            (self.run_images_button, MediaKind.IMAGE in kinds),
+            (self.run_videos_button, MediaKind.VIDEO in kinds),
+            (self.export_button, has_results),
+            (self.missing_button, has_results),
+            (self.lasso_button, has_results),
+            (self.pairs_button, has_results),
+            (self.gps_repair_button, has_results),
+            (self.jpeg_fix_button, self.root is not None),
+        ):
+            button.setEnabled(useful and not busy)
 
     def _remove_active_paths(self, paths: list[Path], reason: str = "") -> int:
         """Remove paths from the active table-backed pipeline without deleting files."""
-        remove_keys = {path_key(path) for path in paths}
-        if not remove_keys:
+        unwanted = set(paths)
+        count_before = len(self.plans)
+        self.results = [result for result in self.results if result.item.path not in unwanted]
+        self.plans = [plan for plan in self.plans if plan.analysis.item.path not in unwanted]
+        removed = count_before - len(self.plans)
+        if not removed:
             return 0
-        keep_results: list[AnalysisResult] = []
-        keep_plans: list[MediaPlan] = []
-        removed_plans: list[MediaPlan] = []
-        for result, plan in zip(self.results, self.plans):
-            if path_key(result.item.path) in remove_keys:
-                removed_plans.append(plan)
-                continue
-            keep_results.append(result)
-            keep_plans.append(plan)
-        if not removed_plans:
-            return 0
-        for plan in removed_plans:
-            self._applied_plan_sources.pop(id(plan), None)
-        self.results = keep_results
-        self.plans = keep_plans
         self.table.clearSelection()
         self._preview_controller.clear()
         self.details.clear()
@@ -219,19 +148,16 @@ class TableActionsMixin:
         suffix = f" ({reason})" if reason else ""
         self.status_label.setText(
             tr("{count} Medien aus Tabelle entfernt{suffix}. {remaining} verbleibend.").format(
-                count=len(removed_plans), suffix=suffix, remaining=len(self.results)
+                count=removed, suffix=suffix, remaining=len(self.results)
             )
         )
-        return len(removed_plans)
+        return removed
 
     def remove_selected_rows_from_table(self) -> None:
         """Remove selected rows from the active pipeline list, not from disk."""
         if self._block_if_busy():
             return
-        rows = self._selected_visible_rows()
-        if not rows:
-            return
-        paths = [self.plans[row].analysis.item.path for row in rows if 0 <= row < len(self.plans)]
+        paths = [self.plans[row].analysis.item.path for row in self.table.selected_rows()]
         if not paths:
             return
         if len(paths) > 1:

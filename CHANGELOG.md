@@ -1,6 +1,63 @@
 # Changelog
 
-## Unreleased · 2026-12-12
+## 0.3.0 · 2026-12-23
+
+Major rework: smaller modules, a faster scan and media table, and many fixes found with real files from phones, cameras and drones. Settings from 0.2.x keep working.
+
+### Capture times
+
+- Convert videos that only store UTC to local time if their file date shows the time zone. Without one, the date is kept but no zone is claimed. Keep the time zone that Samsung stores in its own tag.
+- Do not derive a time zone from a GPS clock that lags behind the shutter. This used to write `+00:00`. An offset stated by the camera always wins over a derived one.
+- Ignore GPS placeholders such as 1970-01-01.
+- Do not let a transcoded clip claim UTC when its time zone is unknown.
+
+### Pictures
+
+- Convert portrait JPEGs whose size is not a multiple of the JPEG block size. They used to fail.
+- Keep the ICC color profile on conversion.
+- JPG Fix no longer re-encodes a picture just to renew its thumbnail, and the new thumbnail matches the rotated picture.
+- JPG Fix rotates only if nothing gets lost. It keeps what phones store behind the picture (time stamp, depth map, unblurred portrait, embedded video). Pictures with an index of further pictures, such as GoPro and DJI previews or HDR gain maps, and sizes that would be cropped keep their EXIF orientation.
+- Open files in folders whose names NConvert cannot read, for example `Český Krumlov`.
+- Do not let a converted picture announce an HDR gain map or an embedded video that it no longer contains. Re-encoding a picture drops its gain map.
+
+### Videos
+
+- Keep 10-bit HDR footage at 10 bit with its color information.
+- Skip cover pictures and undecodable tracks such as Apple spatial audio, which made whole clips fail. The regular audio track is kept.
+- Compare the length of each track that is carried over. Clips whose telemetry outlasts the picture were rejected.
+
+### Media table
+
+- Drag a column to give it a fixed width, which also survives a restart. All other columns stay automatic and share the space when the window grows. Double-click a column edge to make it automatic again, right-click the header to hide or show columns.
+- Show all files right away and fill the rows as their metadata arrives. Building 12,500 rows takes about a second.
+- Read metadata with four parallel ExifTool processes by default. On real pictures this was about four times as fast as one. Existing settings keep their stored value.
+
+### GPS review, Trip Lasso and Pair Cleanup
+
+- Find stationary clusters about ten times faster (12,160 files with a position in under 0.5 seconds).
+- Use one close anchor for a suggestion if the second one is too far away.
+- Keep the zoom of the GPS map when the list changes, and show previews that arrive before the page is ready.
+
+### Application
+
+- A failed file no longer blocks the remaining ones and can be retried.
+- Offer the backup of the right run in the diff view.
+- Cancel a run without leaving empty work folders or an error message behind.
+- Show progress texts in the selected language and keep selected rows readable.
+- Leave no log files in the temp folder after starting a diff tool.
+- Remove settings that no control could reach. Unknown entries in an existing settings file are ignored.
+
+### Structure
+
+- Split the large modules into packages: `gps`, `gui/main/table`, `gui/main/workflow`, `gui/settings` and smaller units in `timestamps`, `pipeline`, `gui/lasso`, `gui/gps` and `gui/pairs`.
+- Name colors, limits and tag lists once. Declare each setting with its range in one place.
+
+### Verification
+
+- 68 real files (HEIC, HEIF, JPEG, PNG, MOV, MP4 from iPhone, Samsung and GoPro in several time zones) and 219 public samples from other cameras went through a full run on copies. So did 62 original pictures from 21 recent phones by Google, Honor, Huawei, Motorola, OnePlus, Oppo, Realme, Samsung, Sony, vivo, Xiaomi and others. Dates, names, offsets, GPS, sizes and color profiles were read back afterwards.
+- The README screenshots were taken again with the current interface.
+
+## Included in 0.3.0 · 2026-12-12
 
 ### Protect originals and private settings
 

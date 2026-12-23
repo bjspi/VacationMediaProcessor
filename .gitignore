@@ -76,3 +76,6 @@ start_vmp.bat
 
 # Windows shortcuts
 *.lnk
+
+# Local real-world sample media for manual checks, never committed
+/temp_samples/

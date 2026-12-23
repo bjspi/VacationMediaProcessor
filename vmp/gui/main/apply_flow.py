@@ -5,7 +5,6 @@ from __future__ import annotations
 from PyQt6.QtCore import pyqtSlot
 from PyQt6.QtWidgets import QMessageBox
 
-from ...core.discovery import normalize_root
 from ...core.i18n import tr
 from ...core.logging_config import get_logger
 from ...core.models import (
@@ -15,7 +14,6 @@ from ...core.models import (
     PipelineReport,
     PlanStatus,
 )
-from ..common.file_transfer import path_key, same_path
 from ..workers import ApplyWorker, JpegMaintenanceWorker
 
 LOGGER = get_logger(__name__)
@@ -79,7 +77,7 @@ class ApplyFlowMixin:
 
     def run_selected(self) -> None:
         """Apply prepared plans for selected rows only."""
-        rows = self._selected_visible_rows()
+        rows = self.table.selected_rows()
         plans = [self.plans[row] for row in rows if 0 <= row < len(self.plans)]
         LOGGER.info("Run selected requested rows=%s plans=%s", rows, len(plans))
         self.run_plans(plans, tr("{count} ausgewählte Datei(en) verarbeiten?").format(count=len(plans)))
@@ -131,15 +129,15 @@ class ApplyFlowMixin:
             return
         if self._block_if_busy():
             return
-        requested_paths = [path_key(plan.analysis.item.path) for plan in plans]
+        requested_paths = [plan.analysis.item.path for plan in plans]
         # Sidebar changes are debounced for responsive editing. Apply must flush
         # that pending rebuild synchronously; otherwise an old conversion plan
         # can run with the just-changed settings.
         self._workflow_refresh_timer.stop()
         self._apply_workflow_refresh()
         if self.results:
-            current_by_path = {path_key(plan.analysis.item.path): plan for plan in self.plans}
-            plans = [current_by_path[key] for key in requested_paths if key in current_by_path]
+            current_by_path = {plan.analysis.item.path: plan for plan in self.plans}
+            plans = [current_by_path[path] for path in requested_paths if path in current_by_path]
         if not plans:
             LOGGER.warning("Run plans became empty after synchronizing the workflow plan")
             QMessageBox.information(self, tr("Nichts ausgewählt"), tr("Keine passenden Pläne ausgewählt."))
@@ -163,73 +161,57 @@ class ApplyFlowMixin:
         if answer != QMessageBox.StandardButton.Yes:
             LOGGER.info("Run plans cancelled by user")
             return
-        self._applied_plans = list(plans)
-        self._applied_plan_sources = {id(plan): plan.analysis.item.path for plan in plans}
-        self._applied_plan_roots = {id(plan): normalize_root(plan.analysis.item.root) for plan in plans}
-        self._backup_paths = {}
         self._set_readback_diff_paths(None)
-        self._original_sizes = {}
-        for plan in plans:
-            try:
-                self._original_sizes[plan.analysis.item.path] = plan.analysis.item.path.stat().st_size
-            except OSError:
-                pass
-        self._rebuild_row_map()
         self._set_busy(True)
         LOGGER.info("Starting apply worker plans=%s", len(plans))
         worker = ApplyWorker(self.root, plans, self.settings_model)
-        worker.item_updated.connect(self.on_apply_item_updated)
+        worker.itemUpdated.connect(self.on_apply_item_updated)
         self._start_worker(worker, self.on_apply_finished)
 
     @pyqtSlot(object)
     def on_apply_item_updated(self, update: ApplyItemUpdate) -> None:
         """Apply one finished-file update to its table row without rebuilding the table."""
-        row = self._row_for_path(update.source_path)
+        row = self._row_by_path.get(update.source_path)
         if row is None:
             LOGGER.warning("Apply item update could not find row for source=%s", update.source_path)
             return
-        # Cancellation and size-policy skips leave the original plan retryable.
-        if not update.changed and not update.errors:
+        if update.changed:
+            self._mark_applied(row, update)
+        elif update.errors:
+            # The original is untouched, so the file stays planned and can be retried.
+            analysis = self.plans[row].analysis
+            analysis.status = PlanStatus.WARN
+            analysis.warnings.extend(error for error in update.errors if error not in analysis.warnings)
+        else:
             return
+        self.table.update_row(row, self.plans[row])
+        self._stats_timer.start()
+        if row in self.table.selected_rows():
+            self.update_selection()
+
+    def _mark_applied(self, row: int, update: ApplyItemUpdate) -> None:
+        """Point a finished row at its published file and remember its backup and old size."""
         plan = self.plans[row]
         old_path = plan.analysis.item.path
-        final_path = (update.final_path or old_path) if update.changed else old_path
+        final_path = update.final_path or old_path
         plan.final_path = final_path
-        if update.changed:
-            plan.analysis.status = PlanStatus.DONE
-        else:
-            plan.analysis.status = PlanStatus.SKIP
-        if update.original_size is not None:
-            self._original_sizes[update.source_path] = update.original_size
-            self._original_sizes[old_path] = update.original_size
+        plan.analysis.status = PlanStatus.DONE
+        if update.original_size is not None and update.current_size is not None:
             self._original_sizes[final_path] = update.original_size
-        if update.current_size is not None:
-            # The size column reads from disk, but keeping the original size
-            # keyed by the final path lets it show before/after deltas.
-            self._original_sizes.setdefault(final_path, update.original_size or update.current_size)
-        if update.backup_path is not None and update.backup_path.exists():
-            self._backup_paths[update.source_path.resolve()] = update.backup_path
-            self._backup_paths[final_path.resolve()] = update.backup_path
-        if update.changed and not same_path(final_path, old_path):
-            LOGGER.info("Apply item update path: %s -> %s", old_path, final_path)
-            plan.analysis.item.path = final_path
-            plan.analysis.metadata.source_file = str(final_path)
-            for action in plan.actions:
-                if same_path(action.source, old_path):
-                    action.source = final_path
-                if action.target is not None and same_path(action.target, old_path):
-                    action.target = final_path
-        self._row_by_path[path_key(update.source_path)] = row
-        self._row_by_path[path_key(final_path)] = row
-        self._refresh_table_row(row)
-        self._schedule_stats_update()
-        selected_rows = set(self._selected_visible_rows())
-        if row in selected_rows:
-            self.update_selection()
+            plan.analysis.item.size = update.current_size
+        if update.backup_path is not None:
+            self._backup_paths[final_path] = update.backup_path
+        self._row_by_path[final_path] = row
+        if final_path == old_path:
+            return
+        LOGGER.info("Apply item update path: %s -> %s", old_path, final_path)
+        plan.analysis.item.path = final_path
+        plan.analysis.metadata.source_file = str(final_path)
+        for action in plan.actions:
+            action.source = final_path
 
     def on_apply_finished(self, report: PipelineReport) -> None:
         """Show apply report."""
-        self._last_apply_run_id = report.run_id
         LOGGER.info(
             "Apply finished in GUI run_id=%s changed=%s skipped=%s errors=%s",
             report.run_id,
@@ -251,9 +233,6 @@ class ApplyFlowMixin:
             message += "\n\n" + "\n".join(report.errors[:10])
         self._set_readback_diff_paths(self._readback_manifest_paths_for_run(report.run_id))
         QMessageBox.information(self, tr("Fertig"), message)
-        self._refresh_backup_paths(report.run_id)
-        # Only per-item updates know which outputs were actually published.
-        self._applied_plans.clear()
         self._update_stats()
         self._set_busy(False)
 

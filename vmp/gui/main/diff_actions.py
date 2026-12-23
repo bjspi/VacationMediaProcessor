@@ -6,16 +6,16 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtWidgets import QMessageBox
+from PyQt6.QtWidgets import QMenu, QMessageBox
 
-from ...core.discovery import normalize_root
+from ...core.generated_dirs import diff_temp_dir, manifest_dir
 from ...core.i18n import tr
 from ...core.logging_config import get_logger
 from ...core.models import MediaKind, MediaPlan, PlanStatus
 from ...core.processes import (
     expand_command_template,
     launch_command_template,
-    run_process,
+    run_exiftool,
 )
 from ..common.backup_discovery import discover_backup_path_for_plan
 
@@ -53,12 +53,12 @@ class DiffActionsMixin:
     def _set_readback_diff_paths(self, paths: tuple[Path, Path] | None) -> None:
         """Store and expose the latest successful Before/After JSON pair."""
         self._readback_diff_paths = paths
-        self.readback_diff_button.setEnabled(paths is not None)
+        self.workflow.run.readback_diff_button.setEnabled(paths is not None)
         if paths is None:
-            self.readback_diff_button.setToolTip(tr("Before/After-JSON mit Textdiff öffnen"))
+            self.workflow.run.readback_diff_button.setToolTip(tr("Before/After-JSON mit Textdiff öffnen"))
             return
         before_path, after_path = paths
-        self.readback_diff_button.setToolTip(
+        self.workflow.run.readback_diff_button.setToolTip(
             tr("Before/After-JSON mit Textdiff öffnen:\nLinks: {before_path}\nRechts: {after_path}").format(
                 before_path=before_path, after_path=after_path
             )
@@ -68,175 +68,99 @@ class DiffActionsMixin:
         """Return the expected Before/After JSON paths for an apply run when they exist."""
         if self.root is None:
             return None
-        manifest_dir = normalize_root(self.root) / "_VacationMediaProcessor_Manifest"
-        before_path = manifest_dir / f"{run_id}_before.json"
-        after_path = manifest_dir / f"{run_id}_after.json"
+        folder = manifest_dir(self.root)
+        before_path = folder / f"{run_id}_before.json"
+        after_path = folder / f"{run_id}_after.json"
         if before_path.exists() and after_path.exists():
             return before_path, after_path
         return None
 
-    def _backup_path_for_plan(self, plan: MediaPlan) -> Path | None:
-        """Return the backup path for a plan when backups were created."""
-        current = plan.analysis.item.path.resolve()
+    # -- comparing one file with its original --------------------------------- #
+
+    def _original_of(self, plan: MediaPlan) -> Path | None:
+        """Return the backup of a processed file, or None when there is nothing to compare."""
+        current = plan.analysis.item.path
+        if plan.analysis.status != PlanStatus.DONE or not current.exists():
+            return None
         backup = self._backup_paths.get(current)
-        if backup is not None and backup.exists():
-            return backup
-        backup = discover_backup_path_for_plan(plan)
+        if backup is None or not backup.exists():
+            # Processed in an earlier session, or without a backup in this one.
+            backup = discover_backup_path_for_plan(plan)
         if backup is not None:
             self._backup_paths[current] = backup
         return backup
 
-    def _refresh_backup_paths(self, run_id: str) -> None:
-        """Map post-apply files back to their backup copies."""
-        if self.settings_model.skip_backup:
-            self._backup_paths.clear()
+    def _media_diff_template(self, plan: MediaPlan) -> str:
+        """Return the command that compares two images or two videos."""
+        tools = self.settings_model.diff_tools
+        return (tools.image if plan.analysis.item.kind == MediaKind.IMAGE else tools.video).strip()
+
+    def _add_diff_actions(self, menu: QMenu, plan: MediaPlan) -> None:
+        """Offer the configured diff tools for a processed file that still has its original."""
+        original = self._original_of(plan)
+        if original is None:
             return
-        for plan in self._applied_plans:
-            original = self._applied_plan_sources.get(id(plan), plan.analysis.item.path)
-            root = self._applied_plan_roots.get(id(plan), normalize_root(plan.analysis.item.root))
-            current = plan.final_path or plan.analysis.item.path
-            backup = root / "_VacationMediaProcessor_Backup" / run_id / original.relative_to(root)
-            current_key = current.resolve()
-            if current_key not in self._backup_paths or not self._backup_paths[current_key].exists():
-                self._backup_paths[current_key] = backup
+        menu.addSeparator()
+        media_template = self._media_diff_template(plan)
+        if media_template:
+            is_image = plan.analysis.item.kind == MediaKind.IMAGE
+            label = tr("Difftool 1 (Bilder): {tool}") if is_image else tr("Difftool 2 (Videos): {tool}")
+            action = menu.addAction(label.format(tool=_tool_name(media_template)))
+            action.triggered.connect(lambda: self._open_media_diff(plan))
+        text_template = self.settings_model.diff_tools.text.strip()
+        if text_template:
+            action = menu.addAction(tr("Exiftool -> Textdiff: {tool}").format(tool=_tool_name(text_template)))
+            action.triggered.connect(lambda: self._open_exif_diff(plan))
 
-    def _diff_template(self, plan: MediaPlan, template_kind: str | None = None) -> str:
-        """Return the configured diff template for a row."""
-        if template_kind == "image":
-            return self.settings_model.diff_tools.image.strip()
-        if template_kind == "video":
-            return self.settings_model.diff_tools.video.strip()
-        if template_kind == "text":
-            return self.settings_model.diff_tools.text.strip()
-        if plan.analysis.item.kind == MediaKind.IMAGE:
-            return self.settings_model.diff_tools.image.strip()
-        return self.settings_model.diff_tools.video.strip()
-
-    def _diff_tool_display_name(self, template: str, fallback: str) -> str:
-        """Return a short display name for a configured diff template."""
-        if not template.strip():
-            return fallback
-        try:
-            args = expand_command_template(template, source=Path("source"), target=Path("target"))
-        except Exception:  # noqa: BLE001
-            args = []
-        if not args:
-            return fallback
-        name = Path(args[0].strip('"')).stem
-        return name or fallback
-
-    def _can_open_diff_for_plan(self, plan: MediaPlan) -> bool:
-        """Return True when a plan has an existing backup for diffing."""
-        if plan.analysis.status != PlanStatus.DONE:
-            return False
-        if not plan.analysis.item.path.exists():
-            return False
-        backup = self._backup_path_for_plan(plan)
-        return backup is not None and backup.exists()
-
-    def _matching_media_diff_template(self, plan: MediaPlan) -> tuple[str, str] | None:
-        """Return the row's matching media diff label/template when available."""
-        if not self._can_open_diff_for_plan(plan):
-            return None
-        if plan.analysis.item.kind == MediaKind.IMAGE:
-            template = self.settings_model.diff_tools.image.strip()
-            if template:
-                label = tr("Difftool 1 (Bilder): {tool}").format(
-                    tool=self._diff_tool_display_name(template, tr("nicht konfiguriert"))
-                )
-                return label, "image"
-            return None
-        template = self.settings_model.diff_tools.video.strip()
-        if template:
-            label = tr("Difftool 2 (Videos): {tool}").format(
-                tool=self._diff_tool_display_name(template, tr("nicht konfiguriert"))
-            )
-            return label, "video"
-        return None
-
-    def _text_diff_label_for_plan(self, plan: MediaPlan) -> str | None:
-        """Return the text diff label when it is configured and a backup exists."""
-        if not self._can_open_diff_for_plan(plan):
-            return None
-        template = self.settings_model.diff_tools.text.strip()
-        if not template:
-            return None
-        return tr("Exiftool -> Textdiff: {tool}").format(
-            tool=self._diff_tool_display_name(template, tr("nicht konfiguriert"))
-        )
-
-    def _open_diff_for_row(self, row: int, template_kind: str | None = None) -> bool:
-        """Open the configured diff tool for one row when a backup exists."""
-        if row < 0 or row >= len(self.plans):
-            return False
-        plan = self.plans[row]
-        if plan.analysis.status != PlanStatus.DONE or not plan.analysis.item.path.exists():
-            return False
-        backup = self._backup_path_for_plan(plan)
-        if backup is None or not backup.exists():
-            return False
-        template = self._diff_template(plan, template_kind)
-        if not template:
+    def _open_media_diff(self, plan: MediaPlan) -> bool:
+        """Compare the picture with its original; return False when that is not possible."""
+        template = self._media_diff_template(plan)
+        original = self._original_of(plan)
+        if original is None or not template:
             return False
         try:
-            launch_command_template(template, source=backup, target=plan.analysis.item.path)
-            return True
-        except Exception as exc:  # noqa: BLE001
+            launch_command_template(template, source=original, target=plan.analysis.item.path)
+        except Exception as exc:  # noqa: BLE001 - the command comes from the user
             QMessageBox.warning(self, "Diff Tool", tr("Konnte Diff-Tool nicht starten:\n{error}").format(error=exc))
-            return True
+        return True
 
-    def _open_exif_text_diff_for_row(self, row: int) -> bool:
-        """Read before/current EXIF snapshots and open them in the configured text diff tool."""
-        if row < 0 or row >= len(self.plans):
-            return False
-        plan = self.plans[row]
-        if plan.analysis.status != PlanStatus.DONE or not plan.analysis.item.path.exists():
-            return False
-        backup = self._backup_path_for_plan(plan)
-        template = self.settings_model.diff_tools.text.strip()
-        if backup is None or not backup.exists() or not template:
-            return False
+    def _open_exif_diff(self, plan: MediaPlan) -> None:
+        """Compare the metadata with those of the original in the text diff tool."""
+        original = self._original_of(plan)
+        if original is None:
+            return
         try:
-            before_path, after_path = self._write_row_exif_snapshots(plan, backup)
-            launch_command_template(template, source=before_path, target=after_path)
-            return True
+            before_path, after_path = self._write_exif_snapshots(plan, original)
+            launch_command_template(self.settings_model.diff_tools.text.strip(), source=before_path, target=after_path)
         except Exception as exc:
-            LOGGER.exception("Could not launch ExifTool text diff for row=%s", row)
+            LOGGER.exception("Could not launch the metadata diff for %s", plan.analysis.item.path)
             QMessageBox.warning(
                 self, tr("ExifTool -> Textdiff"), tr("Konnte Textdiff nicht starten:\n{error}").format(error=exc)
             )
-            return True
 
-    def _write_row_exif_snapshots(self, plan: MediaPlan, backup: Path) -> tuple[Path, Path]:
-        """Write fresh ExifTool JSON snapshots for backup/current files."""
-        root = normalize_root(plan.analysis.item.root)
-        temp_dir = root / "_VacationMediaProcessor_Temp"
-        temp_dir.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        base = self._safe_temp_stem(plan.analysis.item.path)
-        before_path = temp_dir / f"{stamp}_{base}_before_exif.json"
-        after_path = temp_dir / f"{stamp}_{base}_after_exif.json"
-        self._write_exif_snapshot(backup, before_path)
+    def _write_exif_snapshots(self, plan: MediaPlan, original: Path) -> tuple[Path, Path]:
+        """Write the metadata of the original and of the current file as JSON."""
+        folder = diff_temp_dir(plan.analysis.item.root)
+        folder.mkdir(parents=True, exist_ok=True)
+        name = f"{datetime.now():%Y%m%d_%H%M%S_%f}_{plan.analysis.item.path.stem}"
+        before_path = folder / f"{name}_before_exif.json"
+        after_path = folder / f"{name}_after_exif.json"
+        self._write_exif_snapshot(original, before_path)
         self._write_exif_snapshot(plan.analysis.item.path, after_path)
         return before_path, after_path
 
     def _write_exif_snapshot(self, source: Path, target: Path) -> None:
-        """Read a broad ExifTool JSON payload for one source file."""
-        args = [
-            self.settings_model.tools.exiftool,
-            "-j",
-            "-a",
-            "-G1",
-            "-s",
-            "-all:all",
-            str(source),
-        ]
-        result = run_process(args)
+        """Write everything ExifTool finds in one file."""
+        exiftool = self.settings_model.tools.exiftool
+        result = run_exiftool([exiftool, "-j", "-a", "-G1", "-s", "-all:all", str(source)])
         payload = json.loads(result.stdout)
         target.write_text(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True), encoding="utf-8")
 
-    @staticmethod
-    def _safe_temp_stem(path: Path) -> str:
-        """Return a filesystem-friendly temp filename stem."""
-        text = path.stem or "media"
-        return "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in text)[:80]
+
+def _tool_name(template: str) -> str:
+    """Return the name of the program that a diff command starts."""
+    try:
+        program, *_arguments = expand_command_template(template, source=Path("source"), target=Path("target"))
+    except ValueError:
+        return tr("nicht konfiguriert")
+    return Path(program.strip('"')).stem

@@ -1,0 +1,56 @@
+"""Suggests a folder name for a selected trip."""
+
+from __future__ import annotations
+
+import threading
+
+from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+
+from ..common.file_transfer import sanitize_folder_name
+from .geocode import reverse_geocode_place
+from .trip_selection import TripSelection, centroid_of
+
+_LOOKUP_DELAY_MS = 400
+
+
+class FolderNameSuggester(QObject):
+    """Looks up the place of a selection once the user stops changing it."""
+
+    suggested = pyqtSignal(str)
+    _answered = pyqtSignal(str, int)  # name, number of the request; emitted by the lookup thread
+
+    def __init__(self, parent: QObject) -> None:
+        super().__init__(parent)
+        self._selection = TripSelection()
+        self._request = 0
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(_LOOKUP_DELAY_MS)
+        self._timer.timeout.connect(self._start_lookup)
+        self._answered.connect(self._deliver)
+
+    def look_up(self, selection: TripSelection) -> None:
+        """Search a name for the selection; answers for earlier ones are dropped."""
+        self._selection = selection
+        self._request += 1
+        self._timer.start()
+
+    def _start_lookup(self) -> None:
+        """Ask the geocoder in the background."""
+        center = centroid_of(self._selection.included)
+        if center is None:
+            return
+        window = self._selection.window
+        year = f" {window[0].year}" if window is not None else ""
+        threading.Thread(target=self._look_up, args=(*center, year, self._request), daemon=True).start()
+
+    def _look_up(self, latitude: float, longitude: float, year: str, request: int) -> None:
+        """Translate the position into a place name (runs on its own thread)."""
+        place = reverse_geocode_place(latitude, longitude)
+        if place is not None:
+            self._answered.emit(sanitize_folder_name(f"{place}{year}"), request)
+
+    def _deliver(self, name: str, request: int) -> None:
+        """Pass on a name unless the selection changed in the meantime."""
+        if name and request == self._request:
+            self.suggested.emit(name)

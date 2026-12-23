@@ -57,13 +57,6 @@ def _manifest_key(root: Path, before: Path) -> str:
         return str(before)
 
 
-def _metadata_lookup(records: dict[Path, RawMetadata] | None, path: Path) -> RawMetadata | None:
-    """Return metadata for a path from ExifTool's resolved-path records."""
-    if records is None:
-        return None
-    return records.get(path.resolve())
-
-
 def _write_metadata_snapshot(
     path: Path,
     *,
@@ -82,7 +75,7 @@ def _write_metadata_snapshot(
         after_path = plan.final_path or before_path
         key = _manifest_key(root, before_path)
         file_path = before_path if snapshot == "before" else after_path
-        metadata = plan.analysis.metadata if snapshot == "before" else _metadata_lookup(after_metadata, after_path)
+        metadata = plan.analysis.metadata if snapshot == "before" else (after_metadata or {}).get(after_path)
         entry: dict[str, Any] = {
             "snapshot": snapshot,
             "original_path": before_path,

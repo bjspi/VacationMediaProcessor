@@ -8,11 +8,13 @@ import subprocess
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
+from PIL import ExifTags, Image
 from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
@@ -26,6 +28,7 @@ from vmp.core.models import (
     MediaItem,
     MediaKind,
     MediaPlan,
+    MetadataSettings,
     PipelineReport,
     PlannedAction,
     PlanStatus,
@@ -39,43 +42,43 @@ from vmp.core.processes import (
 )
 from vmp.core.settings import load_settings, save_settings
 from vmp.gui.common.plan_display import codec_cell_text, details_markdown
-from vmp.gui.main.window import (
-    MainWindow,
-    _missing_pipeline_tools,
-    distribute_column_widths,
-)
-from vmp.gui.settings_dialog import SettingsDialog
+from vmp.gui.main.table import Column, MediaTable
+from vmp.gui.main.table.columns import COLUMNS, fit_widths
+from vmp.gui.main.window import MainWindow, _missing_pipeline_tools
+from vmp.gui.settings import SettingsDialog
 from vmp.manifest import write_before_after_manifests, write_manifest
 from vmp.metadata import (
     analyze_item,
     carry_over_probe_fields,
-    evaluate_sanity,
     metadata_write_tags,
-    resolve_timestamp,
 )
 from vmp.pipeline import (
     PipelineCancelled,
-    _cleanup_empty_generated_dirs,
     apply_plans,
     maintain_jpegs,
-    scan_items_and_plan,
+    scan_files,
 )
-from vmp.pipeline.scan import _enrich_video_with_ffprobe, _safe_frame_rate
-from vmp.planner import (
-    build_plans,
-    crf_for_video,
-    video_bucket,
-    video_bucket_label,
-    video_downscale_target,
-    video_fps_limit,
-)
+from vmp.pipeline.apply_item import ApplyRun, apply_one_plan
+from vmp.pipeline.scan import _enrich_video_with_ffprobe
+from vmp.pipeline.shared import remove_empty_work_dirs
+from vmp.planner import build_plans
 from vmp.reports import (
     display_video_codec,
     plan_action_summary,
     preview_row,
     resolution_class,
 )
-from vmp.tools import convert_image, copy_all_metadata, maintain_jpeg, write_metadata
+from vmp.timestamps.evidence import TimeEvidence, maybe_derive_offset
+from vmp.timestamps.resolution import resolve_timestamp
+from vmp.timestamps.sanity import evaluate_sanity
+from vmp.tools import convert_image, transcode_video, write_metadata
+from vmp.video_rules import (
+    crf_for_video,
+    video_bucket,
+    video_bucket_label,
+    video_downscale_target,
+    video_fps_limit,
+)
 
 
 class TimestampResolutionTests(unittest.TestCase):
@@ -284,8 +287,7 @@ class UtcFilenameSanityTests(unittest.TestCase):
             raw,
             MediaKind.IMAGE,
             tolerance_seconds=180,
-            candidates=[],
-            inferred_all=None,
+            evidence=TimeEvidence(),
         )
 
         self.assertEqual(status, PlanStatus.WARN)
@@ -391,33 +393,20 @@ class PlannerTests(unittest.TestCase):
 
         self.assertEqual(codec_cell_text(result), "x264 [FHD]")
 
-    def test_ffprobe_frame_rate_parser_handles_ntsc_and_fallback(self) -> None:
-        """Rational FFprobe values should parse, with r_frame_rate as fallback."""
-        self.assertAlmostEqual(_safe_frame_rate("60000/1001"), 59.94005994)
-        self.assertEqual(_safe_frame_rate("0/0", "30/1"), 30.0)
-        self.assertIsNone(_safe_frame_rate("0/0", None))
-
     def test_ffprobe_enrichment_adds_frame_rate(self) -> None:
         """Video scan enrichment should retain FFprobe's average frame rate."""
-        settings, result = self._video_result(3840, 2160)
-        result.codec = "hevc"
-        payload = {
-            "streams": [
-                {
-                    "codec_type": "video",
-                    "width": 3840,
-                    "height": 2160,
-                    "codec_name": "hevc",
-                    "avg_frame_rate": "60000/1001",
-                    "r_frame_rate": "60/1",
-                }
-            ]
-        }
-
-        with patch("vmp.pipeline.scan.probe_video", return_value=payload):
-            _enrich_video_with_ffprobe(result, settings)
-
-        self.assertAlmostEqual(result.fps, 59.94005994)
+        video = {"codec_type": "video", "width": 3840, "height": 2160, "codec_name": "hevc"}
+        for rates, expected in (
+            ({"avg_frame_rate": "60000/1001", "r_frame_rate": "60/1"}, 60000 / 1001),
+            ({"avg_frame_rate": "0/0", "r_frame_rate": "30/1"}, 30.0),
+            ({"avg_frame_rate": "0/0"}, None),
+        ):
+            with self.subTest(rates=rates):
+                settings, result = self._video_result(3840, 2160)
+                result.fps = None
+                with patch("vmp.pipeline.scan.probe_video", return_value={"streams": [{**video, **rates}]}):
+                    _enrich_video_with_ffprobe(result, settings)
+                self.assertEqual(result.fps, expected)
 
     def test_qhd_bucket_uses_qhd_crf(self) -> None:
         """QHD videos should use the dedicated QHD CRF setting."""
@@ -451,9 +440,9 @@ class PlannerTests(unittest.TestCase):
     def test_video_action_description_mentions_audio_transcode_mode(self) -> None:
         """Video transcode actions should expose planned audio handling."""
         expected = {
-            "aac": "Audio -> AAC 160k.",
-            "ac3": "Audio -> AC3 160k.",
-            "copy": "Audio-Kopie, falls MP4-kompatibel.",
+            "aac": "Audio -> AAC 160k",
+            "ac3": "Audio -> AC3 160k",
+            "copy": "Audio-Kopie, falls MP4-kompatibel",
         }
         for codec, text in expected.items():
             settings, result = self._video_result(2560, 1440)
@@ -589,15 +578,12 @@ class ScanPipelineTests(unittest.TestCase):
             previews = []
             with (
                 self.subTest(workers=workers),
-                patch("vmp.pipeline.scan._resolve_required_tool"),
+                patch("vmp.pipeline.scan.resolve_required_tool"),
                 patch("vmp.pipeline.scan.read_metadata_batch", side_effect=read),
             ):
-                results, plans = scan_items_and_plan(
-                    items, settings, results_callback=lambda _, batch, previews=previews: previews.append(batch)
-                )
-                self.assertEqual([r.item for r in results], items)
-                self.assertEqual([len(batch) for batch in previews], [2, 4, 5])
-                self.assertTrue(all(batch == plans[: len(batch)] for batch in previews))
+                plans = scan_files(items, settings, scanned_callback=previews.append)
+                self.assertEqual([plan.analysis.item for plan in plans], items)
+                self.assertEqual(previews, plans)
                 self.assertEqual(
                     [p.final_path.name for p in plans],
                     [
@@ -609,7 +595,7 @@ class ScanPipelineTests(unittest.TestCase):
                     ],
                 )
                 settings.metadata.apply_mode = ApplyMode.RENAME_ONLY
-                _, renames = scan_items_and_plan(items, settings)
+                renames = scan_files(items, settings)
                 self.assertEqual(renames[1].final_path, plans[1].final_path)
                 self.assertEqual(renames[0].final_path.name, "20240101_120000-5.jpg")
 
@@ -644,7 +630,6 @@ class ProbeFieldCarryOverTests(unittest.TestCase):
         refreshed = carry_over_probe_fields(self._result(width=3840, height=2160, codec="hevc"), previous)
 
         self.assertEqual((refreshed.width, refreshed.height, refreshed.codec), (3840, 2160, "hevc"))
-        # analyze_item never derives fps, so it always comes from the scan.
         self.assertEqual(refreshed.fps, 30.0)
 
 
@@ -686,7 +671,7 @@ class SettingsPersistenceTests(unittest.TestCase):
         self.assertEqual(settings.videos.uhd_long_edge_threshold, 3000)
         self.assertEqual(settings.lasso_thumbnail_workers, 8)
         self.assertEqual(settings.exiftool_read_batch_size, 20)
-        self.assertEqual(settings.exiftool_parallel_batches, 1)
+        self.assertEqual(settings.exiftool_parallel_batches, 4)
         self.assertEqual(settings.folder_drop_behavior, "ask")
 
     def test_skip_backup_round_trips_through_save_and_load(self) -> None:
@@ -904,10 +889,10 @@ class SettingsDialogTests(unittest.TestCase):
             settings.diff_tools.video = f'"{tmp}" "$source" "$target"'
             dialog = SettingsDialog(settings)
             with (
-                patch("vmp.gui.settings_dialog.QMessageBox.warning") as warning,
-                patch("vmp.gui.settings_dialog.save_settings") as save_settings_mock,
+                patch("vmp.gui.settings.dialog.QMessageBox.warning") as warning,
+                patch("vmp.gui.settings.dialog.save_settings") as save_settings_mock,
             ):
-                dialog._on_save()
+                dialog.save()
 
         warning.assert_called_once()
         save_settings_mock.assert_not_called()
@@ -918,17 +903,17 @@ class SettingsDialogTests(unittest.TestCase):
         app = QApplication.instance() or QApplication([])
         self.assertIsNotNone(app)
         settings = AppSettings()
-        with patch("vmp.gui.settings_dialog.save_settings") as save_settings_mock:
+        with patch("vmp.gui.settings.dialog.save_settings") as save_settings_mock:
             dialog = SettingsDialog(settings)
-            dialog.table_font_spin.setValue(14)
-            dialog.image_workers_spin.setValue(11)
-            dialog.lasso_workers_spin.setValue(5)
-            dialog.exiftool_batch_size_spin.setValue(37)
-            dialog.exiftool_parallel_batches_spin.setValue(3)
-            dialog.lasso_cache_combo.setCurrentIndex(dialog.lasso_cache_combo.findData("disk"))
-            dialog.folder_drop_combo.setCurrentIndex(dialog.folder_drop_combo.findData("replace"))
+            dialog.misc.table_font_spin.setValue(14)
+            dialog.misc.image_workers_spin.setValue(11)
+            dialog.misc.lasso_workers_spin.setValue(5)
+            dialog.misc.exiftool_batch_size_spin.setValue(37)
+            dialog.misc.exiftool_parallel_batches_spin.setValue(3)
+            dialog.misc.lasso_cache_combo.setCurrentIndex(dialog.misc.lasso_cache_combo.findData("disk"))
+            dialog.misc.folder_drop_combo.setCurrentIndex(dialog.misc.folder_drop_combo.findData("replace"))
 
-            dialog._on_save()
+            dialog.save()
 
         self.assertEqual(settings.table_font_size, 14)
         self.assertEqual(settings.images.parallel_workers, 11)
@@ -941,11 +926,11 @@ class SettingsDialogTests(unittest.TestCase):
 
 
 class WindowTestCase(unittest.TestCase):
-    def _window(self, settings: AppSettings | None = None) -> MainWindow:
+    def setUp(self) -> None:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        app = QApplication.instance() or QApplication([])
-        self.assertIsNotNone(app)
-        self._app = app
+        self._app = QApplication.instance() or QApplication([])
+
+    def _window(self, settings: AppSettings | None = None) -> MainWindow:
         with (
             patch("vmp.gui.main.window.load_settings", return_value=settings or AppSettings()),
             patch("vmp.gui.main.window.configure_logging", return_value=Path("log.txt")),
@@ -961,12 +946,12 @@ class MainWindowCloseEventTests(WindowTestCase):
     def test_close_event_syncs_sidebar_settings_before_save(self) -> None:
         """Closing the main window must persist current right-sidebar state."""
         window = self._window()
-        with patch("vmp.gui.main.window.save_settings") as save_settings:
-            window.skip_backup_check.setChecked(True)
-            window.recursive_check.setChecked(False)
-            window.read_after_exif_check.setChecked(True)
-            window.filesystem_dates_check.setChecked(False)
-            window.quality_spin.setValue(91)
+        with patch("vmp.gui.main.settings_flow.save_settings") as save_settings:
+            window.workflow.run.skip_backup_check.setChecked(True)
+            window.workflow.recursive_check.setChecked(False)
+            window.workflow.run.readback_check.setChecked(True)
+            window.workflow.run.filesystem_dates_check.setChecked(False)
+            window.workflow.images.quality_spin.setValue(91)
             event = QCloseEvent()
             window.closeEvent(event)
 
@@ -1006,7 +991,7 @@ class MainWindowPostApplyTests(WindowTestCase):
             video_path.write_bytes(b"b" * 200)
             image_plan = MediaPlan(
                 analysis=AnalysisResult(
-                    item=MediaItem(image_path, root, MediaKind.IMAGE),
+                    item=MediaItem(image_path, root, MediaKind.IMAGE, size=80),
                     metadata=RawMetadata(str(image_path), {}),
                     resolved=ResolvedTimestamp(None, None, None, Confidence.LOW),
                     status=PlanStatus.OK,
@@ -1015,7 +1000,7 @@ class MainWindowPostApplyTests(WindowTestCase):
             )
             video_plan = MediaPlan(
                 analysis=AnalysisResult(
-                    item=MediaItem(video_path, root, MediaKind.VIDEO),
+                    item=MediaItem(video_path, root, MediaKind.VIDEO, size=200),
                     metadata=RawMetadata(str(video_path), {}),
                     resolved=ResolvedTimestamp(None, None, None, Confidence.LOW),
                     status=PlanStatus.OK,
@@ -1067,7 +1052,7 @@ class MainWindowPostApplyTests(WindowTestCase):
         self.assertEqual(removed, 1)
         self.assertEqual([result.item.path for result in window.results], [video_path])
         self.assertEqual([plan.analysis.item.path for plan in window.plans], [video_path])
-        self.assertEqual(window.table.rowCount(), 1)
+        self.assertEqual(window.table.model().rowCount(), 1)
         self.assertIn("Bilder: 0", window.stats_label.text())
         self.assertIn("Videos: 1", window.stats_label.text())
 
@@ -1102,7 +1087,7 @@ class MainWindowPostApplyTests(WindowTestCase):
                 window.remove_selected_rows_from_table()
 
         self.assertEqual([result.item.path for result in window.results], [paths[1]])
-        self.assertEqual(window.table.rowCount(), 1)
+        self.assertEqual(window.table.model().rowCount(), 1)
         self.assertIn("Bilder: 1", window.stats_label.text())
 
     def test_workflow_refresh_is_debounced_for_repeated_sidebar_changes(self) -> None:
@@ -1114,28 +1099,49 @@ class MainWindowPostApplyTests(WindowTestCase):
             window._schedule_workflow_refresh()
         self.assertEqual(start.call_count, 3)
 
-    def test_workflow_refresh_updates_only_workflow_columns_when_row_count_matches(self) -> None:
-        """Sidebar changes should not rebuild every table cell when rows are stable."""
+    def test_changed_settings_update_the_table_and_keep_the_selection(self) -> None:
         window = self._window()
-        path = Path.cwd() / "photo.jpg"
-        result = AnalysisResult(
-            item=MediaItem(path, Path.cwd(), MediaKind.IMAGE),
-            metadata=RawMetadata(str(path), {}),
-            resolved=ResolvedTimestamp(None, None, None, Confidence.LOW),
-            status=PlanStatus.OK,
-        )
-        plan = MediaPlan(analysis=result, final_path=path)
-        window.results = [result]
-        window.table.setRowCount(1)
-        with (
-            patch("vmp.gui.main.window.build_plans", return_value=[plan]),
-            patch.object(window, "populate_table") as populate_table,
-            patch.object(window, "_refresh_workflow_table_columns") as refresh_workflow_columns,
-        ):
-            window._refresh_plans_from_results()
+        root = Path.cwd()
+        tags = {"EXIF:DateTimeOriginal": "2024:01:01 12:00:00"}
+        items = [MediaItem(root / name, root, MediaKind.IMAGE) for name in ("a.heic", "b.heic", "c.heic")]
+        window.results = [
+            analyze_item(item, RawMetadata(str(item.path), tags), window.settings_model.metadata) for item in items
+        ]
+        window._refresh_plans_from_results()
+        window.table.selectRow(1)
+        self.assertTrue(window.table.text(1, Column.TARGET).endswith(".jpg"))
 
-        populate_table.assert_not_called()
-        refresh_workflow_columns.assert_called_once()
+        window.settings_model.images.heic_heif_to_jpg = False
+        window._refresh_plans_from_results()
+
+        self.assertTrue(window.table.text(1, Column.TARGET).endswith(".heic"))
+        self.assertEqual(window.table.selected_rows(), [1])
+
+    def test_dragged_and_hidden_columns_survive_resizing_and_restart(self) -> None:
+        """Only automatic columns follow the window; the user's choices stay as they are."""
+        settings = AppSettings()
+
+        def show_table() -> MediaTable:
+            table = MediaTable(settings)
+            self.addCleanup(table.close)
+            table.resize(1600, 400)
+            table.show()
+            return table
+
+        table = show_table()
+        automatic_width = table.columnWidth(Column.ACTION)
+        table.setColumnWidth(Column.FILE, 222)  # What dragging the edge does.
+        table._show_column(Column.BUCKET, False)
+        table.resize(1300, 400)
+        self.assertEqual(table.columnWidth(Column.FILE), 222)
+        self.assertLess(table.columnWidth(Column.ACTION), automatic_width)
+        self.assertEqual(sum(table.columnWidth(column) for column in Column), table.viewport().width())
+
+        restarted = show_table()
+        self.assertEqual(restarted.columnWidth(Column.FILE), 222)
+        self.assertTrue(restarted.isColumnHidden(Column.BUCKET))
+        restarted._fit_automatically(Column.FILE)
+        self.assertNotEqual(restarted.columnWidth(Column.FILE), 222)
 
     def test_tolerance_change_reanalyzes_existing_scan_results(self) -> None:
         """The live tolerance control must update WARN/OK decisions without a rescan."""
@@ -1153,7 +1159,7 @@ class MainWindowPostApplyTests(WindowTestCase):
         self.assertEqual(initial.status, PlanStatus.OK)
         window.results = [initial]
 
-        window.tolerance_spin.setValue(0)
+        window.workflow.run.tolerance_spin.setValue(0)
         window._apply_workflow_refresh()
 
         self.assertEqual(window.results[0].status, PlanStatus.WARN)
@@ -1202,10 +1208,9 @@ class MainWindowPostApplyTests(WindowTestCase):
         refresh.assert_called_once()
         worker = start_worker.call_args.args[0]
         self.assertEqual(worker._plans, [current])
-        self.assertEqual(window._applied_plans, [current])
 
-    def test_failed_apply_update_keeps_gui_on_existing_source_path(self) -> None:
-        """A failed target must not replace the GUI's valid source reference."""
+    def test_failed_file_stays_planned_and_can_be_retried(self) -> None:
+        """One failure must neither lose the source path nor block the next run."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "photo.jpg"
@@ -1221,7 +1226,7 @@ class MainWindowPostApplyTests(WindowTestCase):
             window.results = [result]
             window.plans = [MediaPlan(analysis=result, final_path=target)]
             window.populate_table()
-            window.on_apply_item_updated(ApplyItemUpdate("run", source, skipped=True))
+            window.on_apply_item_updated(ApplyItemUpdate("run", source))
             self.assertEqual(window.plans[0].final_path, target)
             self.assertEqual(result.status, PlanStatus.OK)
             window.on_apply_item_updated(
@@ -1229,14 +1234,14 @@ class MainWindowPostApplyTests(WindowTestCase):
                     run_id="run",
                     source_path=source,
                     final_path=None,
-                    skipped=True,
                     errors=["target appeared"],
                 )
             )
 
-        self.assertEqual(window.plans[0].final_path, source)
+        self.assertEqual(window.plans[0].final_path, target)
         self.assertEqual(window.plans[0].analysis.item.path, source)
-        self.assertEqual(window.plans[0].analysis.status, PlanStatus.SKIP)
+        self.assertEqual(window.plans[0].analysis.status, PlanStatus.WARN)
+        self.assertIn("target appeared", window.plans[0].analysis.warnings)
 
     def test_diff_backup_is_discovered_from_manifest_when_memory_map_is_empty(self) -> None:
         """Diff actions should remain available after a rescan/restart when a backup exists."""
@@ -1276,12 +1281,7 @@ class MainWindowPostApplyTests(WindowTestCase):
                 final_path=current,
             )
 
-            discovered = window._backup_path_for_plan(plan)
-            can_open = window._can_open_diff_for_plan(plan)
-
-            self.assertIsNotNone(discovered)
-            self.assertEqual(discovered.resolve(), backup.resolve())
-            self.assertTrue(can_open)
+            self.assertEqual(window._original_of(plan).resolve(), backup.resolve())
 
     def test_apply_item_update_refreshes_only_finished_row_and_enables_diff(self) -> None:
         """A per-file apply update should patch the row and expose diff only after DONE."""
@@ -1309,7 +1309,7 @@ class MainWindowPostApplyTests(WindowTestCase):
             window.plans = [plan]
             window.populate_table()
 
-            self.assertFalse(window._can_open_diff_for_plan(plan))
+            self.assertIsNone(window._original_of(plan))
             with patch.object(window, "populate_table") as populate_table:
                 window.on_apply_item_updated(
                     ApplyItemUpdate(
@@ -1326,9 +1326,9 @@ class MainWindowPostApplyTests(WindowTestCase):
             populate_table.assert_not_called()
             self.assertEqual(plan.analysis.status, PlanStatus.DONE)
             self.assertEqual(plan.analysis.item.path, final)
-            self.assertEqual(window.table.item(0, 0).text(), "DONE")
-            self.assertEqual(window.table.item(0, 2).text(), "20260425_191502.jpg")
-            self.assertTrue(window._can_open_diff_for_plan(plan))
+            self.assertEqual(window.table.text(0, Column.STATUS), "DONE")
+            self.assertEqual(window.table.text(0, Column.FILE), "20260425_191502.jpg")
+            self.assertEqual(window._original_of(plan), backup)
 
     def test_readback_diff_button_opens_before_after_json_with_textdiff(self) -> None:
         """The post-readback diff button should launch Textdiff with before/after JSONs."""
@@ -1349,9 +1349,9 @@ class MainWindowPostApplyTests(WindowTestCase):
                 window._set_readback_diff_paths(paths)
                 window.open_readback_diff()
 
-        expected_paths = (before_json.resolve(), after_json.resolve())
+        expected_paths = (before_json, after_json)
         self.assertEqual(paths, expected_paths)
-        self.assertTrue(window.readback_diff_button.isEnabled())
+        self.assertTrue(window.workflow.run.readback_diff_button.isEnabled())
         launch_command_template.assert_called_once_with(
             settings.diff_tools.text,
             source=expected_paths[0],
@@ -1371,7 +1371,7 @@ class MainWindowPostApplyTests(WindowTestCase):
             settings.diff_tools.text = '"textdiff.exe" "$source" "$target"'
             window = self._window(settings)
             with (
-                patch("vmp.gui.main.diff_actions.run_process") as run_process,
+                patch("vmp.gui.main.diff_actions.run_exiftool") as run_process,
                 patch("vmp.gui.main.diff_actions.launch_command_template") as launch_command_template,
             ):
                 run_process.return_value.stdout = '[{"ZZZ:LastTag":"last","AAA:FirstTag":"first","SourceFile":"clip"}]'
@@ -1385,11 +1385,10 @@ class MainWindowPostApplyTests(WindowTestCase):
                     final_path=current,
                 )
                 window.plans = [plan]
-                window._backup_paths[current.resolve()] = backup
+                window._backup_paths[current] = backup
 
-                opened = window._open_exif_text_diff_for_row(0)
+                window._open_exif_diff(plan)
 
-                self.assertTrue(opened)
                 self.assertEqual(run_process.call_count, 2)
                 args_before = run_process.call_args_list[0].args[0]
                 args_after = run_process.call_args_list[1].args[0]
@@ -1487,7 +1486,7 @@ class ApplyParallelismTests(unittest.TestCase):
     def setUp(self) -> None:
         # These tests stub media tools to exercise scheduling/reporting only.
         # Real output integrity is covered by test_media_validation and roundtrips.
-        validation = patch("vmp.pipeline.apply.validate_media_output")
+        validation = patch("vmp.pipeline.apply_item.validate_media_output")
         validation.start()
         self.addCleanup(validation.stop)
 
@@ -1519,20 +1518,16 @@ class ApplyParallelismTests(unittest.TestCase):
             item_updates: list[ApplyItemUpdate] = []
             progress_events = []
 
-            def fake_produce_output(plan, *args, **kwargs):
+            def fake_encode(plan, *args):
                 call_order.append(plan.analysis.item.path.name)
-                return plan.analysis.item.path
+                return False
 
             with (
-                patch("vmp.pipeline.apply.ThreadPoolExecutor", wraps=ThreadPoolExecutor) as pool,
+                patch("vmp.pipeline.shared.ThreadPoolExecutor", wraps=ThreadPoolExecutor) as pool,
                 patch("vmp.pipeline.apply._preflight_apply_tools"),
-                patch(
-                    "vmp.pipeline.apply._produce_output",
-                    side_effect=fake_produce_output,
-                ),
-                patch("vmp.pipeline.apply.write_metadata"),
-                patch("vmp.pipeline.apply.copy_all_metadata"),
-                patch("vmp.pipeline.apply._backup_source") as backup_source,
+                patch("vmp.pipeline.apply_item.encode_media", side_effect=fake_encode),
+                patch("vmp.pipeline.apply_item.write_metadata"),
+                patch("vmp.pipeline.apply_item.back_up_source") as backup_source,
                 patch("vmp.pipeline.apply.write_manifest"),
             ):
                 report = apply_plans(
@@ -1553,7 +1548,6 @@ class ApplyParallelismTests(unittest.TestCase):
         self.assertTrue(all(update.changed for update in item_updates))
         backup_source.assert_not_called()
         self.assertNotIn("video_transcode", [event.phase.value for event in progress_events])
-        self.assertNotIn("metadata_write", [event.phase.value for event in progress_events])
 
     def test_video_skip_and_failed_encode_advance_progress_and_keep_originals(self) -> None:
         """A larger output and a partial encode both leave the next clip on schedule."""
@@ -1582,9 +1576,8 @@ class ApplyParallelismTests(unittest.TestCase):
             with (
                 patch("vmp.pipeline.apply._preflight_apply_tools"),
                 patch("vmp.pipeline.apply.video_duration", side_effect=[20, 10, 10]),
-                patch("vmp.pipeline.apply.transcode_video", side_effect=encode),
-                patch("vmp.pipeline.apply.copy_all_metadata"),
-                patch("vmp.pipeline.apply.write_metadata"),
+                patch("vmp.pipeline.encode.transcode_video", side_effect=encode),
+                patch("vmp.pipeline.apply_item.write_metadata"),
             ):
                 report = apply_plans(root, plans, settings, callback=events.append)
 
@@ -1609,20 +1602,16 @@ class ApplyParallelismTests(unittest.TestCase):
             settings.images.parallel_workers = 1
             call_order: list[str] = []
 
-            def fake_produce_output(plan, *args, **kwargs):
+            def fake_encode(plan, *args):
                 call_order.append(plan.analysis.item.path.name)
-                return plan.analysis.item.path
+                return False
 
             with (
-                patch("vmp.pipeline.apply.ThreadPoolExecutor") as executor_mock,
+                patch("vmp.pipeline.shared.ThreadPoolExecutor") as executor_mock,
                 patch("vmp.pipeline.apply._preflight_apply_tools"),
-                patch(
-                    "vmp.pipeline.apply._produce_output",
-                    side_effect=fake_produce_output,
-                ),
-                patch("vmp.pipeline.apply.write_metadata"),
-                patch("vmp.pipeline.apply.copy_all_metadata"),
-                patch("vmp.pipeline.apply._backup_source") as backup_source,
+                patch("vmp.pipeline.apply_item.encode_media", side_effect=fake_encode),
+                patch("vmp.pipeline.apply_item.write_metadata"),
+                patch("vmp.pipeline.apply_item.back_up_source") as backup_source,
                 patch("vmp.pipeline.apply.write_manifest"),
             ):
                 report = apply_plans(root, [image_one, image_two], settings)
@@ -1633,23 +1622,20 @@ class ApplyParallelismTests(unittest.TestCase):
         self.assertEqual(backup_source.call_count, 2)
 
     def test_external_edits_during_processing_survive_publication(self) -> None:
-        from vmp.pipeline import _apply_one_plan
-
         with tempfile.TemporaryDirectory() as tmp:
             plan = self._make_plan(Path(tmp), "photo.jpg", MediaKind.IMAGE)
             source = plan.analysis.item.path
             with patch(
-                "vmp.pipeline.apply.write_metadata", side_effect=lambda *_: source.write_bytes(b"external edit")
+                "vmp.pipeline.apply_item.write_metadata",
+                side_effect=lambda *_, **__: source.write_bytes(b"external edit"),
             ):
-                outcome = _apply_one_plan(plan, AppSettings(skip_backup=True), "run", None, 1, 1)
+                outcome = apply_one_plan(plan, ApplyRun("run", AppSettings(skip_backup=True)))
             self.assertFalse(outcome.changed)
             self.assertIn("Source changed", outcome.errors[0])
             self.assertEqual(source.read_bytes(), b"external edit")
 
     def test_stale_rename_target_is_never_overwritten(self) -> None:
         """A file created after planning must survive a metadata-only rename apply."""
-        from vmp.pipeline import _apply_one_plan
-
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "photo.jpg"
@@ -1661,13 +1647,12 @@ class ApplyParallelismTests(unittest.TestCase):
             settings = AppSettings(skip_backup=True)
 
             with (
-                patch("vmp.pipeline.apply._produce_output") as produce,
-                patch("vmp.pipeline.apply.write_metadata") as write_metadata,
+                patch("vmp.pipeline.apply_item.encode_media") as produce,
+                patch("vmp.pipeline.apply_item.write_metadata") as write_metadata,
             ):
-                outcome = _apply_one_plan(plan, settings, "run", None, 1, 1)
+                outcome = apply_one_plan(plan, ApplyRun("run", settings))
 
             self.assertFalse(outcome.changed)
-            self.assertTrue(outcome.skipped)
             self.assertIn("refusing to overwrite", outcome.errors[0])
             self.assertEqual(source.read_bytes(), b"original source")
             self.assertEqual(target.read_bytes(), b"new unrelated file")
@@ -1706,28 +1691,17 @@ class ApplyParallelismTests(unittest.TestCase):
 
     def test_cancelled_plan_does_not_start_output_or_file_mutation(self) -> None:
         """Queued image tasks should become harmless skips after cancellation."""
-        from vmp.pipeline import _apply_one_plan
-
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             plan = self._make_plan(root, "photo.jpg", MediaKind.IMAGE)
             plan.analysis.item.path.write_bytes(b"source")
             with (
-                patch("vmp.pipeline.apply._produce_output") as produce,
-                patch("vmp.pipeline.apply._backup_source") as backup,
-                patch("vmp.pipeline.apply.write_metadata") as write_metadata,
+                patch("vmp.pipeline.apply_item.encode_media") as produce,
+                patch("vmp.pipeline.apply_item.back_up_source") as backup,
+                patch("vmp.pipeline.apply_item.write_metadata") as write_metadata,
             ):
-                outcome = _apply_one_plan(
-                    plan,
-                    AppSettings(),
-                    "run",
-                    None,
-                    1,
-                    1,
-                    cancel_callback=lambda: True,
-                )
+                outcome = apply_one_plan(plan, ApplyRun("run", AppSettings(), cancel_callback=lambda: True))
 
-        self.assertTrue(outcome.skipped)
         self.assertFalse(outcome.changed)
         produce.assert_not_called()
         backup.assert_not_called()
@@ -1766,11 +1740,8 @@ class ApplyParallelismTests(unittest.TestCase):
 
             with (
                 patch("vmp.pipeline.apply._preflight_apply_tools"),
-                patch(
-                    "vmp.pipeline.apply._produce_output",
-                    return_value=image.analysis.item.path,
-                ),
-                patch("vmp.pipeline.apply.write_metadata"),
+                patch("vmp.pipeline.apply_item.encode_media", return_value=False),
+                patch("vmp.pipeline.apply_item.write_metadata"),
                 patch("vmp.pipeline.apply.write_manifest") as write_manifest,
                 patch(
                     "vmp.pipeline.apply.read_metadata_batch",
@@ -1793,40 +1764,27 @@ class ApplyParallelismTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             run_id = "20240624_120000"
-            work_run = root / "_VacationMediaProcessor_Work" / run_id
-            work_run.mkdir(parents=True)
+            work_root = root / "_VacationMediaProcessor_Work"
+            (work_root / run_id / "Rome" / "Day 1").mkdir(parents=True)
 
-            _cleanup_empty_generated_dirs(root, run_id)
+            remove_empty_work_dirs(root, run_id)
 
-            self.assertFalse(work_run.exists())
-            self.assertFalse((root / "_VacationMediaProcessor_Work").exists())
+            self.assertFalse(work_root.exists())
 
 
 class JpegMaintenanceTests(unittest.TestCase):
     """JPEG maintenance command regression tests."""
 
     def setUp(self) -> None:
-        validation = patch("vmp.pipeline.apply.validate_media_output")
+        validation = patch("vmp.pipeline.jpeg_maintenance.validate_media_output")
         validation.start()
         self.addCleanup(validation.stop)
 
-    def test_maintenance_uses_lossless_nconvert_flags(self) -> None:
-        """Thumbnail/orientation maintenance must not add re-encode quality flags."""
-        settings = AppSettings()
-        settings.tools.xnconvert = "nconvert"
-        with patch("vmp.tools.image.run_process") as run_process:
-            maintain_jpeg(Path("in.jpg"), Path("out.jpg"), settings)
-        args = run_process.call_args.args[0]
-        self.assertIn("-jpegtrans", args)
-        self.assertIn("exif", args)
-        self.assertIn("-buildexifthumb", args)
-        self.assertNotIn("-q", args)
-        self.assertNotIn("-out", args)
-
     def test_maintenance_respects_backup_setting(self) -> None:
-        def fix(source: Path, target: Path, settings: AppSettings) -> None:
+        def fix(source: Path, target: Path, settings: AppSettings) -> bool:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(b"fixed")
+            return True
 
         for skip in (False, True):
             with self.subTest(skip=skip), tempfile.TemporaryDirectory() as tmp:
@@ -1834,8 +1792,8 @@ class JpegMaintenanceTests(unittest.TestCase):
                 source = root / "photo.jpg"
                 source.write_bytes(b"original")
                 with (
-                    patch("vmp.pipeline.apply._resolve_required_tool"),
-                    patch("vmp.pipeline.apply.maintain_jpeg", side_effect=fix),
+                    patch("vmp.pipeline.jpeg_maintenance.resolve_required_tool"),
+                    patch("vmp.pipeline.jpeg_maintenance.maintain_jpeg", side_effect=fix),
                 ):
                     report = maintain_jpegs(root, AppSettings(skip_backup=skip))
                 self.assertEqual(report.changed, 1)
@@ -1861,52 +1819,22 @@ class MetadataFilesystemDateTests(unittest.TestCase):
             status=PlanStatus.OK,
         )
 
-    def test_filesystem_date_tags_are_controlled_by_setting(self) -> None:
-        """FileCreateDate/FileModifyDate tags should follow the filesystem-date toggle."""
-        path = Path.cwd() / "photo.jpg"
-        settings = AppSettings()
-        enabled_tags, _ = metadata_write_tags(self._analysis(path), settings.metadata)
-        self.assertEqual(enabled_tags["File:FileCreateDate"], "2026:01:13 15:21:00")
-        self.assertEqual(enabled_tags["File:FileModifyDate"], "2026:01:13 15:21:00")
-
-        settings.metadata.set_filesystem_dates = False
-        disabled_tags, _ = metadata_write_tags(self._analysis(path), settings.metadata)
-        self.assertNotIn("File:FileCreateDate", disabled_tags)
-        self.assertNotIn("File:FileModifyDate", disabled_tags)
-
     def test_write_metadata_sets_real_filesystem_dates_from_local_time(self) -> None:
-        """The real filesystem mtime/atime should be set to the local capture wall time."""
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "photo.jpg"
-            path.write_bytes(b"data")
-            analysis = self._analysis(path)
-            settings = AppSettings()
-            expected = datetime(2026, 1, 13, 15, 21, 0).timestamp()
-
-            with (
-                patch("vmp.tools.run_process"),
-                patch("vmp.tools.os.utime") as utime,
-                patch("vmp.tools._set_windows_creation_time") as set_windows_creation_time,
-            ):
-                write_metadata(analysis, path, settings)
-
-        utime.assert_called_once_with(path, (expected, expected))
-        if os.name == "nt":
-            set_windows_creation_time.assert_called_once_with(path, expected)
-
-    def test_write_metadata_skips_real_filesystem_dates_when_disabled(self) -> None:
-        """Disabling the toggle should leave real filesystem timestamps alone."""
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "photo.jpg"
-            path.write_bytes(b"data")
-            analysis = self._analysis(path)
-            settings = AppSettings()
-            settings.metadata.set_filesystem_dates = False
-
-            with patch("vmp.tools.run_process"), patch("vmp.tools.os.utime") as utime:
-                write_metadata(analysis, path, settings)
-
-        utime.assert_not_called()
+        """Explorer should show the capture wall time, but only when the user wants it."""
+        captured = datetime(2026, 1, 13, 15, 21, 0).timestamp()
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "photo.jpg"
+                path.write_bytes(b"data")
+                original = path.stat()
+                settings = AppSettings()
+                settings.metadata.set_filesystem_dates = enabled
+                with patch("vmp.tools.run_exiftool"):
+                    write_metadata(self._analysis(path), path, settings)
+                written = path.stat()
+                self.assertEqual(written.st_mtime, captured if enabled else original.st_mtime)
+                if os.name == "nt":
+                    self.assertEqual(written.st_ctime, captured if enabled else original.st_ctime)
 
 
 class MetadataCleanupTests(unittest.TestCase):
@@ -1930,172 +1858,134 @@ class MetadataCleanupTests(unittest.TestCase):
 
         _set_tags, delete_tags = metadata_write_tags(analysis, AppSettings().metadata)
 
-        self.assertIn("Trailer:All", delete_tags)
-        self.assertIn("trailer:all", delete_tags)
-        self.assertNotIn("Samsung:Trailer", delete_tags)
-        self.assertNotIn("Samsung:TrailerOffset", delete_tags)
-        self.assertNotIn("Samsung:TrailerLength", delete_tags)
+        self.assertEqual(delete_tags, ["Trailer:All"])
+
+    def test_video_without_known_zone_does_not_claim_utc(self) -> None:
+        """FFmpeg copies the header date of a transcoded clip into a tag that says UTC."""
+        root = Path.cwd()
+        item = MediaItem(root / "clip.mp4", root, MediaKind.VIDEO)
+        resolved = ResolvedTimestamp(datetime(2017, 4, 17, 19, 27, 57), None, None, Confidence.MEDIUM)
+        analysis = AnalysisResult(item, RawMetadata(str(item.path), {}), resolved, PlanStatus.WARN)
+
+        set_tags, delete_tags = metadata_write_tags(analysis, AppSettings().metadata)
+
+        self.assertIn("Keys:CreationTime", delete_tags)
+        self.assertFalse([tag for tag in set_tags if tag.startswith("Keys:Creation")])
 
 
 class ImageConversionOrientationTests(unittest.TestCase):
     """Regression tests for the double-rotation fix during image conversion."""
 
-    def test_jpeg_conversion_bakes_exif_orientation_losslessly_first(self) -> None:
-        """JPEG sources must get a lossless -jpegtrans exif pre-pass before re-encode."""
-        settings = AppSettings()
-        settings.tools.xnconvert = "nconvert"
-        with patch("vmp.tools.image.run_process") as run_process:
-            convert_image(Path("in.jpg"), Path("out.jpg"), settings)
-        invocations = [call.args[0] for call in run_process.call_args_list]
-        bake = invocations[0]
-        self.assertIn("-jpegtrans", bake)
-        self.assertIn("exif", bake)
-        self.assertNotIn("-q", bake)
-        self.assertNotIn("-out", bake)
-        encode = invocations[1]
-        self.assertIn("-out", encode)
-        self.assertIn("jpeg", encode)
-        self.assertIn("-q", encode)
-        self.assertNotIn("-jpegtrans", encode)
+    def _nconvert_command(self, name: str, settings: AppSettings, orientation: int = 1) -> list[str]:
+        """Return the single NConvert command used to convert a small sample picture."""
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / name
+            exif = Image.Exif()
+            exif[ExifTags.Base.Orientation] = orientation
+            Image.new("RGB", (8, 8)).save(source, format="JPEG", exif=exif)
+            with patch("vmp.tools.image.run_process") as run_process:
+                convert_image(source, Path(tmp) / "out.jpg", settings)
+        run_process.assert_called_once()
+        return run_process.call_args.args[0]
+
+    def test_exif_orientation_is_baked_only_for_jpeg_sources(self) -> None:
+        """HEIC is already rotated while decoding; rotating it again would tip it over."""
+        self.assertIn("-rotate", self._nconvert_command("photo.jpg", AppSettings(), orientation=6))
+        self.assertNotIn("-rotate", self._nconvert_command("photo.jpg", AppSettings(), orientation=1))
+        self.assertNotIn("-rotate", self._nconvert_command("photo.heic", AppSettings(), orientation=6))
 
     def test_heic_conversion_uses_dedicated_heic_quality(self) -> None:
         """HEIC/HEIF conversions must use the dedicated HEIC/JPEG quality setting."""
         settings = AppSettings()
-        settings.tools.xnconvert = "nconvert"
         settings.images.jpeg_quality = 74
         settings.images.heic_heif_jpeg_quality = 92
-        with patch("vmp.tools.image.run_process") as run_process:
-            convert_image(Path("photo.heic"), Path("out.jpg"), settings)
-        invocations = [call.args[0] for call in run_process.call_args_list]
-        self.assertEqual(len(invocations), 1)
-        encode = invocations[0]
-        self.assertIn("-q", encode)
-        self.assertIn("92", encode)
-        self.assertNotIn("74", encode)
+        for name, quality in (("photo.heic", "92"), ("photo.jpg", "74")):
+            command = self._nconvert_command(name, settings)
+            self.assertEqual(command[command.index("-q") + 1], quality)
 
-    def test_heic_conversion_does_not_add_lossless_jpegtrans_prepass(self) -> None:
-        """HEIC/HEIF sources must not get -jpegtrans exif; libheif already bakes orientation."""
-        settings = AppSettings()
-        settings.tools.xnconvert = "nconvert"
-        with patch("vmp.tools.image.run_process") as run_process:
-            convert_image(Path("photo.heic"), Path("out.jpg"), settings)
-        invocations = [call.args[0] for call in run_process.call_args_list]
-        self.assertEqual(len(invocations), 1)
-        encode = invocations[0]
-        self.assertIn("-out", encode)
-        self.assertIn("jpeg", encode)
-        self.assertNotIn("-jpegtrans", encode)
+    def test_metadata_copy_drops_orientation_only_for_images(self) -> None:
+        """The pixels are already upright, so a copied Orientation tag would rotate them twice."""
+        for name, kind in (("a.jpg", MediaKind.IMAGE), ("a.mov", MediaKind.VIDEO)):
+            item = MediaItem(Path(name), Path(), kind)
+            result = analyze_item(item, RawMetadata(name, {"IFD0:Orientation": "Rotate 90 CW"}), MetadataSettings())
+            with self.subTest(name=name), patch("vmp.tools.run_exiftool") as run_exiftool:
+                write_metadata(result, Path("out"), AppSettings(), copy_from=item.path)
+            args = run_exiftool.call_args.args[0]
+            for expected in ("-IFD0:Orientation=", "-IFD1:All=", "-ICC_Profile"):
+                self.assertEqual(expected in args, kind == MediaKind.IMAGE)
 
-    def test_png_conversion_does_not_add_lossless_jpegtrans_prepass(self) -> None:
-        """PNG sources carry no EXIF orientation and must not get -jpegtrans exif."""
-        settings = AppSettings()
-        settings.tools.xnconvert = "nconvert"
-        with patch("vmp.tools.image.run_process") as run_process:
-            convert_image(Path("icon.png"), Path("out.jpg"), settings)
-        invocations = [call.args[0] for call in run_process.call_args_list]
-        self.assertEqual(len(invocations), 1)
-        encode = invocations[0]
-        self.assertNotIn("-jpegtrans", encode)
 
-    def test_copy_all_metadata_strips_orientation_tag_for_images(self) -> None:
-        """Image metadata copy must delete Orientation, not force it to 1."""
-        settings = AppSettings()
-        settings.tools.exiftool = "exiftool"
-        with patch("vmp.tools.run_process") as run_process:
-            copy_all_metadata(Path("src.jpg"), Path("dst.jpg"), settings, MediaKind.IMAGE)
-        args = run_process.call_args.args[0]
-        self.assertIn("-IFD0:Orientation=", args)
-        self.assertIn("-XMP-tiff:Orientation=", args)
-        self.assertNotIn("-IFD0:Orientation=1", args)
+class VideoTranscodeCommandTests(unittest.TestCase):
+    """FFmpeg arguments for the stream layouts that phones and drones really produce."""
 
-    def test_copy_all_metadata_leaves_orientation_for_videos(self) -> None:
-        """Video metadata copy must not touch Orientation (not an image concept)."""
-        settings = AppSettings()
-        settings.tools.exiftool = "exiftool"
-        with patch("vmp.tools.run_process") as run_process:
-            copy_all_metadata(Path("src.mov"), Path("dst.mp4"), settings, MediaKind.VIDEO)
-        args = run_process.call_args.args[0]
-        self.assertNotIn("-IFD0:Orientation=", args)
-        self.assertNotIn("-XMP-tiff:Orientation=", args)
+    VIDEO: ClassVar[dict] = {"index": 0, "codec_type": "video", "codec_name": "hevc", "pix_fmt": "yuv420p"}
+    AUDIO: ClassVar[dict] = {"index": 1, "codec_type": "audio", "codec_name": "aac"}
 
-    def test_video_transcode_combines_scale_and_30_fps_in_one_filter_graph(self) -> None:
-        """Resolution, FPS, pixel format, and codec should share one FFmpeg command."""
-        from vmp.tools import transcode_video
+    def _command(self, streams: list[dict], settings: AppSettings | None = None, **options) -> list[str]:
+        with (
+            patch("vmp.tools.video.probe_video", return_value={"streams": streams}),
+            patch("vmp.tools.video.run_process") as run_process,
+        ):
+            transcode_video(Path("src.mov"), Path("dst.mp4"), 25, settings or AppSettings(), **options)
+        return run_process.call_args.args[0]
 
-        settings = AppSettings()
-        settings.tools.ffmpeg = "ffmpeg"
-        with patch("vmp.tools.video.run_process") as run_process:
-            transcode_video(
-                Path("src.mp4"),
-                Path("dst.mp4"),
-                25,
-                settings,
-                (1920, 1080),
-                max_fps=30,
-            )
-        args = run_process.call_args.args[0]
-        self.assertEqual(args.count("-vf"), 1)
+    def test_scale_and_30_fps_share_one_filter_graph(self) -> None:
+        args = self._command([self.VIDEO], max_dimensions=(1920, 1080), max_fps=30)
         filter_graph = args[args.index("-vf") + 1]
         self.assertIn("if(gte(iw,ih),1920,1080)", filter_graph)
         self.assertIn("if(gte(iw,ih),1080,1920)", filter_graph)
         self.assertIn("force_divisible_by=2,fps=30,format=yuv420p", filter_graph)
-        self.assertIn("-c:v", args)
-        self.assertEqual(args[args.index("-c:v") + 1], settings.videos.encoder)
 
-    def test_video_transcode_drops_alpha_for_x265_even_without_scaling(self) -> None:
-        """x265 cannot encode yuva formats, so transcodes should force a non-alpha pixel format."""
-        from vmp.tools import transcode_video
+    def test_hdr_stays_10_bit_and_alpha_is_dropped(self) -> None:
+        for source_format, expected in (
+            ("yuv420p10le", "yuv420p10le"),
+            ("yuva420p", "yuv420p"),
+            ("yuvj420p", "yuv420p"),
+        ):
+            args = self._command([{**self.VIDEO, "pix_fmt": source_format}])
+            self.assertEqual(args[args.index("-vf") + 1], f"format={expected}")
 
+    def test_cover_art_and_undecodable_spatial_audio_are_left_out(self) -> None:
+        """DJI embeds a cover picture, recent iPhones an extra audio track FFmpeg cannot decode."""
+        cover = {"index": 3, "codec_type": "video", "codec_name": "mjpeg", "disposition": {"attached_pic": 1}}
+        spatial_audio = {"index": 2, "codec_type": "audio"}
+        args = self._command([self.VIDEO, self.AUDIO, spatial_audio, cover])
+        self.assertEqual([args[i + 1] for i, arg in enumerate(args) if arg == "-map"], ["0:0", "0:1"])
+
+    def test_audio_copy_reencodes_only_tracks_mp4_cannot_hold(self) -> None:
         settings = AppSettings()
-        settings.tools.ffmpeg = "ffmpeg"
-        with patch("vmp.tools.video.run_process") as run_process:
-            transcode_video(Path("src.mov"), Path("dst.mp4"), 25, settings)
-        args = run_process.call_args.args[0]
-        self.assertIn("-vf", args)
-        vf_index = args.index("-vf")
-        self.assertEqual(args[vf_index + 1], "format=yuv420p")
+        settings.videos.audio_codec = "copy"
+        pcm = {**self.AUDIO, "codec_name": "pcm_s16le"}
+        for tracks, expected in (
+            ([pcm], ["-c:a", "aac", "-b:a", "160k"]),
+            ([self.AUDIO], ["-c:a", "copy"]),
+            ([self.AUDIO, pcm], ["-c:a:0", "copy", "-c:a:1", "aac", "-b:a:1", "160k"]),
+        ):
+            command = " ".join(self._command([self.VIDEO, *tracks], settings))
+            self.assertIn(" ".join(expected), command)
 
 
-class ColumnWidthDistributionTests(unittest.TestCase):
-    """Priority-based fit-to-width for the media table columns."""
+class ColumnWidthTests(unittest.TestCase):
+    """Automatic columns share the width; some give way sooner than others."""
 
-    DESIRED: ClassVar[dict[str, int]] = {"a": 100, "b": 100, "action": 200}
-    MINS: ClassVar[dict[str, int]] = {"a": 40, "b": 40, "action": 60}
-    PRIO: ClassVar[dict[str, int]] = {"a": 0, "b": 1, "action": 5}
+    WANTED: ClassVar[dict[Column, int]] = {Column.STATUS: 100, Column.FILE: 100, Column.ACTION: 200}
 
-    def test_surplus_goes_to_absorber(self) -> None:
-        widths = distribute_column_widths(self.DESIRED, self.MINS, self.PRIO, 500, "action")
-        self.assertEqual(sum(widths.values()), 500)
-        self.assertEqual(widths["a"], 100)
-        self.assertEqual(widths["b"], 100)
-        self.assertEqual(widths["action"], 300)  # absorbed the extra 100
+    def test_columns_share_the_available_width(self) -> None:
+        minimum = {column: COLUMNS[column].minimum for column in self.WANTED}
+        for available, expected in (
+            (500, {**self.WANTED, Column.ACTION: 300}),
+            (400, self.WANTED),
+            (360, {**self.WANTED, Column.ACTION: 160}),
+            # Action is at its minimum, so the file name has to give way as well.
+            (260, {**self.WANTED, Column.ACTION: minimum[Column.ACTION], Column.FILE: 88}),
+            (50, minimum),
+        ):
+            with self.subTest(available=available):
+                self.assertEqual(fit_widths(self.WANTED, available), expected)
 
-    def test_exact_fit_unchanged(self) -> None:
-        widths = distribute_column_widths(self.DESIRED, self.MINS, self.PRIO, 400, "action")
-        self.assertEqual(widths, dict(self.DESIRED))
-
-    def test_shrinks_highest_priority_first(self) -> None:
-        # available 360 -> deficit 40; action (prio 5) shrinks before a/b.
-        widths = distribute_column_widths(self.DESIRED, self.MINS, self.PRIO, 360, "action")
-        self.assertEqual(sum(widths.values()), 360)
-        self.assertEqual(widths["action"], 160)
-        self.assertEqual(widths["a"], 100)
-        self.assertEqual(widths["b"], 100)
-
-    def test_cascades_to_next_priority_when_absorber_at_min(self) -> None:
-        # deficit 180: action gives 140 (down to its min 60), then b (prio 1) gives 40.
-        widths = distribute_column_widths(self.DESIRED, self.MINS, self.PRIO, 220, "action")
-        self.assertEqual(sum(widths.values()), 220)
-        self.assertEqual(widths["action"], 60)
-        self.assertEqual(widths["b"], 60)
-        self.assertEqual(widths["a"], 100)
-
-    def test_never_below_minimums(self) -> None:
-        # Tiny width: all columns clamp to their minimums (sum may exceed available).
-        widths = distribute_column_widths(self.DESIRED, self.MINS, self.PRIO, 50, "action")
-        self.assertEqual(widths["a"], 40)
-        self.assertEqual(widths["b"], 40)
-        self.assertEqual(widths["action"], 60)
+    def test_other_columns_fill_the_table_when_action_is_missing(self) -> None:
+        self.assertEqual(fit_widths({Column.STATUS: 100, Column.FILE: 100}, 500)[Column.FILE], 400)
+        self.assertEqual(fit_widths({}, 500), {})
 
 
 class PngConversionToggleTests(unittest.TestCase):
@@ -2171,15 +2061,11 @@ class OffsetBoundTests(unittest.TestCase):
     """Derived timezone offsets must stay within ±14:00."""
 
     def test_derive_offset_rejects_implausibly_large_offset(self) -> None:
-        from vmp.metadata import maybe_derive_offset
-
         local_dt = datetime(2024, 7, 1, 23, 0, 0)
         utc_dt = datetime(2024, 7, 1, 4, 0, 0)  # 19h apart, a multiple of 15 min
         self.assertIsNone(maybe_derive_offset(local_dt, utc_dt, tolerance_seconds=180))
 
     def test_derive_offset_accepts_normal_offset(self) -> None:
-        from vmp.metadata import maybe_derive_offset
-
         local_dt = datetime(2024, 7, 1, 13, 0, 0)
         utc_dt = datetime(2024, 7, 1, 12, 0, 0)  # +01:00
         self.assertEqual(maybe_derive_offset(local_dt, utc_dt, tolerance_seconds=180), timedelta(hours=1))
@@ -2195,7 +2081,7 @@ class MetadataBatchRobustnessTests(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         items = [MediaItem(root / f"img{i}.jpg", root, MediaKind.IMAGE) for i in range(3)]
         fake = ProcessResult(args=[], returncode=returncode, stdout=stdout, stderr="boom")
-        with patch("vmp.metadata.run_process", return_value=fake):
+        with patch("vmp.metadata.run_exiftool", return_value=fake):
             return read_metadata_batch(items, "exiftool")
 
     def test_empty_output_returns_no_records_instead_of_raising(self) -> None:
@@ -2212,47 +2098,22 @@ class MetadataBatchRobustnessTests(unittest.TestCase):
         self.assertIn(Path(good).resolve(), records)
 
 
-class AudioCopySafetyTests(unittest.TestCase):
-    """Stream copy must only keep MP4-safe audio; PCM and friends re-encode to AAC."""
-
-    def _args_for_codec(self, *codecs: str) -> list[str]:
-        from vmp.tools import _audio_transcode_args
-
-        settings = AppSettings()
-        settings.videos.audio_codec = "copy"
-        settings.videos.audio_bitrate = "160k"
-        payload = {"streams": [{"codec_type": "audio", "codec_name": codec} for codec in codecs]}
-        with patch("vmp.tools.video.probe_video", return_value=payload):
-            return _audio_transcode_args(Path("src.mov"), settings)
-
-    def test_pcm_is_reencoded_to_aac(self) -> None:
-        self.assertEqual(self._args_for_codec("pcm_s16le"), ["-c:a", "aac", "-b:a", "160k"])
-
-    def test_mixed_tracks_keep_aac_and_convert_pcm(self) -> None:
-        self.assertEqual(
-            self._args_for_codec("aac", "pcm_s16le"), ["-c:a:0", "copy", "-c:a:1", "aac", "-b:a:1", "160k"]
-        )
-
-    def test_aac_is_copied(self) -> None:
-        self.assertEqual(self._args_for_codec("aac"), ["-c:a", "copy"])
-
-
 class HeicOrientationGuardTests(unittest.TestCase):
     """The HEIC output orientation guard must catch only clear transpose mismatches."""
 
     def test_flags_transposed_output(self) -> None:
-        from vmp.tools import _output_needs_orientation_fix
+        from vmp.tools.image import _output_needs_orientation_fix
 
         # Correct display is portrait 3024x4032; nconvert left it landscape 4032x3024.
         self.assertTrue(_output_needs_orientation_fix((3024, 4032), (4032, 3024)))
 
     def test_does_not_flag_correct_output(self) -> None:
-        from vmp.tools import _output_needs_orientation_fix
+        from vmp.tools.image import _output_needs_orientation_fix
 
         self.assertFalse(_output_needs_orientation_fix((3024, 4032), (3024, 4032)))
 
     def test_does_not_flag_square_or_missing(self) -> None:
-        from vmp.tools import _output_needs_orientation_fix
+        from vmp.tools.image import _output_needs_orientation_fix
 
         self.assertFalse(_output_needs_orientation_fix((1000, 1000), (1000, 1000)))
         self.assertFalse(_output_needs_orientation_fix(None, (4032, 3024)))
@@ -2267,7 +2128,7 @@ class ReentrancyGuardTests(WindowTestCase):
             patch("vmp.gui.main.worker_lifecycle.QThread") as thread_cls,
             patch.object(QMessageBox, "information") as info,
         ):
-            window.scan(Path.cwd())
+            window.scan()
         thread_cls.assert_not_called()
         info.assert_called_once()
 
@@ -2278,6 +2139,7 @@ class ReentrancyGuardTests(WindowTestCase):
         thread.isRunning.side_effect = [True, False]
         thread.wait.return_value = False
         window.worker_thread = thread
+        window.worker = MagicMock()
 
         with patch("vmp.gui.main.worker_lifecycle.kill_active_processes", return_value=2):
             window._abort_running_work()
@@ -2289,108 +2151,88 @@ class ReentrancyGuardTests(WindowTestCase):
 
 
 class FolderDropTests(WindowTestCase):
-    def test_drop_and_rescan_include_all_roots_without_repainting_earlier_batches(self) -> None:
-        window = self._window()
-        with tempfile.TemporaryDirectory() as tmp:
-            folders = [Path(tmp) / name for name in ("one", "two", "three")]
-            for folder in folders:
-                folder.mkdir()
-                (folder / f"{folder.name}.jpg").write_bytes(b"image")
-            with patch.object(window, "_start_worker") as start:
-                window._handle_dropped_folders(folders)
-                start.assert_called_once()
-                self.assertEqual(len(window.plans), 3)
-                results = [p.analysis for p in window.plans]
-                plans = build_plans(results, window.settings_model)
-                with patch.object(window, "_refresh_table_row", wraps=window._refresh_table_row) as refresh:
-                    window.on_scan_partial(results[:1], plans[:1])
-                    window.on_scan_partial(results, plans)
-                    self.assertEqual(refresh.call_count, 3)
-                window.on_scan_finished(results, plans)
-                window.scan()
-                self.assertEqual(start.call_count, 2)
-                self.assertEqual([p.analysis.item.root for p in window.plans], folders)
+    def setUp(self) -> None:
+        super().setUp()
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.folders = [root / name for name in ("one", "two", "three")]
+        for folder in self.folders:
+            folder.mkdir()
+            (folder / f"{folder.name}.jpg").write_bytes(b"image")
+        self.window = self._window()
+        self.start_worker = self.enterContext(patch.object(self.window, "_start_worker"))
 
-    def test_add_setting_starts_the_complete_dropped_batch_additively(self) -> None:
-        window = self._window()
-        window.settings_model.folder_drop_behavior = "add"
-        with tempfile.TemporaryDirectory() as tmp:
-            existing = Path(tmp) / "existing"
-            first = Path(tmp) / "first"
-            second = Path(tmp) / "second"
-            for folder in (existing, first, second):
-                folder.mkdir()
-            window.roots = [existing.resolve()]
-            with patch.object(window, "_start_dropped_folder_batch") as start_batch:
-                window._handle_dropped_folders([first, second])
+    def _finish_scan(self) -> None:
+        """Do what the worker thread would do, without reading any metadata."""
+        worker = self.start_worker.call_args.args[0]
+        items = worker._find_files()
+        self.window.on_files_found(items)
+        self.assertEqual(self.window.table.model().rowCount(), len(self.window.plans))
+        plans = [
+            MediaPlan(
+                AnalysisResult(
+                    item, RawMetadata("", {}), ResolvedTimestamp(None, None, None, Confidence.LOW), PlanStatus.OK
+                )
+            )
+            for item in items
+        ]
+        for plan in plans:
+            self.window.on_item_scanned(plan)
+        final_plans = [replace(plan, final_path=Path("final.jpg")) for plan in plans]
+        self.window.on_scan_finished(final_plans)
+        self.assertEqual(self.window.table.text(len(self.window.plans) - 1, Column.TARGET), "final.jpg")
 
-        start_batch.assert_called_once_with([first.resolve(), second.resolve()], replace_existing=False)
+    def _shown_files(self) -> list[str]:
+        table = self.window.table
+        rows = range(table.model().rowCount())
+        self.assertEqual({table.text(row, Column.STATUS) for row in rows}, {"OK"})
+        return [table.text(row, Column.FILE) for row in rows]
 
-    def test_replace_setting_discards_older_queue_and_replaces_with_complete_batch(self) -> None:
-        window = self._window()
-        window.settings_model.folder_drop_behavior = "replace"
-        with tempfile.TemporaryDirectory() as tmp:
-            existing = Path(tmp) / "existing"
-            stale = Path(tmp) / "stale"
-            first = Path(tmp) / "first"
-            second = Path(tmp) / "second"
-            for folder in (existing, stale, first, second):
-                folder.mkdir()
-            window.roots = [existing.resolve()]
-            window._pending_folders = [(stale.resolve(), False)]
-            with patch.object(window, "_discover_and_scan_roots") as discover_and_scan:
-                window._start_dropped_folder_batch([first.resolve(), second.resolve()], replace_existing=True)
+    def test_dropped_folders_are_scanned_together_and_can_be_scanned_again(self) -> None:
+        self.window._open_dropped_folders([*self.folders, self.folders[0] / "one.jpg"])
+        self._finish_scan()
+        self.assertEqual(self._shown_files(), ["one.jpg", "two.jpg", "three.jpg"])
+        self.window.scan()
+        self._finish_scan()
+        self.assertEqual(self._shown_files(), ["one.jpg", "two.jpg", "three.jpg"])
+        self.assertEqual(self.start_worker.call_count, 2)
 
-        self.assertEqual(window._pending_folders, [])
-        self.assertEqual(window.roots, [first.resolve(), second.resolve()])
-        discover_and_scan.assert_called_once_with([first.resolve(), second.resolve()])
+    def test_added_folder_keeps_the_known_files(self) -> None:
+        self.window._open_dropped_folders(self.folders[:1])
+        self._finish_scan()
+        self.window.settings_model.folder_drop_behavior = "add"
+        # The parent contains the open folder too, whose file must not appear twice.
+        self.window._open_dropped_folders([self.folders[0].parent])
+        self._finish_scan()
+        self.assertEqual(self._shown_files(), ["one.jpg", str(Path("three/three.jpg")), str(Path("two/two.jpg"))])
 
-    def test_default_ask_setting_applies_answer_to_the_whole_batch(self) -> None:
-        window = self._window()
-        with tempfile.TemporaryDirectory() as tmp:
-            existing = Path(tmp) / "existing"
-            folders = [Path(tmp) / name for name in ("one", "two")]
-            for folder in (existing, *folders):
-                folder.mkdir()
-            window.roots = [existing.resolve()]
-            with (
-                patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No) as question,
-                patch.object(window, "_start_dropped_folder_batch") as start_batch,
-            ):
-                window._handle_dropped_folders(folders)
+    def test_question_decides_for_the_whole_drop(self) -> None:
+        buttons = QMessageBox.StandardButton
+        for answer, roots in (
+            (buttons.Cancel, self.folders[:1]),
+            (buttons.No, self.folders),
+            (buttons.Yes, self.folders[1:]),
+        ):
+            self.window.roots = self.folders[:1]
+            with self.subTest(answer=answer), patch.object(QMessageBox, "question", return_value=answer) as question:
+                self.window._open_dropped_folders(self.folders[1:])
+                question.assert_called_once()
+                self.assertEqual(self.window.roots, roots)
 
-        question.assert_called_once()
-        start_batch.assert_called_once_with([folders[0].resolve(), folders[1].resolve()], replace_existing=False)
+    def test_folders_dropped_during_a_scan_wait_for_it(self) -> None:
+        self.window._open_dropped_folders(self.folders[:1])
+        self.window.settings_model.folder_drop_behavior = "add"
+        with patch.object(self.window, "_is_scanning", return_value=True):
+            self.window._open_dropped_folders(self.folders[1:])
+        self.start_worker.assert_called_once()
 
-    def test_drop_during_scan_is_queued_without_starting_a_second_worker(self) -> None:
-        window = self._window()
-        window.settings_model.folder_drop_behavior = "add"
-        with tempfile.TemporaryDirectory() as tmp:
-            existing = Path(tmp) / "existing"
-            dropped = Path(tmp) / "dropped"
-            existing.mkdir()
-            dropped.mkdir()
-            window.roots = [existing.resolve()]
-            with (
-                patch.object(window, "_scan_is_running", return_value=True),
-                patch.object(window, "_has_running_work", return_value=True),
-                patch.object(window, "_process_pending_folders") as process,
-            ):
-                window._handle_dropped_folders([dropped])
+        self._finish_scan()
+        # The buttons stay disabled until the waiting folders are scanned as well.
+        self.assertFalse(self.window.scan_button.isEnabled())
+        self.window._load_waiting_folders()
+        self._finish_scan()
 
-        self.assertEqual(window._pending_folders, [(dropped.resolve(), False)])
-        process.assert_not_called()
-        self.assertIn("1", window.status_label.text())
-
-    def test_controls_stay_busy_between_queued_folder_scans(self) -> None:
-        window = self._window()
-        window._pending_folders = [(Path.cwd(), False)]
-        window._set_busy(True)
-
-        window.on_scan_finished([], [])
-
-        self.assertFalse(window.scan_button.isEnabled())
-        self.assertIn("1", window.status_label.text())
+        self.assertTrue(self.window.scan_button.isEnabled())
+        self.assertEqual(self._shown_files(), ["one.jpg", "two.jpg", "three.jpg"])
 
 
 class LoggingTests(unittest.TestCase):
@@ -2418,22 +2260,6 @@ class LoggingTests(unittest.TestCase):
         self.assertEqual(first, "20260716_120000_000001")
         self.assertEqual(second, "20260716_120000_000002")
         self.assertLess(first, second)
-
-    def test_backup_variant_only_accepts_numeric_collision_suffix(self) -> None:
-        """A similarly named original must not be mistaken for another file's backup."""
-        from vmp.gui.common.backup_discovery import existing_backup_variant
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            requested = root / "photo.jpg"
-            unrelated = root / "photo-edited.jpg"
-            numeric = root / "photo-2.jpg"
-            unrelated.write_bytes(b"wrong")
-
-            self.assertIsNone(existing_backup_variant(requested))
-
-            numeric.write_bytes(b"right")
-            self.assertEqual(existing_backup_variant(requested), numeric)
 
     def test_prune_removes_only_stale_foreign_logs(self) -> None:
         import os

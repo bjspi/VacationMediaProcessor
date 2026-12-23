@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vacation-media-processor"
-version = "0.2.1"
+version = "0.3.0"
 description = "PyQt6 desktop app for vacation photo/video conversion, metadata cleanup, and timestamp-based renaming."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -34,7 +34,7 @@ vmp = "vmp.main:main"
 include = ["vmp*"]
 
 [tool.setuptools.package-data]
-vmp = ["assets/*.svg", "assets/*.png", "assets/i18n/*.json"]
+vmp = ["assets/*.svg", "assets/*.png", "assets/i18n/*.json", "assets/maps/*.html", "assets/maps/*.js", "assets/styles/*.qss"]
 
 [tool.ruff]
 target-version = "py311"

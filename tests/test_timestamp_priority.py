@@ -4,16 +4,25 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from vmp.core.models import AppSettings, MediaItem, MediaKind, RawMetadata
+from vmp.core.models import AppSettings, MediaItem, MediaKind, PlanStatus, RawMetadata
 from vmp.metadata import analyze_item
+
+_CLIP_WITHOUT_ZONE = {
+    "QuickTime:CreateDate": "2025:01:16 09:06:16",
+    "Track1:MediaCreateDate": "2025:01:16 09:06:16",
+    "QuickTime:ModifyDate": "2025:01:16 09:06:34",
+    "Track1:TrackModifyDate": "2025:01:16 09:06:34",
+    "Track1:MediaModifyDate": "2025:01:16 09:06:34",
+}
+
+
+def _analyze(tags, name="photo.jpg", kind=MediaKind.IMAGE):
+    root = Path.cwd()
+    item = MediaItem(root / name, root, kind)
+    return analyze_item(item, RawMetadata(str(item.path), tags), AppSettings().metadata)
 
 
 class CapturePriorityTests(unittest.TestCase):
-    def _analyze(self, tags, name="photo.jpg", kind=MediaKind.IMAGE):
-        root = Path.cwd()
-        item = MediaItem(root / name, root, kind)
-        return analyze_item(item, RawMetadata(str(item.path), tags), AppSettings().metadata)
-
     def test_original_date_beats_create_date_in_both_exif_group_formats(self) -> None:
         for group in ("EXIF", "ExifIFD"):
             for original, created in (
@@ -21,7 +30,7 @@ class CapturePriorityTests(unittest.TestCase):
                 ("2024-07-12T12:00:00", "2024-07-14T12:00:00"),
             ):
                 with self.subTest(group=group, original=original):
-                    result = self._analyze(
+                    result = _analyze(
                         {
                             f"{group}:DateTimeOriginal": original,
                             f"{group}:CreateDate": created,
@@ -34,12 +43,12 @@ class CapturePriorityTests(unittest.TestCase):
     def test_real_video_capture_without_offset_beats_filename(self) -> None:
         for key in ("UserData:DateTimeOriginal", "Keys:CreationDate"):
             with self.subTest(key=key):
-                result = self._analyze({key: "2024:07:12 10:15:16"}, "20240713_141516.mp4", MediaKind.VIDEO)
+                result = _analyze({key: "2024:07:12 10:15:16"}, "20240713_141516.mp4", MediaKind.VIDEO)
                 self.assertEqual(result.resolved.local_dt, datetime(2024, 7, 12, 10, 15, 16))
                 self.assertIn(key, result.resolved.local_sources)
 
     def test_subsecond_original_beats_subsecond_create_date(self) -> None:
-        result = self._analyze(
+        result = _analyze(
             {
                 "Composite:SubSecDateTimeOriginal": "2024:07:12 12:00:00.450+02:00",
                 "Composite:SubSecCreateDate": "2024:07:14 12:00:00.900+02:00",
@@ -48,7 +57,7 @@ class CapturePriorityTests(unittest.TestCase):
         self.assertEqual(result.resolved.local_dt, datetime(2024, 7, 12, 12, 0, 0, 450000))
 
     def test_cross_value_inference_cannot_shift_capture_within_sanity_tolerance(self) -> None:
-        result = self._analyze(
+        result = _analyze(
             {
                 "ExifIFD:DateTimeOriginal": "2024:07:12 12:00:00",
                 "ExifIFD:CreateDate": "2024:07:12 12:02:00+02:00",
@@ -57,7 +66,7 @@ class CapturePriorityTests(unittest.TestCase):
         self.assertEqual(result.resolved.local_dt, datetime(2024, 7, 12, 12))
 
     def test_spread_inference_cannot_replace_a_real_capture_time(self) -> None:
-        result = self._analyze(
+        result = _analyze(
             {
                 "ExifIFD:DateTimeOriginal": "2024:07:12 12:00:00",
                 "QuickTime:CreateDate": "2024:07:12 12:00:00",
@@ -68,7 +77,7 @@ class CapturePriorityTests(unittest.TestCase):
         self.assertEqual(result.resolved.offset, timedelta(0))
 
     def test_merged_date_sources_keep_original_priority(self) -> None:
-        result = self._analyze(
+        result = _analyze(
             {
                 "ExifIFD:CreateDate": "2024:07:12 12:00:00",
                 "ExifIFD:DateTimeOriginal": "2024:07:12 12:00:00",
@@ -76,3 +85,40 @@ class CapturePriorityTests(unittest.TestCase):
             }
         )
         self.assertEqual(result.resolved.local_dt, datetime(2024, 7, 12, 12))
+
+
+class RealDeviceTagTests(unittest.TestCase):
+    """Tag combinations as phones, action cameras and messengers really write them."""
+
+    def test_clip_edited_on_the_phone_keeps_its_stated_zone(self) -> None:
+        exported_later = {
+            "QuickTime:CreateDate": "2026:05:02 10:40:10",
+            "Track1:MediaCreateDate": "2026:05:02 10:40:10",
+        }
+        resolved = _analyze(
+            {**exported_later, "Keys:CreationDate": "2026:05:02 12:26:27+02:00"}, "a.mov", MediaKind.VIDEO
+        ).resolved
+        self.assertEqual(resolved.local_dt, datetime(2026, 5, 2, 12, 26, 27))
+        self.assertEqual(resolved.offset, timedelta(hours=2))
+        self.assertEqual(resolved.utc_dt, datetime(2026, 5, 2, 10, 26, 27))
+
+    def test_file_date_supplies_the_zone_of_a_clip_without_one(self) -> None:
+        file_date = {"System:FileModifyDate": "2025:01:16 17:06:16+01:00"}
+        resolved = _analyze({**_CLIP_WITHOUT_ZONE, **file_date}, "a.mp4", MediaKind.VIDEO).resolved
+        self.assertEqual(resolved.local_dt, datetime(2025, 1, 16, 17, 6, 16))
+        self.assertEqual(resolved.offset, timedelta(hours=8))
+
+    def test_file_date_of_the_same_instant_proves_no_zone(self) -> None:
+        file_date = {"System:FileModifyDate": "2025:01:16 10:06:16+01:00"}
+        result = _analyze({**_CLIP_WITHOUT_ZONE, **file_date}, "a.mp4", MediaKind.VIDEO)
+        self.assertEqual(result.resolved.local_dt, datetime(2025, 1, 16, 9, 6, 16))
+        self.assertIsNone(result.resolved.offset)
+        self.assertEqual(result.status, PlanStatus.WARN)
+
+    def test_gps_placeholder_without_fix_is_no_conflict(self) -> None:
+        tags = {
+            "Composite:SubSecDateTimeOriginal": "2026:05:05 21:53:16.630+02:00",
+            "GPS:GPSDateStamp": "1970:01:01",
+            "GPS:GPSTimeStamp": "00:00:00",
+        }
+        self.assertEqual(_analyze(tags).warnings, [])

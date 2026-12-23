@@ -6,11 +6,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import ExifTags, Image
 
+from vmp.core.discovery import discover_media
 from vmp.core.models import ActionKind, AppSettings, PlanStatus
 from vmp.core.processes import run_process
-from vmp.pipeline import apply_plans, scan_and_plan
+from vmp.pipeline import apply_plans, scan_files
+from vmp.tools import maintain_jpeg
 
 
 @unittest.skipUnless(
@@ -42,7 +44,7 @@ class MediaToolRoundtripTests(unittest.TestCase):
             )
             original = source.read_bytes()
             settings = AppSettings(skip_backup=True)
-            _, plans = scan_and_plan(root, settings)
+            plans = scan_files(discover_media(root), settings)
             target = plans[0].final_path
 
             def shortened_transcode(src, dst, *args, **kwargs):
@@ -65,7 +67,7 @@ class MediaToolRoundtripTests(unittest.TestCase):
                     ]
                 )
 
-            with patch("vmp.pipeline.apply.transcode_video", side_effect=shortened_transcode):
+            with patch("vmp.pipeline.encode.transcode_video", side_effect=shortened_transcode):
                 report = apply_plans(root, plans, settings)
             self.assertEqual(report.changed, 0)
             self.assertEqual(len(report.errors), 1)
@@ -107,14 +109,71 @@ class MediaToolRoundtripTests(unittest.TestCase):
             )
             settings = AppSettings()
             settings.images.parallel_workers = 1
-            _, plans = scan_and_plan(root, settings)
+            plans = scan_files(discover_media(root), settings)
             report = apply_plans(root, plans, settings)
             self.assertEqual(report.errors, [])
             self.assertEqual(report.changed, 2)
-            results, plans = scan_and_plan(root, settings)
-            self.assertEqual(len(results), 2)
-            for result, plan in zip(results, plans, strict=True):
+            plans = scan_files(discover_media(root), settings)
+            self.assertEqual(len(plans), 2)
+            for plan in plans:
+                result = plan.analysis
                 self.assertEqual(result.status, PlanStatus.DONE, result.metadata.tags)
                 self.assertFalse(
                     {a.kind for a in plan.actions} & {ActionKind.IMAGE_CONVERT, ActionKind.VIDEO_TRANSCODE}
                 )
+
+    def test_lossless_rotation_keeps_what_follows_the_picture(self) -> None:
+        """Samsung stores its time stamp and depth map after the end of the JPEG."""
+        with tempfile.TemporaryDirectory() as tmp:
+            source, target = Path(tmp) / "photo.jpg", Path(tmp) / "work" / "photo.jpg"
+            exif = Image.Exif()
+            exif[ExifTags.Base.Orientation] = 6
+            Image.effect_mandelbrot((160, 96), (-2, -1, 1, 1), 20).save(source, "JPEG", exif=exif)
+            trailer = b"made-up trailer"
+            source.write_bytes(source.read_bytes() + trailer)
+
+            self.assertTrue(maintain_jpeg(source, target, AppSettings()))
+
+            with Image.open(target) as rotated:
+                self.assertEqual(rotated.size, (96, 160))
+                self.assertEqual(rotated.getexif().get(ExifTags.Base.Orientation, 1), 1)
+            self.assertTrue(target.read_bytes().endswith(trailer))
+
+    def test_picture_with_an_index_of_further_pictures_is_not_rotated(self) -> None:
+        """The index names file positions, which a rotated main picture would shift."""
+        with tempfile.TemporaryDirectory() as tmp:
+            source, target = Path(tmp) / "photo.jpg", Path(tmp) / "work" / "photo.jpg"
+            exif = Image.Exif()
+            exif[ExifTags.Base.Orientation] = 6
+            picture = Image.effect_mandelbrot((160, 96), (-2, -1, 1, 1), 20)
+            second = Image.new("L", (80, 48), 200)
+            picture.save(source, "MPO", save_all=True, append_images=[second], exif=exif)
+
+            self.assertFalse(maintain_jpeg(source, target, AppSettings()))
+
+            with Image.open(target) as kept:
+                self.assertEqual(kept.getexif().get(ExifTags.Base.Orientation), 6)
+                kept.seek(1)
+                self.assertEqual(kept.size, second.size)
+
+    def test_converted_picture_does_not_announce_a_missing_gain_map(self) -> None:
+        """Phones describe the HDR gain map behind the picture, which a new encode does not have."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "photo.jpg"
+            Image.new("RGB", (96, 64), "teal").save(source)
+            tags = [
+                "-EXIF:DateTimeOriginal=2025:09:07 19:42:55",
+                "-XMP-hdrgm:Version=1.0",
+                "-XMP-GCamera:MotionPhoto=1",
+            ]
+            run_process(["exiftool", "-overwrite_original", *tags, str(source)])
+            settings = AppSettings(skip_backup=True)
+
+            report = apply_plans(root, scan_files(discover_media(root), settings), settings)
+
+            self.assertEqual((report.changed, report.errors), (1, []))
+            stored = run_process(["exiftool", "-s", "-XMP:all", str(root / "20250907_194255.jpg")]).stdout
+            self.assertNotIn("MotionPhoto", stored)
+            self.assertNotIn("hdrgm", stored)
+            self.assertNotRegex(stored, r"(?m)^Version ")

@@ -9,7 +9,7 @@ from PIL import Image
 
 from vmp.core.models import AppSettings, MediaItem, MediaKind, RawMetadata
 from vmp.metadata import analyze_item
-from vmp.pipeline.apply import _apply_one_plan
+from vmp.pipeline.apply_item import ApplyRun, apply_one_plan
 from vmp.planner import build_plans
 
 
@@ -35,13 +35,13 @@ class MetadataWorkingCopyTests(unittest.TestCase):
                 original = source.read_bytes()
                 written_paths = []
 
-                def fail_after_write(analysis, path, run_settings, written_paths=written_paths):
+                def fail_after_write(analysis, path, run_settings, *, copy_from, written_paths=written_paths):
                     written_paths.append(path)
                     path.write_bytes(b"partial metadata rewrite")
                     raise RuntimeError("Metadata writer interrupted")
 
-                with patch("vmp.pipeline.apply.write_metadata", side_effect=fail_after_write):
-                    outcome = _apply_one_plan(plan, settings, "test", None, 1, 1)
+                with patch("vmp.pipeline.apply_item.write_metadata", side_effect=fail_after_write):
+                    outcome = apply_one_plan(plan, ApplyRun("test", settings))
                 self.assertEqual(len(written_paths), 1)
                 self.assertNotEqual(written_paths[0], source)
                 self.assertFalse(outcome.changed)
@@ -59,14 +59,13 @@ class MetadataWorkingCopyTests(unittest.TestCase):
             original = source.read_bytes()
             cancelled = False
 
-            def write_and_cancel(analysis, path, run_settings):
+            def write_and_cancel(analysis, path, run_settings, *, copy_from):
                 nonlocal cancelled
                 path.write_bytes(b"discarded working copy")
                 cancelled = True
 
-            with patch("vmp.pipeline.apply.write_metadata", side_effect=write_and_cancel):
-                outcome = _apply_one_plan(plan, settings, "test", None, 1, 1, cancel_callback=lambda: cancelled)
-            self.assertTrue(outcome.skipped)
+            with patch("vmp.pipeline.apply_item.write_metadata", side_effect=write_and_cancel):
+                outcome = apply_one_plan(plan, ApplyRun("test", settings, lambda: cancelled))
             self.assertFalse(outcome.changed)
             self.assertEqual(source.read_bytes(), original)
 
@@ -78,11 +77,11 @@ class MetadataWorkingCopyTests(unittest.TestCase):
                 source = plan.analysis.item.path
                 expected = source.read_bytes() + b"test metadata"
 
-                def write(analysis, path, run_settings, expected=expected):
+                def write(analysis, path, run_settings, *, copy_from, expected=expected):
                     path.write_bytes(expected)
 
-                with patch("vmp.pipeline.apply.write_metadata", side_effect=write):
-                    outcome = _apply_one_plan(plan, settings, "test", None, 1, 1)
+                with patch("vmp.pipeline.apply_item.write_metadata", side_effect=write):
+                    outcome = apply_one_plan(plan, ApplyRun("test", settings))
                 self.assertTrue(outcome.changed, outcome.errors)
                 self.assertEqual(plan.final_path.read_bytes(), expected)
                 if not same_name:

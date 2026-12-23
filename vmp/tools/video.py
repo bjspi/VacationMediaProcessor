@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
+import subprocess
+import threading
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from math import isfinite
 from pathlib import Path
 from threading import Lock
@@ -20,6 +23,9 @@ from ..core.processes import (
 )
 
 LOGGER = get_logger(__name__)
+
+# (seconds encoded so far, total seconds, speed such as "1.8x")
+TranscodeProgress = Callable[[float, float, str], None]
 
 
 # Per-file FFprobe cache. A single video is probed several times across a run
@@ -43,7 +49,7 @@ def _probe_cache_key(path: Path) -> tuple[str, int, int] | None:
         stat = path.stat()
     except OSError:
         return None
-    return (str(path.resolve()), stat.st_mtime_ns, stat.st_size)
+    return (str(path), stat.st_mtime_ns, stat.st_size)
 
 
 # Audio codecs that play back reliably inside an MP4 container, so a stream copy
@@ -52,25 +58,61 @@ def _probe_cache_key(path: Path) -> tuple[str, int, int] | None:
 # re-encoded instead of copied.
 MP4_COPY_SAFE_AUDIO_CODECS: frozenset[str] = frozenset({"aac", "ac3", "eac3", "mp3", "alac"})
 
+_TRANSCODED_STREAM_TYPES: frozenset[str] = frozenset({"video", "audio", "subtitle"})
 
-def _audio_transcode_args(source: Path, settings: AppSettings) -> list[str]:
+_PIXEL_FORMAT_8_BIT = "yuv420p"
+_PIXEL_FORMAT_10_BIT = "yuv420p10le"
+_HIGH_BIT_DEPTH_SUFFIXES = ("10le", "12le")
+
+_PROGRESS_TIME_RE = re.compile(r"out_time_us=(\d+)")
+_PROGRESS_SPEED_RE = re.compile(r"speed=\s*([\d.]+x)")
+
+# Keep only recent diagnostics, even for hours of FFmpeg status output.
+_STDERR_TAIL_LINES = 100
+_STDERR_TAIL_CHARS = 4000
+
+
+def is_cover_art(stream: dict) -> bool:
+    """Return True for an embedded still image, as DJI drones store next to the video."""
+    disposition = stream.get("disposition")
+    return isinstance(disposition, dict) and bool(disposition.get("attached_pic"))
+
+
+def transcodable_streams(probe: dict[str, object]) -> list[dict]:
+    """Return the video, audio and subtitle streams a transcode carries over.
+
+    Leaves out cover art and audio that FFmpeg has no decoder for (reported without a
+    codec name), such as the extra spatial-audio track of recent iPhones. Both would
+    abort the encode; the regular video and audio tracks are always kept.
+    """
+    streams = probe.get("streams")
+    if not isinstance(streams, list):
+        return []
+    return [
+        stream
+        for stream in streams
+        if isinstance(stream, dict)
+        and stream.get("codec_type") in _TRANSCODED_STREAM_TYPES
+        and not is_cover_art(stream)
+        and (stream["codec_type"] != "audio" or stream.get("codec_name"))
+    ]
+
+
+def _audio_transcode_args(streams: list[dict], settings: AppSettings) -> list[str]:
     """Copy compatible tracks and encode only incompatible tracks as AAC."""
     bitrate = settings.videos.audio_bitrate
     if settings.videos.audio_codec != "copy":
         return ["-c:a", settings.videos.audio_codec, "-b:a", bitrate]
-    streams = probe_video(source, settings).get("streams")
-    if not isinstance(streams, list) or not all(isinstance(s, dict) for s in streams):
-        raise ExternalToolError(f"FFprobe returned no usable stream list for {source}")
-    codecs = [str(s.get("codec_name", "")).lower() for s in streams if s.get("codec_type") == "audio"]
+    codecs = [str(stream["codec_name"]).lower() for stream in streams if stream["codec_type"] == "audio"]
     if all(codec in MP4_COPY_SAFE_AUDIO_CODECS for codec in codecs):
         return ["-c:a", "copy"]
-    args = []
+    args: list[str] = []
     for index, codec in enumerate(codecs):
         track = f"a:{index}" if len(codecs) > 1 else "a"
         if codec in MP4_COPY_SAFE_AUDIO_CODECS:
             args.extend([f"-c:{track}", "copy"])
         else:
-            LOGGER.info("Encoding %s track %s as AAC: %s", codec, index, source)
+            LOGGER.info("Encoding %s track %s as AAC", codec, index)
             args.extend([f"-c:{track}", "aac", f"-b:{track}", bitrate])
     return args
 
@@ -120,101 +162,69 @@ def probe_video(path: Path, settings: AppSettings) -> dict[str, object]:
     return payload
 
 
+def _pixel_format(streams: list[dict]) -> str:
+    """Keep 10-bit (HDR) footage at 10 bit; everything else becomes plain 8-bit 4:2:0.
+
+    An explicit format is always needed because x265 rejects sources with alpha.
+    """
+    high_bit_depth = any(
+        str(stream.get("pix_fmt", "")).endswith(_HIGH_BIT_DEPTH_SUFFIXES)
+        for stream in streams
+        if stream["codec_type"] == "video"
+    )
+    return _PIXEL_FORMAT_10_BIT if high_bit_depth else _PIXEL_FORMAT_8_BIT
+
+
+def _video_filter_graph(streams: list[dict], max_dimensions: tuple[int, int] | None, max_fps: int | None) -> str:
+    """Combine scaling, frame-rate cap and pixel format so one encode does it all."""
+    filters: list[str] = []
+    if max_dimensions is not None:
+        # FFmpeg auto-rotates phone video before filtering. Use the actual
+        # displayed orientation, even when the stream dimensions are landscape.
+        long_edge, short_edge = sorted(max_dimensions, reverse=True)
+        filters.append(
+            f"scale='min(iw,if(gte(iw,ih),{long_edge},{short_edge}))':"
+            f"'min(ih,if(gte(iw,ih),{short_edge},{long_edge}))':"
+            "force_original_aspect_ratio=decrease:force_divisible_by=2",
+        )
+    if max_fps is not None:
+        filters.append(f"fps={max_fps}")
+    filters.append(f"format={_pixel_format(streams)}")
+    return ",".join(filters)
+
+
 def transcode_video(
     source: Path,
     target: Path,
     crf: int,
     settings: AppSettings,
     max_dimensions: tuple[int, int] | None = None,
-    progress_fn: Callable[[float, float, str], None] | None = None,
+    progress_fn: TranscodeProgress | None = None,
     max_fps: int | None = None,
 ) -> None:
-    """Transcode a video to HEVC/x265 MP4.
-
-    ``max_dimensions`` and ``max_fps`` are combined in the same FFmpeg video
-    filter graph, so scaling and frame-rate reduction require no extra encode.
-    When ``progress_fn`` is provided, it is called with
-    ``(current_seconds, total_seconds, speed_text)`` as FFmpeg reports progress,
-    enabling the GUI to show per-file progress and ETA.
-    """
-    import re
-    import subprocess
-
+    """Transcode a video to HEVC/x265 MP4, reporting progress when a callback is given."""
+    streams = transcodable_streams(probe_video(source, settings))
+    if not any(stream["codec_type"] == "video" for stream in streams):
+        raise ExternalToolError(f"FFprobe found no video stream in {source}")
     target.parent.mkdir(parents=True, exist_ok=True)
-    LOGGER.info(
-        "Transcoding video source=%s target=%s encoder=%s preset=%s crf=%s",
-        source,
-        target,
-        settings.videos.encoder,
-        settings.videos.preset,
-        crf,
-    )
-    total_duration = video_duration(source, settings) if progress_fn else 0.0
-    args = [
-        settings.tools.ffmpeg,
-        "-hide_banner",
-        "-nostdin",
-        "-y",
-        "-i",
-        str(source),
-        "-map",
-        "0",
-        "-map",
-        "-0:d",
-        "-ignore_unknown",
-        "-c:v",
-        settings.videos.encoder,
-        "-preset",
-        settings.videos.preset,
-        "-crf",
-        str(crf),
-        "-tag:v",
-        "hvc1",
-    ]
-    args.extend(_audio_transcode_args(source, settings))
-    args.extend(
-        [
-            "-c:s",
-            "copy",
-            "-map_metadata",
-            "0",
-            "-movflags",
-            "use_metadata_tags+faststart",
-        ]
-    )
-    video_filters: list[str] = []
-    if max_dimensions is not None:
-        # FFmpeg auto-rotates phone video before filtering. Use the actual
-        # displayed orientation, even when the stream dimensions are landscape.
-        long_edge, short_edge = sorted(max_dimensions, reverse=True)
-        video_filters.append(
-            f"scale='min(iw,if(gte(iw,ih),{long_edge},{short_edge}))':"
-            f"'min(ih,if(gte(iw,ih),{short_edge},{long_edge}))':"
-            "force_original_aspect_ratio=decrease:force_divisible_by=2",
-        )
-    if max_fps is not None:
-        video_filters.append(f"fps={max_fps}")
-    video_filters.append("format=yuv420p")
-    args.extend(["-vf", ",".join(video_filters)])
-    if progress_fn is not None:
-        args.extend(["-progress", "pipe:1"])
-    args.append(str(target))
-    LOGGER.info("FFmpeg command: %s", subprocess.list2cmdline(args))
+    args = [settings.tools.ffmpeg, "-hide_banner", "-nostdin", "-y", "-i", str(source)]
+    for stream in streams:
+        args.extend(["-map", f"0:{stream['index']}"])
+    args.extend(["-c:v", settings.videos.encoder, "-preset", settings.videos.preset, "-crf", str(crf)])
+    args.extend(["-tag:v", "hvc1"])
+    args.extend(_audio_transcode_args(streams, settings))
+    args.extend(["-c:s", "copy", "-map_metadata", "0", "-movflags", "use_metadata_tags+faststart"])
+    args.extend(["-vf", _video_filter_graph(streams, max_dimensions, max_fps)])
     if progress_fn is None:
-        run_process(args)
+        run_process([*args, str(target)])
         return
-    time_re = re.compile(r"out_time_us=(\d+)")
-    speed_re = re.compile(r"speed=\s*([\d.]+x)")
+    _run_with_progress([*args, "-progress", "pipe:1", str(target)], video_duration(source, settings), progress_fn)
 
-    import threading
 
-    # Retain only recent diagnostics, even for hours of FFmpeg status output.
-    stderr_chunks: deque[str] = deque(maxlen=100)
-
-    def _drain_stderr() -> None:
-        assert proc.stderr is not None
-        stderr_chunks.extend(proc.stderr)
-
+def _run_with_progress(args: list[str], total_seconds: float, progress_fn: TranscodeProgress) -> None:
+    """Run FFmpeg and translate its ``-progress`` output into callbacks."""
+    command = subprocess.list2cmdline(args)
+    LOGGER.info("FFmpeg command: %s", command)
     try:
         proc = subprocess.Popen(
             args,
@@ -226,27 +236,16 @@ def transcode_video(
             creationflags=NO_WINDOW_CREATIONFLAGS,
         )
     except OSError:
-        LOGGER.exception("External process could not be started: %s", " ".join(args))
+        LOGGER.exception("External process could not be started: %s", command)
         raise
     register_process(proc)
-    assert proc.stdout is not None
-    stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+    assert proc.stdout is not None and proc.stderr is not None
+    # A full stderr pipe would block FFmpeg, so drain it next to the progress output.
+    stderr_lines: deque[str] = deque(maxlen=_STDERR_TAIL_LINES)
+    stderr_thread = threading.Thread(target=stderr_lines.extend, args=(proc.stderr,), daemon=True)
     stderr_thread.start()
-    current_sec = 0.0
-    speed_text = ""
     try:
-        for line in proc.stdout:
-            line = line.strip()
-            m = time_re.match(line)
-            if m:
-                current_sec = int(m.group(1)) / 1_000_000.0
-            ms = speed_re.match(line)
-            if ms:
-                speed_text = ms.group(1)
-            if line == "progress=end":
-                progress_fn(total_duration or current_sec, total_duration, speed_text)
-            elif line == "progress=continue":
-                progress_fn(current_sec, total_duration, speed_text)
+        _report_progress(proc.stdout, total_seconds, progress_fn)
         proc.wait()
     finally:
         # If the progress callback or the pipe read raised, ffmpeg would keep
@@ -256,11 +255,25 @@ def transcode_video(
             proc.wait()
         unregister_process(proc)
     stderr_thread.join(timeout=5.0)
-    stderr_tail = "".join(stderr_chunks).strip()[-4000:]
+    stderr_tail = "".join(stderr_lines).strip()[-_STDERR_TAIL_CHARS:]
     LOGGER.info("External process finished with return code %s", proc.returncode)
     if stderr_tail:
         LOGGER.info("External process stderr: %s", stderr_tail)
     if proc.returncode != 0:
-        command = " ".join(args)
         LOGGER.error("External process failed (%s): %s", proc.returncode, command)
         raise ExternalToolError(f"Command failed ({proc.returncode}): {command}\n{stderr_tail}")
+
+
+def _report_progress(lines: Iterable[str], total_seconds: float, progress_fn: TranscodeProgress) -> None:
+    """Call ``progress_fn`` once per ``progress=`` block of FFmpeg's key=value output."""
+    current_seconds = 0.0
+    speed = ""
+    for line in map(str.strip, lines):
+        if match := _PROGRESS_TIME_RE.match(line):
+            current_seconds = int(match.group(1)) / 1_000_000
+        elif match := _PROGRESS_SPEED_RE.match(line):
+            speed = match.group(1)
+        elif line == "progress=end":
+            progress_fn(total_seconds or current_seconds, total_seconds, speed)
+        elif line == "progress=continue":
+            progress_fn(current_seconds, total_seconds, speed)

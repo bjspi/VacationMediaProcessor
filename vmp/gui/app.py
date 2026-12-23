@@ -1,0 +1,51 @@
+"""Creates the Qt application and shows the main window."""
+
+from __future__ import annotations
+
+import sys
+from types import TracebackType
+
+from PyQt6.QtCore import QLocale, Qt
+from PyQt6.QtGui import QIcon
+from PyQt6.QtWidgets import QApplication, QMessageBox
+
+from ..core.i18n import init_language, tr
+from ..core.logging_config import get_logger
+from ..core.settings import load_settings
+from .common.theme import FastTooltipStyle, app_icon_path
+from .main import MainWindow
+
+LOGGER = get_logger(__name__)
+
+
+def _report_unexpected_error(kind: type[BaseException], error: BaseException, trace: TracebackType | None) -> None:
+    """Log and show an error nobody handled; without this hook PyQt would end the app at once."""
+    LOGGER.critical("Unexpected error", exc_info=(kind, error, trace))
+    QMessageBox.critical(None, tr("Fehler"), f"{kind.__name__}: {error}")
+
+
+def run_app() -> int:
+    """Run the Qt application."""
+    # Required before the QApplication exists so the Trip Lasso QtWebEngine map
+    # renders (otherwise the embedded web view stays black).
+    QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
+    # QtWebEngine's Chromium needs argv[0]; an empty list crashes it with
+    # "the program name is not passed to QCoreApplication".
+    app = QApplication(sys.argv or ["vacation-media-processor"])
+    sys.excepthook = _report_unexpected_error
+    # Resolve the UI language before any window builds its (translated) strings.
+    init_language(load_settings().language, QLocale.system().name())
+    # Wrap the active style so tooltips appear a bit faster everywhere.
+    app.setStyle(FastTooltipStyle(app.style()))
+    app.setWindowIcon(QIcon(str(app_icon_path())))
+    window = MainWindow()
+
+    def keep(replacement: MainWindow) -> None:
+        """Hold on to the window that took over after a language switch."""
+        nonlocal window
+        window = replacement
+        window.replaced.connect(keep)
+
+    window.replaced.connect(keep)
+    window.show()
+    return app.exec()

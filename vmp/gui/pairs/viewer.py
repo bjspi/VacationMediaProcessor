@@ -1,180 +1,112 @@
-"""Side-by-side full-image viewer for one IMG_/IMG_E pair."""
+"""Shows both images of a pair side by side in full size."""
 
 from __future__ import annotations
 
-import logging
 import threading
 from pathlib import Path
 
-from PyQt6.QtCore import QByteArray, QObject, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QImage, QPainter, QPixmap
-from PyQt6.QtWidgets import (
-    QDialog,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6.QtCore import QObject, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QImage, QResizeEvent
+from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QLayout, QPushButton, QVBoxLayout, QWidget
 
 from ...core.i18n import tr
 from ...pair_cleanup import PairCandidate
-from ..common.file_transfer import open_in_default_app
-from ..common.thumbnails import decode_thumb
-from .row import PairRow
+from ..common.dialog_geometry import add_window_buttons, restore_geometry
+from ..common.image_decoding import decode_image
+from ..common.tool_launcher import open_in_default_app
+from .comparison import comparison_box, draw_bigger, draw_smaller
 
-LOGGER = logging.getLogger("vmp.gui.pairs.viewer")
+_DECODE_SIZE = 2000
+_MIN_VIEW_SIZE = QSize(200, 200)
+_VIEW_MARGIN = QSize(8, 8)
 
 
-class _ViewerImageRelay(QObject):
-    """Delivers the two decoded viewer images back to the GUI thread."""
+class _DecodedImages(QObject):
+    """Hands the decoded images to the GUI thread; may outlive the viewer."""
 
-    loaded = pyqtSignal(object, object)  # big QImage | None, small QImage | None
+    ready = pyqtSignal(object, object)  # bigger, smaller: QImage | None
 
 
 class PairViewer(QDialog):
-    """A side-by-side viewer showing both full images of a pair.
+    """Compares two versions of a photo; for different looks one of them can be chosen."""
 
-    Uses the same box logic as the overview thumbnails: the box aspect follows the
-    bigger (original) image so it fills edge-to-edge without black bars, while the
-    smaller crop is shown inside an equally sized box with black margins only where
-    content was cropped away.
-    """
+    keepOnlyRequested = pyqtSignal(object)  # Path
 
-    def __init__(
-        self,
-        parent: QWidget | None,
-        pair: PairCandidate,
-        ffmpeg: str | None,
-        geometry: str = "",
-        on_keep_only=None,
-    ) -> None:
+    def __init__(self, parent: QWidget, pair: PairCandidate, ffmpeg: str | None, geometry: str) -> None:
         super().__init__(parent)
         self.setWindowTitle(
             tr("Vergleich: {big} ↔ {small}").format(big=pair.bigger_path.name, small=pair.smaller_path.name)
         )
-        self.setWindowFlags(
-            self.windowFlags() | Qt.WindowType.WindowMinimizeButtonHint | Qt.WindowType.WindowMaximizeButtonHint
-        )
+        add_window_buttons(self)
         self.resize(1280, 760)
         self._pair = pair
-        self._on_keep_only = on_keep_only
+        self._bigger_image: QImage | None = None
+        self._smaller_image: QImage | None = None
+        self._bigger_view = _image_view()
+        self._smaller_view = _image_view()
+        layout = QHBoxLayout(self)
+        layout.addLayout(self._image_column(tr("Original"), pair.bigger_path, self._bigger_view), 1)
+        layout.addLayout(self._image_column(tr("Bearbeitet"), pair.smaller_path, self._smaller_view), 1)
+        restore_geometry(self, geometry)
 
-        layout = QVBoxLayout(self)
-        row = QHBoxLayout()
-        layout.addLayout(row, 1)
+        self._decoded = _DecodedImages()
+        self._decoded.ready.connect(self._show_images)
+        threading.Thread(target=_decode_pair, args=(pair, ffmpeg, self._decoded), daemon=True).start()
 
-        self._big_img: QImage | None = None
-        self._small_img: QImage | None = None
-        for label_text, path in ((tr("Original"), pair.bigger_path), (tr("Bearbeitet"), pair.smaller_path)):
-            col = QVBoxLayout()
-            head = QLabel(f"{label_text}: {path.name}")
-            head.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            view = QLabel(tr("lädt…"))
-            view.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            view.setMinimumSize(200, 200)
-            open_btn = QPushButton(tr("Im Standardprogramm öffnen"))
-            open_btn.clicked.connect(lambda _=False, p=path: open_in_default_app(p))
-            col.addWidget(head)
-            # "Keep only this" only makes sense for portrait/blur pairs (two
-            # genuinely different renders). For a crop the original always
-            # contains the crop, so deleting it is never offered here.
-            if not pair.is_crop:
-                keep_btn = QPushButton(tr("Nur dieses Bild behalten"))
-                keep_btn.setStyleSheet("font-weight:700;")
-                keep_btn.clicked.connect(lambda _=False, p=path: self._keep_only(p))
-                col.addWidget(keep_btn)
-            col.addWidget(view, 1)
-            col.addWidget(open_btn)
-            row.addLayout(col, 1)
-            if path == pair.bigger_path:
-                self._big_view = view
-            else:
-                self._small_view = view
-        if geometry:
-            try:
-                self.restoreGeometry(QByteArray.fromBase64(geometry.encode("ascii")))
-            except Exception:
-                LOGGER.debug("Could not restore pair viewer geometry", exc_info=True)
-        # Decode both full images off the GUI thread; two large HEICs would
-        # otherwise block the event loop for seconds behind the "lädt…" labels.
-        self._image_relay = _ViewerImageRelay()
-        self._image_relay.loaded.connect(self._on_images_loaded)
-        threading.Thread(
-            target=self._decode_worker,
-            args=(pair.bigger_path, pair.smaller_path, ffmpeg),
-            daemon=True,
-        ).start()
-
-    def _decode_worker(self, big_path: Path, small_path: Path, ffmpeg: str | None) -> None:
-        big = decode_thumb(big_path, "image", ffmpeg, 2000)
-        small = decode_thumb(small_path, "image", ffmpeg, 2000)
-        self._image_relay.loaded.emit(big, small)
-
-    def _on_images_loaded(self, big: object, small: object) -> None:
-        self._big_img = big if isinstance(big, QImage) and not big.isNull() else None
-        self._small_img = small if isinstance(small, QImage) and not small.isNull() else None
-        if self._big_img is None:
-            self._big_view.setText(tr("kein Bild"))
-        if self._small_img is None:
-            self._small_view.setText(tr("kein Bild"))
-        self._render()
-
-    def result_geometry(self) -> str:
-        """Return the current window geometry (size/pos/maximized) as base64."""
-        return bytes(self.saveGeometry().toBase64()).decode("ascii")
+    def _image_column(self, title: str, path: Path, view: QLabel) -> QLayout:
+        """Put the buttons for one file around its image."""
+        name_label = QLabel(f"{title}: {path.name}")
+        name_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        column = QVBoxLayout()
+        column.addWidget(name_label)
+        if not self._pair.is_crop:
+            keep_button = QPushButton(tr("Nur dieses Bild behalten"))
+            keep_button.clicked.connect(lambda: self._keep_only(path))
+            column.addWidget(keep_button)
+        open_button = QPushButton(tr("Im Standardprogramm öffnen"))
+        open_button.clicked.connect(lambda: open_in_default_app(self, path))
+        column.addWidget(view, 1)
+        column.addWidget(open_button)
+        return column
 
     def _keep_only(self, path: Path) -> None:
-        """Mark the pair to keep only ``path`` (delete the other) and close the viewer."""
-        if self._on_keep_only is not None:
-            self._on_keep_only(path)
+        """Report the chosen file and close."""
+        self.keepOnlyRequested.emit(path)
         self.accept()
 
-    def _meta_for(self, path: Path) -> tuple[int, int] | None:
-        for result in (self._pair.base, self._pair.edit):
-            if result.item.path == path and result.width and result.height:
-                return int(result.width), int(result.height)
-        return None
+    def _show_images(self, bigger: QImage | None, smaller: QImage | None) -> None:
+        """Show the decoded images."""
+        self._bigger_image, self._smaller_image = bigger, smaller
+        for view, image in ((self._bigger_view, bigger), (self._smaller_view, smaller)):
+            if image is None:
+                view.setText(tr("kein Bild"))
+        self._draw()
 
-    def _render(self) -> None:
-        big_img, small_img = self._big_img, self._small_img
-        if big_img is None:
-            return  # still loading, or failed — the label text reflects it
-        # Common box sized to the bigger image's aspect, fit into the space both
-        # panels can offer, so the two images line up and the original never bars.
-        avail_w = min(self._big_view.width(), self._small_view.width()) - 8
-        avail_h = min(self._big_view.height(), self._small_view.height()) - 8
-        if avail_w < 20 or avail_h < 20:
+    def _draw(self) -> None:
+        """Draw both images as large as the smaller of both views allows."""
+        if self._bigger_image is None:
             return
-        bw, bh = big_img.width(), big_img.height()
-        scale = min(avail_w / bw, avail_h / bh)
-        box_w, box_h = max(1, round(bw * scale)), max(1, round(bh * scale))
+        available = self._bigger_view.size().boundedTo(self._smaller_view.size()) - _VIEW_MARGIN
+        box = comparison_box(self._bigger_image.size(), available)
+        self._bigger_view.setPixmap(draw_bigger(self._bigger_image, box))
+        if self._smaller_image is not None:
+            self._smaller_view.setPixmap(draw_smaller(self._smaller_image, self._bigger_image, self._pair, box))
 
-        self._big_view.setPixmap(
-            QPixmap.fromImage(big_img).scaled(
-                box_w, box_h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
-            )
-        )
-
-        if small_img is None:
-            return
-        canvas = QPixmap(box_w, box_h)
-        canvas.fill(QColor(17, 17, 17))
-        big_disp = PairRow._display_dims(self._meta_for(self._pair.bigger_path), big_img)
-        small_disp = PairRow._display_dims(self._meta_for(self._pair.smaller_path), small_img)
-        if big_disp and small_disp and big_disp[0] and big_disp[1]:
-            target_w = max(1, min(box_w, round(box_w * small_disp[0] / big_disp[0])))
-            target_h = max(1, min(box_h, round(box_h * small_disp[1] / big_disp[1])))
-        else:
-            target_w, target_h = box_w, box_h
-        scaled = QPixmap.fromImage(small_img).scaled(
-            target_w, target_h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
-        )
-        painter = QPainter(canvas)
-        painter.drawPixmap((box_w - scaled.width()) // 2, (box_h - scaled.height()) // 2, scaled)
-        painter.end()
-        self._small_view.setPixmap(canvas)
-
-    def resizeEvent(self, event) -> None:  # type: ignore[override]
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        """Fit the images to the new size."""
         super().resizeEvent(event)
-        self._render()
+        self._draw()
+
+
+def _image_view() -> QLabel:
+    """Return an empty view."""
+    view = QLabel(tr("lädt…"))
+    view.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    view.setMinimumSize(_MIN_VIEW_SIZE)
+    return view
+
+
+def _decode_pair(pair: PairCandidate, ffmpeg: str | None, decoded: _DecodedImages) -> None:
+    """Decode both images, which takes seconds for large HEIC files (runs on its own thread)."""
+    bigger, smaller = (decode_image(path, ffmpeg, _DECODE_SIZE) for path in (pair.bigger_path, pair.smaller_path))
+    decoded.ready.emit(bigger, smaller)

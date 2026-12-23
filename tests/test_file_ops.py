@@ -11,7 +11,7 @@ from PIL import Image
 from vmp.core import file_ops
 from vmp.core.models import ApplyMode, AppSettings, MediaItem, MediaKind, RawMetadata
 from vmp.metadata import analyze_item
-from vmp.pipeline.apply import _apply_one_plan
+from vmp.pipeline.apply_item import ApplyRun, apply_one_plan
 from vmp.planner import build_plans
 
 
@@ -106,8 +106,8 @@ class NoReplaceTests(unittest.TestCase):
                 dst.write_bytes(b"unrelated")
                 file_ops.move_no_replace(src, dst)
 
-            with patch("vmp.pipeline.apply.move_no_replace", side_effect=race):
-                outcome = _apply_one_plan(plan, settings, "test", None, 1, 1)
+            with patch("vmp.pipeline.apply_item.move_no_replace", side_effect=race):
+                outcome = apply_one_plan(plan, ApplyRun("test", settings))
             self.assertFalse(outcome.changed)
             self.assertTrue(outcome.errors)
             self.assertEqual(source.read_bytes(), original)

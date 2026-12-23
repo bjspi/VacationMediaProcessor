@@ -2,30 +2,22 @@
 
 from __future__ import annotations
 
-from math import isfinite
-from pathlib import Path
-
 from ...core.i18n import tr
 from ...core.models import AnalysisResult, AppSettings, MediaKind, MediaPlan
-from ...planner import crf_for_video, video_bucket_label
 from ...reports import display_video_codec, resolution_class
+from ...timestamps.parsing import format_offset
+from ...video_rules import crf_for_video, video_bucket_label
+
+_BYTES_PER_KB = 1024
 
 
 def human_size(size: float) -> str:
     """Return a human-readable file size from bytes."""
     for unit in ("B", "KB", "MB", "GB", "TB"):
-        if size < 1024:
+        if size < _BYTES_PER_KB:
             return f"{size:.0f} {unit}"
-        size /= 1024
+        size /= _BYTES_PER_KB
     return f"{size:.1f} PB"
-
-
-def file_size_text(path: Path) -> str:
-    """Return a human-readable size for a file, or empty when unreadable."""
-    try:
-        return human_size(path.stat().st_size)
-    except OSError:
-        return ""
 
 
 def details_markdown(plan: MediaPlan, bucket: str) -> str:
@@ -46,7 +38,7 @@ def details_markdown(plan: MediaPlan, bucket: str) -> str:
     lines += [
         tr("**Aufnahme (Local):** {value}  ").format(value=fmt_dt(resolved.local_dt)),
         f"**UTC:** {fmt_dt(resolved.utc_dt)}  ",
-        f"**Offset:** {resolved.offset if resolved.offset is not None else '—'}  ",
+        f"**Offset:** {format_offset(resolved.offset) if resolved.offset is not None else '—'}  ",
         f"**Confidence:** {resolved.confidence.value}  ",
         tr("**Quelle:** {value}  ").format(value=resolved.source or "—"),
         tr("**Ziel:** {value}").format(value=plan.final_path.name if plan.final_path else "—"),
@@ -77,20 +69,13 @@ def codec_cell_text(result: AnalysisResult) -> str:
     are known, the available values are still shown.
     """
     codec = display_video_codec(result.codec)
-    res = ""
-    fps = ""
+    details: list[str] = []
     if result.item.kind == MediaKind.VIDEO:
-        res = resolution_class(result.width, result.height)
-        if result.fps is not None and result.fps > 0 and isfinite(result.fps):
-            fps = f"{int(result.fps + 0.5)} fps"
-    details = " · ".join(part for part in (res, fps) if part)
-    if codec and details:
-        return f"{codec} [{details}]"
-    if codec:
-        return codec
-    if details:
-        return f"[{details}]"
-    return ""
+        details.append(resolution_class(result.width, result.height))
+        if result.fps:
+            details.append(f"{round(result.fps)} fps")
+    known_details = " · ".join(filter(None, details))
+    return " ".join(filter(None, (codec, f"[{known_details}]" if known_details else "")))
 
 
 def video_bucket_label_text(result: AnalysisResult, settings: AppSettings) -> str:

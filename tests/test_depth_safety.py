@@ -15,7 +15,7 @@ from PIL import Image
 from vmp.core.models import AppSettings, MediaItem, MediaKind, RawMetadata
 from vmp.core.processes import run_process
 from vmp.metadata import analyze_item
-from vmp.pipeline.apply import _apply_one_plan
+from vmp.pipeline.apply_item import ApplyRun, apply_one_plan
 from vmp.planner import build_plans
 from vmp.tools.image import embed_gdepth
 
@@ -30,7 +30,7 @@ class DepthSafetyTests(unittest.TestCase):
     def test_missing_depth_and_decoder_failures_are_reported(self) -> None:
         with (
             patch("pillow_heif.open_heif", return_value=SimpleNamespace(info={})),
-            patch("vmp.tools.image.run_process") as run,
+            patch("vmp.tools.image.run_exiftool") as run,
         ):
             self.assertFalse(embed_gdepth(Path("portrait.heic"), Path("portrait.jpg"), AppSettings()))
         run.assert_not_called()
@@ -52,7 +52,7 @@ class DepthSafetyTests(unittest.TestCase):
                 self.subTest(result=result),
                 patch("pillow_heif.open_heif", return_value=heif),
                 patch(
-                    "vmp.tools.image.run_process",
+                    "vmp.tools.image.run_exiftool",
                     side_effect=[result] if isinstance(result, Exception) else [None, result],
                 ),
             ):
@@ -81,13 +81,12 @@ class DepthSafetyTests(unittest.TestCase):
                     Image.new("RGB", (32, 24), "red").save(target)
 
                 with (
-                    patch("vmp.pipeline.apply.convert_image", side_effect=convert),
-                    patch("vmp.pipeline.apply.copy_all_metadata"),
-                    patch("vmp.pipeline.apply.write_metadata"),
-                    patch("vmp.pipeline.apply.embed_gdepth", return_value=False) as embed,
-                    patch("vmp.pipeline.apply.validate_media_output") as validate,
+                    patch("vmp.pipeline.encode.convert_image", side_effect=convert),
+                    patch("vmp.pipeline.apply_item.write_metadata"),
+                    patch("vmp.pipeline.apply_item.embed_gdepth", return_value=False) as embed,
+                    patch("vmp.pipeline.apply_item.validate_media_output") as validate,
                 ):
-                    outcome = _apply_one_plan(plan, settings, "test", None, 1, 1)
+                    outcome = apply_one_plan(plan, ApplyRun("test", settings))
                 embed.assert_called_once()
                 validate.assert_not_called()
                 self.assertFalse(outcome.changed)

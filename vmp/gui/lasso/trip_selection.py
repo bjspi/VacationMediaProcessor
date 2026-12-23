@@ -1,53 +1,52 @@
 """Pure spatial + temporal selection logic for the Trip Lasso feature.
 
-No Qt imports — fully unit-testable. The GUI builds lightweight :class:`TripRecord`
-values from :class:`~vmp.core.models.AnalysisResult` objects and
-feeds them here. Two entry points produce a :class:`TripSelection`:
+No Qt imports. The GUI builds lightweight :class:`TripRecord` values from the scan
+results and turns them into a :class:`TripSelection` in one of three ways:
 
-* :func:`select_by_polygon` — map mode: GPS points inside the drawn polygon form
-  the *anchors*; their capture times define a whole-day window; media without GPS
-  whose capture time falls inside that window are auto-included (time bridging).
-* :func:`select_by_date_range` — date mode: every record whose capture time lies
-  in the given window, regardless of GPS.
+* :func:`select_by_polygon` — files with GPS inside the drawn polygon form the
+  *anchors*; their capture times define a window of whole days, and files without GPS
+  from that window are included as well (time bridging).
+* :func:`select_by_date_range` — everything from a period, regardless of GPS.
+* :func:`select_by_days` — everything from single days, regardless of GPS.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from pathlib import Path
+from statistics import fmean
 
-# A polygon is an ordered list of (latitude, longitude) vertices.
-Polygon = list[tuple[float, float]]
+from ...core.i18n import tr
+from ...gps.positions import Position
+
+# Corners in drawing order; the last one connects to the first.
+Polygon = Sequence[Position]
+_MIN_CORNERS = 3
+
+# First and last moment, both included.
+TimeWindow = tuple[datetime, datetime]
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class TripRecord:
-    """One selectable media item, reduced to what selection needs."""
+    """One selectable media file, reduced to what selection needs."""
 
     path: Path
-    lat: float | None
-    lon: float | None
+    position: Position | None
     local_dt: datetime | None
-    date_only: bool = False
-    kind: str = "image"  # "image" | "video"
-
-    @property
-    def has_gps(self) -> bool:
-        """Return True when usable coordinates are present."""
-        return self.lat is not None and self.lon is not None
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class TripSelection:
     """Result of a spatial or temporal selection pass."""
 
     included: list[TripRecord] = field(default_factory=list)
-    anchors: list[TripRecord] = field(default_factory=list)
+    # Files from the first or last day, which may belong to the time before or after.
     edge_day: set[Path] = field(default_factory=set)
-    window: tuple[datetime, datetime] | None = None
-    # Records that could not be placed (no usable capture time, and — in map
-    # mode — no GPS either). Surfaced for review rather than silently dropped.
+    window: TimeWindow | None = None
+    # Files that cannot be judged at all. Shown for review rather than silently dropped.
     unplaceable: list[TripRecord] = field(default_factory=list)
 
 
@@ -57,181 +56,124 @@ class DayBucket:
 
     day: date
     total: int = 0
-    images: int = 0
-    videos: int = 0
     gps_count: int = 0
 
 
-def point_in_polygon(lat: float, lon: float, polygon: Polygon) -> bool:
-    """Return True if (lat, lon) lies inside ``polygon`` (ray-casting).
+def point_in_polygon(position: Position, polygon: Polygon) -> bool:
+    """Return True if a position lies inside a polygon.
 
-    The polygon is a list of (lat, lon) vertices; it is treated as closed. Points
-    exactly on an edge are reported as inside on a best-effort basis. Polygons
-    crossing the antimeridian or the poles are not supported.
+    Counts how many edges a ray to the east crosses: an odd number means inside.
+    Polygons across the dateline or the poles are not supported.
     """
-    if len(polygon) < 3:
+    if len(polygon) < _MIN_CORNERS:
         return False
-    inside = False
-    n = len(polygon)
-    j = n - 1
-    for i in range(n):
-        yi, xi = polygon[i]  # (lat, lon)
-        yj, xj = polygon[j]
-        # Does the horizontal ray at `lat` cross the edge (i, j)?
-        intersects = (yi > lat) != (yj > lat)
-        if intersects:
-            x_cross = (xj - xi) * (lat - yi) / (yj - yi) + xi
-            if lon < x_cross:
-                inside = not inside
-        j = i
-    return inside
+    corners = zip(polygon, [*polygon[1:], polygon[0]], strict=True)
+    return sum(_ray_crosses_edge(position, start, end) for start, end in corners) % 2 == 1
 
 
-def _day_window(moments: list[datetime]) -> tuple[datetime, datetime]:
-    """Return [start-of-first-day, end-of-last-day] covering all ``moments``."""
-    start_day = min(moments).date()
-    end_day = max(moments).date()
-    return (
-        datetime.combine(start_day, time.min),
-        datetime.combine(end_day, time.max),
-    )
+def _ray_crosses_edge(position: Position, start: Position, end: Position) -> bool:
+    """Return True if the ray from a position to the east crosses an edge."""
+    if (start.latitude > position.latitude) == (end.latitude > position.latitude):
+        return False
+    share = (position.latitude - start.latitude) / (end.latitude - start.latitude)
+    return position.longitude < start.longitude + share * (end.longitude - start.longitude)
 
 
-def _within(dt: datetime | None, window: tuple[datetime, datetime]) -> bool:
-    """Return True if ``dt`` is non-None and falls inside ``window`` (inclusive)."""
-    return dt is not None and window[0] <= dt <= window[1]
-
-
-def _edge_day_paths(records: list[TripRecord], window: tuple[datetime, datetime]) -> set[Path]:
-    """Return paths of records captured on the first or last day of ``window``."""
-    first_day = window[0].date()
-    last_day = window[1].date()
-    edge: set[Path] = set()
-    for record in records:
-        if record.local_dt is None:
-            continue
-        day = record.local_dt.date()
-        if day == first_day or day == last_day:
-            edge.add(record.path)
-    return edge
-
-
-def _sort_key(record: TripRecord) -> tuple[int, datetime | str]:
-    """Sort placed records chronologically, undated ones last by path."""
-    if record.local_dt is None:
-        return (1, str(record.path).casefold())
-    return (0, record.local_dt)
-
-
-def select_by_polygon(records: list[TripRecord], polygon: Polygon) -> TripSelection:
+def select_by_polygon(records: Iterable[TripRecord], polygon: Polygon) -> TripSelection:
     """Select a trip from a map polygon plus automatic time bridging.
 
-    Anchors are GPS-bearing records inside the polygon. Their capture times define
-    a whole-day window; GPS-less records whose capture time lies in that window are
-    auto-included. GPS-bearing records outside the polygon stay excluded even when
-    their time falls in the window (they were somewhere else).
+    Files with GPS outside the polygon stay excluded even when their time matches: they
+    were taken somewhere else.
     """
-    anchors = [r for r in records if r.has_gps and point_in_polygon(r.lat, r.lon, polygon)]  # type: ignore[arg-type]
-    anchor_times = [r.local_dt for r in anchors if r.local_dt is not None]
+    records = list(records)
+    unplaceable = [record for record in records if record.position is None and record.local_dt is None]
+    anchors = [record for record in records if record.position and point_in_polygon(record.position, polygon)]
+    days = [record.local_dt.date() for record in anchors if record.local_dt is not None]
+    if not days:
+        # Without any capture time there is no window to bridge other files into.
+        return TripSelection(included=sorted(anchors, key=_chronological), unplaceable=unplaceable)
+    window = whole_days(min(days), max(days))
+    bridged = [record for record in records if record.position is None and _is_within(record.local_dt, window)]
+    return _selection([*anchors, *bridged], window, unplaceable)
 
-    if not anchor_times:
-        # No temporal anchor — we can only select what is literally inside the
-        # polygon; there is no window to bridge GPS-less media into.
-        included = sorted(anchors, key=_sort_key)
-        unplaceable = [r for r in records if not r.has_gps and r.local_dt is None]
-        return TripSelection(included=included, anchors=anchors, unplaceable=unplaceable)
 
-    window = _day_window(anchor_times)
-    bridged = [r for r in records if not r.has_gps and _within(r.local_dt, window)]
-    included = sorted([*anchors, *bridged], key=_sort_key)
-    unplaceable = [r for r in records if not r.has_gps and r.local_dt is None]
-    edge_day = _edge_day_paths(included, window)
+def select_by_date_range(records: Iterable[TripRecord], first: date, last: date) -> TripSelection:
+    """Select everything from the first to the last day."""
+    window = whole_days(first, last)
+    return _select_dated(records, window, lambda moment: _is_within(moment, window))
+
+
+def select_by_days(records: Iterable[TripRecord], days: set[date]) -> TripSelection:
+    """Select everything captured on the given days."""
+    window = whole_days(min(days), max(days)) if days else None
+    return _select_dated(records, window, lambda moment: moment.date() in days)
+
+
+def _select_dated(
+    records: Iterable[TripRecord], window: TimeWindow | None, is_wanted: Callable[[datetime], bool]
+) -> TripSelection:
+    """Select files by capture time alone."""
+    records = list(records)
+    return _selection(
+        [record for record in records if record.local_dt is not None and is_wanted(record.local_dt)],
+        window,
+        [record for record in records if record.local_dt is None],
+    )
+
+
+def _selection(included: list[TripRecord], window: TimeWindow | None, unplaceable: list[TripRecord]) -> TripSelection:
+    """Sort the chosen files and mark those from the first and last day."""
+    edge_days = {moment.date() for moment in window or ()}
     return TripSelection(
-        included=included,
-        anchors=anchors,
-        edge_day=edge_day,
+        included=sorted(included, key=_chronological),
+        edge_day={record.path for record in included if record.local_dt and record.local_dt.date() in edge_days},
         window=window,
         unplaceable=unplaceable,
     )
 
 
-def select_by_date_range(records: list[TripRecord], start: datetime, end: datetime) -> TripSelection:
-    """Select every record whose capture time lies in [start, end], any GPS state.
-
-    ``start`` and ``end`` are naive local datetimes. Records without a capture time
-    cannot be placed and are returned in ``unplaceable``.
-    """
-    window = (start, end)
-    included = sorted([r for r in records if _within(r.local_dt, window)], key=_sort_key)
-    unplaceable = [r for r in records if r.local_dt is None]
-    edge_day = _edge_day_paths(included, window)
-    return TripSelection(
-        included=included,
-        anchors=[r for r in included if r.has_gps],
-        edge_day=edge_day,
-        window=window,
-        unplaceable=unplaceable,
-    )
+def whole_days(first: date, last: date) -> TimeWindow:
+    """Return the period from the start of one day to the end of another."""
+    return datetime.combine(first, time.min), datetime.combine(last, time.max)
 
 
-def build_day_buckets(records: list[TripRecord]) -> list[DayBucket]:
+def _is_within(moment: datetime | None, window: TimeWindow) -> bool:
+    """Return True if a capture time is known and falls inside a period."""
+    return moment is not None and window[0] <= moment <= window[1]
+
+
+def _chronological(record: TripRecord) -> tuple[bool, datetime | Path]:
+    """Sort key: by capture time, files without one last by name."""
+    return record.local_dt is None, record.local_dt or record.path
+
+
+def build_day_buckets(records: Iterable[TripRecord]) -> list[DayBucket]:
     """Return one sorted histogram bucket per day with at least one dated record."""
     buckets: dict[date, DayBucket] = {}
     for record in records:
         if record.local_dt is None:
             continue
         day = record.local_dt.date()
-        bucket = buckets.setdefault(day, DayBucket(day=day))
+        bucket = buckets.setdefault(day, DayBucket(day))
         bucket.total += 1
-        if record.kind == "video":
-            bucket.videos += 1
-        else:
-            bucket.images += 1
-        if record.has_gps:
-            bucket.gps_count += 1
+        bucket.gps_count += record.position is not None
     return [buckets[day] for day in sorted(buckets)]
 
 
-def select_by_days(records: list[TripRecord], selected_days: set[date]) -> TripSelection:
-    """Select records captured on the explicitly selected local dates."""
-    included = sorted(
-        [record for record in records if record.local_dt is not None and record.local_dt.date() in selected_days],
-        key=_sort_key,
-    )
-    unplaceable = [record for record in records if record.local_dt is None]
-    if not selected_days:
-        return TripSelection(included=[], anchors=[], unplaceable=unplaceable)
-    first_day = min(selected_days)
-    last_day = max(selected_days)
-    window = (
-        datetime.combine(first_day, time.min),
-        datetime.combine(last_day, time.max),
-    )
-    return TripSelection(
-        included=included,
-        anchors=[record for record in included if record.has_gps],
-        edge_day=_edge_day_paths(included, window),
-        window=window,
-        unplaceable=unplaceable,
-    )
-
-
-def centroid_of(records: list[TripRecord]) -> tuple[float, float] | None:
-    """Return the mean (lat, lon) of the GPS-bearing records, or None."""
-    points = [(r.lat, r.lon) for r in records if r.has_gps]
-    if not points:
+def centroid_of(records: Iterable[TripRecord]) -> Position | None:
+    """Return the mean position of the files that have one, or None."""
+    positions = [record.position for record in records if record.position is not None]
+    if not positions:
         return None
-    lat = sum(p[0] for p in points) / len(points)  # type: ignore[misc]
-    lon = sum(p[1] for p in points) / len(points)  # type: ignore[misc]
-    return (lat, lon)
+    return Position(
+        fmean(position.latitude for position in positions),
+        fmean(position.longitude for position in positions),
+    )
 
 
-def default_folder_name(window: tuple[datetime, datetime] | None) -> str:
-    """Return a date-based folder name fallback for a selection window."""
+def default_folder_name(window: TimeWindow | None) -> str:
+    """Return a date-based folder name for a selection."""
     if window is None:
-        return "Auswahl"
-    start_day = window[0].date()
-    end_day = window[1].date()
-    if start_day == end_day:
-        return start_day.isoformat()
-    return f"{start_day.isoformat()}_{end_day.isoformat()}"
+        return tr("Auswahl")
+    first, last = (moment.date().isoformat() for moment in window)
+    return first if first == last else f"{first}_{last}"

@@ -1,7 +1,7 @@
 """Direct launcher — run the app from a clone without installing anything.
 
-Usage:  python main.py        (with console)
-        pythonw main.py       (no console window; ideal for a desktop shortcut)
+Usage:  python run.py         (with console)
+        pythonw run.py        (no console window; ideal for a desktop shortcut)
 """
 
 import sys

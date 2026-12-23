@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
+from vmp.core.file_times import set_windows_creation_time
 from vmp.core.models import (
     ActionKind,
     ApplyMode,
@@ -21,9 +22,9 @@ from vmp.core.models import (
 )
 from vmp.core.processes import run_process
 from vmp.metadata import analyze_item
-from vmp.pipeline.apply import _apply_one_plan
+from vmp.pipeline.apply_item import ApplyRun, apply_one_plan
 from vmp.planner import build_plans
-from vmp.tools import _set_windows_creation_time, write_metadata
+from vmp.tools import write_metadata
 
 
 def make_plan(source, settings, kind=MediaKind.IMAGE):
@@ -54,7 +55,7 @@ class ApplyModeTests(unittest.TestCase):
                 settings = AppSettings()
                 settings.metadata.apply_mode = mode
                 source = Path.cwd() / "photo.jpg"
-                with patch("vmp.tools.run_process"), patch("vmp.tools._set_filesystem_dates") as set_dates:
+                with patch("vmp.tools.run_exiftool"), patch("vmp.tools.set_file_times") as set_dates:
                     write_metadata(make_plan(source, settings).analysis, source, settings)
                 set_dates.assert_not_called()
 
@@ -71,10 +72,10 @@ class ApplyModeTests(unittest.TestCase):
                 plan = make_plan(source, settings, MediaKind.VIDEO)
                 self.assertEqual([a.kind for a in plan.actions], [ActionKind.RENAME])
                 with (
-                    patch("vmp.pipeline.apply.write_metadata") as write,
-                    patch("vmp.pipeline.apply.validate_media_output") as validate,
+                    patch("vmp.pipeline.apply_item.write_metadata") as write,
+                    patch("vmp.pipeline.apply_item.validate_media_output") as validate,
                 ):
-                    outcome = _apply_one_plan(plan, settings, "test", None, 1, 1)
+                    outcome = apply_one_plan(plan, ApplyRun("test", settings))
                 self.assertTrue(outcome.changed, outcome.errors)
                 write.assert_not_called()
                 validate.assert_not_called()
@@ -99,7 +100,7 @@ class ApplyModeTests(unittest.TestCase):
                 self.assertEqual(plan.actions, [])
             else:
                 self.assertEqual(plan.final_path, source)
-                self.assertTrue(any(a.requires_review for a in plan.actions))
+                self.assertTrue(any(a.kind == ActionKind.REVIEW for a in plan.actions))
 
 
 @unittest.skipUnless(shutil.which("exiftool"), "ExifTool is required")
@@ -126,13 +127,13 @@ class CleanupRoundtripTests(unittest.TestCase):
                         original_pixels = image.tobytes()
                     os.utime(source, (1_600_000_000, 1_600_000_100))
                     if os.name == "nt":
-                        _set_windows_creation_time(source, 1_500_000_000)
+                        set_windows_creation_time(source, 1_500_000_000)
                     before = source.stat()
                     self.assertEqual(before.st_mtime, 1_600_000_100)
                     settings = AppSettings(skip_backup=True)
                     settings.metadata.apply_mode = mode
                     settings.metadata.set_filesystem_dates = set_dates
-                    outcome = _apply_one_plan(make_plan(source, settings), settings, "test", None, 1, 1)
+                    outcome = apply_one_plan(make_plan(source, settings), ApplyRun("test", settings))
                     self.assertTrue(outcome.changed, outcome.errors)
                     self.assertEqual(outcome.final_path, source)
                     after = source.stat()

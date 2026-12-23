@@ -5,18 +5,12 @@ from __future__ import annotations
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QListWidget, QListWidgetItem, QStyledItemDelegate, QWidget
 
-THUMB_DEFAULT_SIZE = 132  # default display size
-THUMB_MIN = 90
-THUMB_MAX = 240
-
 
 class ThumbDelegate(QStyledItemDelegate):
     """Render deselected (unchecked) thumbnails with reduced opacity."""
 
     def paint(self, painter, option, index) -> None:
-        state = index.data(Qt.ItemDataRole.CheckStateRole)
-        checked = state == Qt.CheckState.Checked or (isinstance(state, int) and state == 2)
-        if checked:
+        if Qt.CheckState(index.data(Qt.ItemDataRole.CheckStateRole)) == Qt.CheckState.Checked:
             super().paint(painter, option, index)
             return
         painter.save()
@@ -37,6 +31,15 @@ class ThumbStrip(QListWidget):
         super().__init__(parent)
         self._paint_state: Qt.CheckState | None = None
         self._painted: set[int] = set()  # id() of items already painted this drag
+        self.setViewMode(QListWidget.ViewMode.IconMode)
+        self.setFlow(QListWidget.Flow.LeftToRight)
+        self.setWrapping(True)
+        self.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.setMovement(QListWidget.Movement.Static)
+        self.setSelectionMode(QListWidget.SelectionMode.NoSelection)
+        self.setSpacing(6)
+        self.setMinimumHeight(160)
+        self.setItemDelegate(ThumbDelegate(self))
 
     @staticmethod
     def _checkable(item: QListWidgetItem | None) -> bool:

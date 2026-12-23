@@ -7,7 +7,6 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from vmp.gui.common.widgets import BadgeHeaderButton
@@ -22,25 +21,23 @@ class BadgeHeaderButtonTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_zero_badge_is_hidden_and_positive_badge_is_visible(self) -> None:
-        button = BadgeHeaderButton("0")
+        button = BadgeHeaderButton()
         self.assertTrue(button._badge.isHidden())
 
-        button.set_badge_text("3")
+        button.set_count(3)
         self.assertFalse(button._badge.isHidden())
 
-        button.set_badge_text("0")
+        button.set_count(0)
         self.assertTrue(button._badge.isHidden())
 
     def test_large_positive_badge_remains_capped(self) -> None:
-        button = BadgeHeaderButton("123")
+        button = BadgeHeaderButton()
+        button.set_count(123)
         self.assertFalse(button._badge.isHidden())
         self.assertEqual(button._badge.text(), "99+")
 
     def test_missing_gps_button_is_immediately_right_of_pairs(self) -> None:
         class WindowStub(QWidget):
-            def _asset_icon(self, _name: str) -> QIcon:
-                return QIcon()
-
             def __getattr__(self, _name: str):
                 return lambda *args, **kwargs: None
 

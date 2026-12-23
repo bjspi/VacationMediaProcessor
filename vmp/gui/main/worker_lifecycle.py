@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import QMessageBox
 
 from ...core.i18n import tr
 from ...core.logging_config import get_logger
-from ...core.models import MediaKind, PipelineProgress
+from ...core.models import PipelineProgress
 from ...core.processes import active_process_count, kill_active_processes
 from ..workers import ScanWorker
 
@@ -42,7 +42,7 @@ class WorkerLifecycleMixin:
         LOGGER.info("Worker thread finished, clearing refs")
         self.worker_thread = None
         self.worker = None
-        self._process_pending_folders()
+        self._load_waiting_folders()
 
     def _has_running_work(self) -> bool:
         """Return whether a worker thread or child process is still active."""
@@ -72,9 +72,12 @@ class WorkerLifecycleMixin:
 
     def _abort_running_work(self) -> None:
         """Cancel cooperatively, kill child tools, and wait for safe unwind."""
-        if self.worker_thread is None:
+        if self.worker_thread is None or self.worker is None:
             kill_active_processes()
             return
+        # The window is closing: the interrupted work must not open any dialog afterwards.
+        self._waiting_folders.clear()
+        self.worker.blockSignals(True)
         self.worker_thread.requestInterruption()
         killed = kill_active_processes()
         LOGGER.warning("Abort requested: killed %s external process(es)", killed)
@@ -89,7 +92,7 @@ class WorkerLifecycleMixin:
         """Update progress controls."""
         total = max(event.total, 1)
         self.progress.setValue(int(event.current / total * 100))
-        self.status_label.setText(f"{event.phase.value}: {event.message}")
+        self.status_label.setText(event.message)
         LOGGER.info(
             "Progress phase=%s current=%s total=%s message=%s",
             event.phase.value,
@@ -103,34 +106,16 @@ class WorkerLifecycleMixin:
         if isinstance(self.worker, ScanWorker):
             # Drop unfinished placeholders before a later additive scan.
             del self.plans[len(self.results) :]
-            self._scan_merge = False
             self.populate_table()
         self._set_busy(False)
-        if self._pending_folders:
-            LOGGER.warning("Dropping %s queued folder(s) after worker failure", len(self._pending_folders))
-            self._pending_folders.clear()
+        self._waiting_folders.clear()
         LOGGER.error("Worker failed: %s", message)
         QMessageBox.critical(self, tr("Fehler"), message)
         self.status_label.setText(tr("Fehler."))
 
     def _set_busy(self, busy: bool) -> None:
         """Enable or disable controls during long-running work."""
-        self.workflow_box.setEnabled(not busy)
-        if hasattr(self, "open_action"):
-            self.open_action.setEnabled(not busy)
+        self.workflow.setEnabled(not busy)
+        self.open_action.setEnabled(not busy)
         self.scan_button.setEnabled(not busy)
-        self.jpeg_fix_button.setEnabled(not busy and self.root is not None)
-        actionable_plans = [plan for plan in self.plans if plan.actions]
-        self.run_button.setEnabled(not busy and bool(actionable_plans))
-        self.run_images_button.setEnabled(
-            not busy and any(plan.analysis.item.kind == MediaKind.IMAGE for plan in actionable_plans)
-        )
-        self.run_videos_button.setEnabled(
-            not busy and any(plan.analysis.item.kind == MediaKind.VIDEO for plan in actionable_plans)
-        )
-        self.run_selected_button.setEnabled(not busy and bool(actionable_plans))
-        self.export_button.setEnabled(not busy and bool(actionable_plans))
-        self.missing_button.setEnabled(not busy and bool(actionable_plans))
-        self.lasso_button.setEnabled(not busy and bool(self.results))
-        self.pairs_button.setEnabled(not busy and bool(self.results))
-        self.gps_repair_button.setEnabled(not busy and bool(self.results))
+        self._refresh_active_buttons(busy=busy)

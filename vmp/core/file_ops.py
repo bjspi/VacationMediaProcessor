@@ -8,6 +8,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from .generated_dirs import GENERATED_PREFIX
 from .logging_config import get_logger
 
 LOGGER = get_logger(__name__)
@@ -39,7 +40,7 @@ def _rename_no_replace(source: Path, target: Path) -> None:
 def copy_no_replace(source: Path, target: Path) -> None:
     """Copy through a unique sibling, then publish only if target is still free."""
     target.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix="_VacationMediaProcessor_transfer_", suffix=".tmp", dir=target.parent)
+    fd, name = tempfile.mkstemp(prefix=f"{GENERATED_PREFIX}transfer_", suffix=".tmp", dir=target.parent)
     os.close(fd)
     staging = Path(name)
     try:

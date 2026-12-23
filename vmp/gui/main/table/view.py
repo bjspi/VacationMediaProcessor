@@ -1,0 +1,222 @@
+"""The media table as the main window uses it.
+
+Every column is either automatic or belongs to the user. Automatic columns share the space
+that is available and follow the size of the window. A column whose edge was dragged keeps
+exactly this width, also after a restart, until the edge is double-clicked.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from functools import partial
+from pathlib import Path
+
+from PyQt6.QtCore import QPoint, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QFontMetrics, QKeyEvent, QResizeEvent
+from PyQt6.QtWidgets import QMenu, QTableView
+
+from ....core.i18n import tr
+from ....core.models import AppSettings, MediaPlan
+from .columns import COLUMNS, Column, fit_widths
+from .filter import ColumnFilter, FilterHeader, FilterPopup
+from .model import MediaTableModel
+
+_MIN_ROW_HEIGHT = 24
+_ROW_PADDING = 10
+_CELL_PADDING = 24
+# Enough rows to know how wide the contents are, few enough for huge folders.
+_MEASURED_ROWS = 400
+# During a scan every file changes its row; adapting to each of them would be too slow.
+_ADAPT_DELAY_MS = 250
+
+
+class MediaTable(QTableView):
+    """Shows the plans, hides what the column filters exclude and fits the columns to its width."""
+
+    removalRequested = pyqtSignal()
+    rowsSelected = pyqtSignal()
+
+    def __init__(self, settings: AppSettings) -> None:
+        super().__init__()
+        self._settings = settings
+        self._is_fitting = False
+        self._filters: dict[Column, ColumnFilter] = {}
+        self._wanted_widths: dict[Column, int] = {}
+        self._adapt_timer = QTimer(self)
+        self._adapt_timer.setSingleShot(True)
+        self._adapt_timer.setInterval(_ADAPT_DELAY_MS)
+        self._adapt_timer.timeout.connect(self._adapt_to_contents)
+        self._model = MediaTableModel(settings, self)
+        self.setModel(self._model)
+        self.selectionModel().selectionChanged.connect(self.rowsSelected)
+        self._header = FilterHeader(self)
+        self._header.sectionClicked.connect(self._open_filter)
+        self._header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._header.customContextMenuRequested.connect(self._open_column_menu)
+        self.setHorizontalHeader(self._header)
+        self._header.sectionResized.connect(self._column_resized)
+        self._header.sectionHandleDoubleClicked.connect(self._fit_automatically)
+        self.verticalHeader().hide()
+        self.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        self.setAlternatingRowColors(True)
+        self.setWordWrap(False)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.apply_font_size(settings.table_font_size)
+
+    # -- contents ------------------------------------------------------------ #
+
+    def show_plans(self, plans: list[MediaPlan], original_sizes: Mapping[Path, int]) -> None:
+        """Show these plans; sizes from before processing are added to finished files."""
+        self._model.show_plans(plans, original_sizes)
+        self._adapt_to_contents()
+
+    def update_row(self, row: int, plan: MediaPlan) -> None:
+        """Show another plan, or the current state of a changed one, in a row."""
+        self._model.update_row(row, plan)
+        if not self._adapt_timer.isActive():
+            self._adapt_timer.start()
+
+    def _adapt_to_contents(self) -> None:
+        """Fit columns and filters to texts that have changed."""
+        self._measure_contents()
+        if self._filters:
+            self._apply_filters()
+
+    def text(self, row: int, column: Column) -> str:
+        """Return the text of a cell."""
+        return self._model.text(row, column)
+
+    def selected_rows(self) -> list[int]:
+        """Return the selected rows; those hidden by a filter do not count."""
+        return sorted(
+            index.row() for index in self.selectionModel().selectedRows() if not self.isRowHidden(index.row())
+        )
+
+    # -- size of text and columns -------------------------------------------- #
+
+    def apply_font_size(self, size: int) -> None:
+        """Change the size of all texts and the height of the rows."""
+        # The style sheet of the window sets a font size too, which setFont cannot override.
+        self.setStyleSheet(f"QTableView, QHeaderView::section {{ font-size: {size}pt; }}")
+        self.ensurePolished()
+        self.verticalHeader().setDefaultSectionSize(max(_MIN_ROW_HEIGHT, self.fontMetrics().height() + _ROW_PADDING))
+        self._measure_contents()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        """Fit the columns to the new width."""
+        super().resizeEvent(event)
+        self._fit_columns()
+
+    def _measure_contents(self) -> None:
+        """Find out how much space each column wants."""
+        metrics = self.fontMetrics()
+        self._wanted_widths = {column: self._content_width(column, metrics) for column in Column}
+        self._fit_columns()
+
+    def _content_width(self, column: Column, metrics: QFontMetrics) -> int:
+        """Return the width of the longest text among the title and the first rows."""
+        rows = range(min(self._model.rowCount(), _MEASURED_ROWS))
+        texts = [tr(COLUMNS[column].title), *(self.text(row, column) for row in rows)]
+        return max(metrics.horizontalAdvance(text) for text in texts) + _CELL_PADDING
+
+    def _fit_columns(self) -> None:
+        """Hide what the user hid and distribute the remaining width over the automatic columns."""
+        shown = [column for column in Column if self._is_shown(column)]
+        chosen = {
+            column: self._settings.table_column_widths[column.name]
+            for column in shown
+            if column.name in self._settings.table_column_widths
+        }
+        wanted = {column: self._wanted_widths[column] for column in shown if column not in chosen}
+        automatic = fit_widths(wanted, self.viewport().width() - sum(chosen.values()))
+        self._is_fitting = True
+        for column in Column:
+            self.setColumnHidden(column, column not in shown)
+        for column, width in (chosen | automatic).items():
+            self.setColumnWidth(column, width)
+        self._is_fitting = False
+
+    # -- choices of the user about columns ----------------------------------- #
+
+    def _is_shown(self, column: Column) -> bool:
+        """Return whether the user wants to see a column."""
+        return column.name not in self._settings.table_hidden_columns
+
+    def _column_resized(self, section: int, _old_width: int, width: int) -> None:
+        """Keep the width of a column whose edge was dragged; the automatic ones give way."""
+        if not self._is_fitting:
+            self._settings.table_column_widths[Column(section).name] = width
+            self._fit_columns()
+
+    def _fit_automatically(self, section: int) -> None:
+        """Forget the width the user chose for a column."""
+        self._settings.table_column_widths.pop(Column(section).name, None)
+        self._fit_columns()
+
+    def _fit_all_automatically(self) -> None:
+        """Forget all widths the user chose."""
+        self._settings.table_column_widths.clear()
+        self._fit_columns()
+
+    def _show_column(self, column: Column, is_shown: bool) -> None:
+        """Show or hide a column. A hidden one cannot filter, because nobody would notice."""
+        if is_shown:
+            self._settings.table_hidden_columns.remove(column.name)
+        else:
+            self._settings.table_hidden_columns.append(column.name)
+            self._set_filter(column, ColumnFilter())
+        self._fit_columns()
+
+    def _open_column_menu(self, position: QPoint) -> None:
+        """Offer to show and hide columns; the last one has to stay."""
+        shown = [column for column in Column if self._is_shown(column)]
+        menu = QMenu(self)
+        for column, spec in COLUMNS.items():
+            action = menu.addAction(tr(spec.title))
+            action.setCheckable(True)
+            action.setChecked(column in shown)
+            action.setEnabled(shown != [column])
+            action.toggled.connect(partial(self._show_column, column))
+        menu.addSeparator()
+        reset_action = menu.addAction(tr("Alle Breiten automatisch anpassen"))
+        reset_action.setEnabled(bool(self._settings.table_column_widths))
+        reset_action.triggered.connect(self._fit_all_automatically)
+        menu.exec(self._header.mapToGlobal(position))
+        menu.deleteLater()
+
+    # -- filters ------------------------------------------------------------- #
+
+    def _apply_filters(self) -> None:
+        """Hide the rows that do not match all filters."""
+        for row in range(self._model.rowCount()):
+            is_shown = all(chosen.accepts(self.text(row, column)) for column, chosen in self._filters.items())
+            self.setRowHidden(row, not is_shown)
+        self._header.mark_filtered(frozenset(self._filters))
+
+    def _open_filter(self, section: int) -> None:
+        """Let the user filter the clicked column."""
+        column = Column(section)
+        values = {self.text(row, column) for row in range(self._model.rowCount())}
+        current = self._filters.get(column, ColumnFilter())
+        popup = FilterPopup(self, tr(COLUMNS[column].title), sorted(values, key=str.casefold), current)
+        popup.applied.connect(lambda chosen: self._set_filter(column, chosen))
+        position = QPoint(self._header.sectionViewportPosition(column), self._header.height())
+        popup.exec(self._header.mapToGlobal(position))
+        popup.deleteLater()
+
+    def _set_filter(self, column: Column, chosen: ColumnFilter) -> None:
+        """Replace the filter of a column; an empty one removes it."""
+        if chosen:
+            self._filters[column] = chosen
+        else:
+            self._filters.pop(column, None)
+        self._apply_filters()
+
+    # -- keyboard ------------------------------------------------------------ #
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """Let Delete take the selected files out of the list."""
+        if event.key() == Qt.Key.Key_Delete:
+            self.removalRequested.emit()
+        else:
+            super().keyPressEvent(event)

@@ -52,7 +52,6 @@ class FindPairsTests(unittest.TestCase):
         pairs = find_pairs([base, edit])
         self.assertEqual(len(pairs), 1)
         pair = pairs[0]
-        self.assertEqual(pair.kind, "crop")
         self.assertTrue(pair.is_crop)
         self.assertEqual(pair.smaller_path.name, "IMG_E1781.HEIC")
         self.assertEqual(pair.bigger_path.name, "IMG_1781.HEIC")
@@ -63,7 +62,6 @@ class FindPairsTests(unittest.TestCase):
         edit = _result("IMG_E1982.HEIC", 3024, 4032, dt)
         pairs = find_pairs([base, edit])
         self.assertEqual(len(pairs), 1)
-        self.assertEqual(pairs[0].kind, "look")
         self.assertFalse(pairs[0].is_crop)
         # For a look pair the edit is still the one offered for deletion.
         self.assertEqual(pairs[0].smaller_path.name, "IMG_E1982.HEIC")

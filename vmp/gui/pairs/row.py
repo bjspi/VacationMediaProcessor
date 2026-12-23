@@ -1,271 +1,197 @@
-"""One review row of the pair cleanup overlay: thumbnails, badge, keep/delete controls."""
+"""One pair in the cleanup dialog: both previews, what kind of edit it is, and what to delete."""
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QColor, QImage, QPainter, QPixmap
-from PyQt6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QVBoxLayout
+from PyQt6.QtCore import QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QImage, QMouseEvent
+from PyQt6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QLayout, QVBoxLayout, QWidget
 
 from ...core.i18n import tr
+from ...core.models import AnalysisResult, MediaItem
 from ...pair_cleanup import PairCandidate
-from ..common.file_transfer import open_in_default_app
+from ..common.colors import Color
 from ..common.plan_display import human_size
+from ..common.tool_launcher import open_in_default_app
+from .comparison import comparison_box, draw_bigger, draw_smaller, upright_size
 from .worker import THUMB_SIZE
 
-LOGGER = logging.getLogger("vmp.gui.pairs.row")
+_MAX_BOX = QSize(THUMB_SIZE, THUMB_SIZE)
 
 
-class _ClickableThumb(QLabel):
-    """Thumbnail label: a click opens the side-by-side viewer."""
+class _ClickableLabel(QLabel):
+    """Label that reports a click."""
 
-    def __init__(self, on_click) -> None:
-        super().__init__("…")
-        self._on_click = on_click
-        self.setToolTip(tr("Klick: beide Bilder groß nebeneinander vergleichen"))
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
+    clicked = pyqtSignal()
 
-    def mouseReleaseEvent(self, event) -> None:  # type: ignore[override]
-        if event.button() == Qt.MouseButton.LeftButton and self._on_click is not None:
-            self._on_click()
-        super().mouseReleaseEvent(event)
-
-
-class _LinkLabel(QLabel):
-    """A filename label that opens its file in the OS default app on click."""
-
-    def __init__(self, text: str, path: Path) -> None:
+    def __init__(self, text: str, tooltip: str, style_name: str) -> None:
         super().__init__(text)
-        self._path = path
-        self.setToolTip(tr("Klick: im Standardprogramm öffnen\n{name}").format(name=path.name))
+        self.setObjectName(style_name)
+        self.setToolTip(tooltip)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setStyleSheet("color:#2563eb; text-decoration:underline;")
 
-    def mouseReleaseEvent(self, event) -> None:  # type: ignore[override]
-        if event.button() == Qt.MouseButton.LeftButton:
-            open_in_default_app(self._path)
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        """Report the click of the left button."""
         super().mouseReleaseEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
 
 
 class PairRow(QFrame):
-    """One row: original + edited thumbnails, info, and per-kind keep/delete controls."""
+    """Shows a pair and remembers which of its files should be deleted.
 
-    def __init__(self, pair: PairCandidate, on_open_viewer=None) -> None:
+    A crop is redundant, so only that file can be deleted. Two different looks are both
+    worth keeping; there the user unchecks what is not needed.
+    """
+
+    comparisonRequested = pyqtSignal()
+
+    def __init__(self, pair: PairCandidate) -> None:
         super().__init__()
         self.pair = pair
-        self._on_open_viewer = on_open_viewer
+        self._bigger_image: QImage | None = None
+        self._smaller_image: QImage | None = None
         self.setObjectName("pairRow")
         self.setFrameShape(QFrame.Shape.StyledPanel)
+        self._bigger_thumb = self._thumbnail()
+        self._smaller_thumb = self._thumbnail()
+        self._resize_thumbnails(upright_size(pair.bigger, None) or _MAX_BOX)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(12)
+        layout.addLayout(self._image_column(tr("Original: {name}"), pair.bigger_path, self._bigger_thumb))
+        layout.addLayout(self._image_column(tr("Bearbeitet: {name}"), pair.smaller_path, self._smaller_thumb))
+        layout.addLayout(self._decision_column(), 1)
 
-        # Both preview boxes share the *bigger* image's aspect ratio, so the
-        # original fills its box edge-to-edge (no letterboxing) and the smaller
-        # crop sits inside an identically sized box — the black bars then mark
-        # exactly what was cropped away.
-        self._big_dims = self._dims_of(pair.bigger_path)
-        self._small_dims = self._dims_of(pair.smaller_path)
-        self._box = self._box_size(self._big_dims)
-        self._big_img: QImage | None = None
-        self._small_img: QImage | None = None
+    # -- layout -------------------------------------------------------------- #
 
-        open_viewer = (lambda: on_open_viewer(pair)) if on_open_viewer is not None else None
-        self.big_thumb = _ClickableThumb(open_viewer)
-        self.small_thumb = _ClickableThumb(open_viewer)
-        for thumb in (self.big_thumb, self.small_thumb):
-            thumb.setFixedSize(self._box[0], self._box[1])
-            thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            thumb.setStyleSheet("background:#111; color:#888; border-radius:6px;")
+    def _thumbnail(self) -> _ClickableLabel:
+        """Build an empty preview; a click compares both images in full size."""
+        thumbnail = _ClickableLabel("…", tr("Klick: beide Bilder groß nebeneinander vergleichen"), "photo")
+        thumbnail.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        thumbnail.clicked.connect(self.comparisonRequested)
+        return thumbnail
 
-        big_col = QVBoxLayout()
-        big_col.addWidget(_LinkLabel(tr("Original: {name}").format(name=pair.bigger_path.name), pair.bigger_path))
-        big_col.addWidget(self.big_thumb)
-        small_col = QVBoxLayout()
-        small_col.addWidget(_LinkLabel(tr("Bearbeitet: {name}").format(name=pair.smaller_path.name), pair.smaller_path))
-        small_col.addWidget(self.small_thumb)
-
-        info_col = QVBoxLayout()
-        badge = tr("CROP (Ausschnitt)") if pair.is_crop else "PORTRAIT / BLUR"
-        badge_color = "#16a34a" if pair.is_crop else "#d97706"
-        self.badge = QLabel(badge)
-        self.badge.setStyleSheet(
-            f"color:#fff; background:{badge_color}; padding:2px 8px; border-radius:8px; font-weight:700;"
+    def _image_column(self, title: str, path: Path, thumbnail: QWidget) -> QLayout:
+        """Put a preview below the name, which opens the file."""
+        link = _ClickableLabel(
+            title.format(name=path.name),
+            tr("Klick: im Standardprogramm öffnen\n{name}").format(name=path.name),
+            "link",
         )
-        self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.dims = QLabel(self._dims_text())
-        self.status = QLabel(tr("prüfe…") if pair.is_crop else tr("anderer Look – kein Ausschnitt"))
-        self.status.setWordWrap(True)
-        info_col.addWidget(self.badge)
-        info_col.addWidget(self.dims)
-        info_col.addWidget(self.status)
-        info_col.addStretch(1)
+        link.clicked.connect(lambda: open_in_default_app(self, path))
+        column = QVBoxLayout()
+        column.addWidget(link)
+        column.addWidget(thumbnail)
+        return column
 
-        # Crop pairs: a single "delete the redundant crop" checkbox (pre-selected
-        # once containment is confirmed). Portrait/blur pairs are two genuinely
-        # different renders, so instead offer per-file "keep" toggles: unchecking a
-        # box marks that file for deletion; leaving both checked keeps both.
-        if pair.is_crop:
-            self.checkbox = QCheckBox(tr("kleinere Version löschen"))
-            self.checkbox.setChecked(False)  # enabled once containment confirmed
-            info_col.addWidget(self.checkbox)
+    def _decision_column(self) -> QLayout:
+        """Build the badge, the facts and the checkboxes."""
+        is_crop = self.pair.is_crop
+        badge = QLabel(tr("CROP (Ausschnitt)") if is_crop else "PORTRAIT / BLUR")
+        badge.setObjectName("cropBadge" if is_crop else "lookBadge")
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._status_label = QLabel(tr("prüfe…") if is_crop else tr("anderer Look – kein Ausschnitt"))
+        self._status_label.setWordWrap(True)
+        self._delete_crop = QCheckBox(tr("kleinere Version löschen"))
+        self._keep_bigger = QCheckBox(tr("Original behalten"))
+        self._keep_smaller = QCheckBox(tr("Bearbeitetes (Blur) behalten"))
+        self.keep_all()
+        column = QVBoxLayout()
+        column.addWidget(badge)
+        column.addWidget(QLabel(_facts(self.pair)))
+        column.addWidget(self._status_label)
+        column.addStretch(1)
+        for checkbox in (self._delete_crop,) if is_crop else (self._keep_bigger, self._keep_smaller):
+            column.addWidget(checkbox)
+        return column
+
+    # -- previews ------------------------------------------------------------ #
+
+    def show_bigger(self, image: QImage | None) -> None:
+        """Show the preview of the bigger image; its shape applies to both boxes."""
+        self._bigger_image = image
+        if image is None:
+            self._bigger_thumb.setText(tr("kein Vorschaubild"))
         else:
-            self.keep_original = QCheckBox(tr("Original behalten"))
-            self.keep_original.setChecked(True)
-            self.keep_edited = QCheckBox(tr("Bearbeitetes (Blur) behalten"))
-            self.keep_edited.setChecked(True)
-            info_col.addWidget(self.keep_original)
-            info_col.addWidget(self.keep_edited)
+            self._resize_thumbnails(image.size())
+            self._bigger_thumb.setPixmap(draw_bigger(image, self._bigger_thumb.size()))
+        self._draw_smaller()
 
-        layout.addLayout(big_col)
-        layout.addLayout(small_col)
-        layout.addLayout(info_col, 1)
+    def show_smaller(self, image: QImage | None) -> None:
+        """Show the preview of the smaller image."""
+        self._smaller_image = image
+        if image is None:
+            self._smaller_thumb.setText(tr("kein Vorschaubild"))
+        self._draw_smaller()
 
-    def _dims_text(self) -> str:
-        b, e = self.pair.base, self.pair.edit
-        parts = []
-        if b.width and b.height:
-            parts.append(f"Orig {b.width}×{b.height}")
-        if e.width and e.height:
-            parts.append(f"Edit {e.width}×{e.height}")
-        try:
-            parts.append(tr("→ {size} löschbar").format(size=human_size(self.pair.smaller_path.stat().st_size)))
-        except OSError:
-            pass
-        return "  ·  ".join(parts)
+    def _resize_thumbnails(self, bigger: QSize) -> None:
+        """Give both previews the shape of the bigger image."""
+        box = comparison_box(bigger, _MAX_BOX)
+        self._bigger_thumb.setFixedSize(box)
+        self._smaller_thumb.setFixedSize(box)
 
-    def _dims_of(self, path: Path) -> tuple[int, int] | None:
-        """Return (width, height) for one side of the pair, if known."""
-        for result in (self.pair.base, self.pair.edit):
-            if result.item.path == path and result.width and result.height:
-                return int(result.width), int(result.height)
-        return None
+    def _draw_smaller(self) -> None:
+        """Draw the smaller image in the scale of the bigger one."""
+        if self._smaller_image is not None:
+            box = self._smaller_thumb.size()
+            self._smaller_thumb.setPixmap(draw_smaller(self._smaller_image, self._bigger_image, self.pair, box))
 
-    def _box_size(self, dims: tuple[int, int] | None) -> tuple[int, int]:
-        """Return the preview box (w, h) matching the bigger image's aspect ratio."""
-        if not dims:
-            return THUMB_SIZE, THUMB_SIZE
-        w, h = dims
-        if w >= h:
-            return THUMB_SIZE, max(1, round(THUMB_SIZE * h / w))
-        return max(1, round(THUMB_SIZE * w / h)), THUMB_SIZE
+    # -- decision ------------------------------------------------------------ #
 
-    def set_thumb(self, side: str, image: QImage | None) -> None:
-        """Store a decoded thumbnail and (re)render both previews.
-
-        The preview box is derived from the *decoded* bigger image, which already has
-        its EXIF orientation applied — the stored metadata width/height can be the
-        un-rotated sensor dimensions and would otherwise give a box with the wrong
-        aspect (black bars) for rotated photos.
-        """
-        if side == "big":
-            self._big_img = image
+    def show_containment(self, is_contained: bool, score: float) -> None:
+        """Show whether the crop is proven to be part of the original, and preselect it if so."""
+        if is_contained:
+            text, color = tr("✓ vollständig im Original enthalten (NCC {ncc:.2f})"), Color.SUCCESS
         else:
-            self._small_img = image
-        if image is None or image.isNull():
-            (self.big_thumb if side == "big" else self.small_thumb).setText(tr("kein Vorschaubild"))
+            text, color = tr("⚠ nicht sicher enthalten (NCC {ncc:.2f}) – manuell prüfen"), Color.WARNING
+        self._status_label.setText(text.format(ncc=score))
+        self._status_label.setStyleSheet(f"color: {color};")
+        self._delete_crop.setChecked(is_contained)
 
-        # The bigger image defines the box aspect ratio, so recompute once it arrives.
-        if self._big_img is not None and not self._big_img.isNull():
-            w, h = self._big_img.width(), self._big_img.height()
-            if w > 0 and h > 0:
-                box = (
-                    (THUMB_SIZE, max(1, round(THUMB_SIZE * h / w)))
-                    if w >= h
-                    else (max(1, round(THUMB_SIZE * w / h)), THUMB_SIZE)
-                )
-                if box != self._box:
-                    self._box = box
-                    self.big_thumb.setFixedSize(*box)
-                    self.small_thumb.setFixedSize(*box)
-        self._render()
+    def select_crop(self) -> None:
+        """Choose a crop for deletion; other pairs stay as they are."""
+        self._delete_crop.setChecked(self.pair.is_crop)
 
-    @staticmethod
-    def _display_dims(meta: tuple[int, int] | None, image: QImage | None) -> tuple[int, int] | None:
-        """Return metadata dims re-oriented to match the decoded image's orientation."""
-        if not meta:
-            return None
-        w, h = meta
-        if (
-            image is not None
-            and not image.isNull()
-            and image.width() > 0
-            and image.height() > 0
-            and (h > w) != (image.height() > image.width())
-        ):
-            return h, w
-        return w, h
+    def keep_all(self) -> None:
+        """Delete nothing."""
+        self._delete_crop.setChecked(False)
+        self._keep_bigger.setChecked(True)
+        self._keep_smaller.setChecked(True)
 
-    def _render(self) -> None:
-        """Render both thumbnails: the original fills the box, the smaller sits inside it."""
-        box_w, box_h = self._box
-        if self._big_img is not None and not self._big_img.isNull():
-            self.big_thumb.setPixmap(
-                QPixmap.fromImage(self._big_img).scaled(
-                    box_w, box_h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
-                )
-            )
-        if self._small_img is not None and not self._small_img.isNull():
-            canvas = QPixmap(box_w, box_h)
-            canvas.fill(QColor(17, 17, 17))
-            big_disp = self._display_dims(self._big_dims, self._big_img)
-            small_disp = self._display_dims(self._small_dims, self._small_img)
-            if big_disp and small_disp and big_disp[0] and big_disp[1]:
-                bw, bh = big_disp
-                sw, sh = small_disp
-                target_w = max(1, min(box_w, round(box_w * sw / bw)))
-                target_h = max(1, min(box_h, round(box_h * sh / bh)))
-            else:
-                target_w, target_h = box_w, box_h
-            scaled = QPixmap.fromImage(self._small_img).scaled(
-                target_w, target_h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
-            )
-            painter = QPainter(canvas)
-            painter.drawPixmap((box_w - scaled.width()) // 2, (box_h - scaled.height()) // 2, scaled)
-            painter.end()
-            self.small_thumb.setPixmap(canvas)
+    def keep_only(self, path: Path) -> None:
+        """Keep one of two different looks and choose the other for deletion."""
+        self._keep_bigger.setChecked(path == self.pair.bigger_path)
+        self._keep_smaller.setChecked(path == self.pair.smaller_path)
 
-    def set_confirmed(self, contained: bool, ncc: float) -> None:
-        """Reflect the containment result and pre-select safe crops."""
-        if not self.pair.is_crop:
-            return  # the delete checkbox exists only on crop rows
-        if contained:
-            self.status.setText(tr("✓ vollständig im Original enthalten (NCC {ncc:.2f})").format(ncc=ncc))
-            self.status.setStyleSheet("color:#16a34a;")
-            self.checkbox.setChecked(True)
-        else:
-            self.status.setText(tr("⚠ nicht sicher enthalten (NCC {ncc:.2f}) – manuell prüfen").format(ncc=ncc))
-            self.status.setStyleSheet("color:#d97706;")
-            self.checkbox.setChecked(False)
+    def items_to_delete(self) -> list[MediaItem]:
+        """Return the files the user does not want to keep."""
+        items = []
+        if not self._keep_bigger.isChecked():
+            items.append(self.pair.bigger.item)
+        if self._delete_crop.isChecked() or not self._keep_smaller.isChecked():
+            items.append(self.pair.smaller.item)
+        return items
 
-    def paths_to_delete(self) -> list[Path]:
-        """Return the file(s) the user marked for deletion in this row."""
-        if self.pair.is_crop:
-            return [self.pair.smaller_path] if self.checkbox.isChecked() else []
-        targets: list[Path] = []
-        if not self.keep_original.isChecked():
-            targets.append(self.pair.bigger_path)
-        if not self.keep_edited.isChecked():
-            targets.append(self.pair.smaller_path)
-        return targets
+    def finish(self) -> None:
+        """Lock the row after a file was moved away."""
+        self.keep_all()
+        self.setEnabled(False)
+        self._status_label.setText(tr("→ in Backup verschoben"))
 
-    def keep_only(self, keep_path: Path) -> None:
-        """Keep only ``keep_path`` and delete the other file (portrait/blur pairs only).
 
-        Called from the side-by-side viewer's "keep only this" buttons, which are
-        offered only for portrait/blur pairs; crop pairs never delete the original.
-        """
-        if self.pair.is_crop:
-            return
-        self.keep_original.setChecked(keep_path == self.pair.bigger_path)
-        self.keep_edited.setChecked(keep_path == self.pair.smaller_path)
+def _facts(pair: PairCandidate) -> str:
+    """Describe the sizes of both images and what deleting would free."""
+    return "  ·  ".join(
+        [
+            *_dimensions("Orig", pair.bigger),
+            *_dimensions("Edit", pair.smaller),
+            tr("→ {size} löschbar").format(size=human_size(pair.smaller.item.size)),
+        ]
+    )
 
-    def clear_deletion(self) -> None:
-        """Reset the row to keep everything (delete nothing)."""
-        if self.pair.is_crop:
-            self.checkbox.setChecked(False)
-        else:
-            self.keep_original.setChecked(True)
-            self.keep_edited.setChecked(True)
+
+def _dimensions(name: str, result: AnalysisResult) -> list[str]:
+    """Return width and height, or nothing when they are unknown."""
+    return [f"{name} {result.width}×{result.height}"] if result.width and result.height else []

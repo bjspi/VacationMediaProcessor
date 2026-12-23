@@ -1,4 +1,4 @@
-"""Standalone, backup-aware GPS metadata repair workflow."""
+"""Writes confirmed GPS positions into media files, independent of the apply pipeline."""
 
 from __future__ import annotations
 
@@ -7,36 +7,35 @@ import os
 import re
 import shutil
 from collections import defaultdict
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ..core.file_ops import copy_no_replace, require_unchanged_source
+from ..core.file_ops import require_unchanged_source
+from ..core.file_times import restore_file_times
+from ..core.generated_dirs import GENERATED_PREFIX, manifest_dir
+from ..core.i18n import tr
 from ..core.logging_config import get_logger
 from ..core.models import AppSettings, MediaItem, Phase, RawMetadata
-from ..core.processes import run_process
-from ..gps_repair import (
-    GpsAssignment,
-    GpsRepairEntryResult,
-    GpsRepairReport,
-    haversine_km,
-    is_valid_position,
-)
+from ..core.processes import run_exiftool
+from ..gps.positions import Position, distance_km
+from ..gps.records import GpsAssignment, GpsRepairEntryResult, GpsRepairReport
 from ..manifest import json_default
 from ..metadata import gps_coordinates, read_metadata_batch
-from ..tools import _set_windows_creation_time
+from .apply_item import back_up_source
 from .shared import (
     CancelCallback,
     PipelineCancelled,
+    PipelineError,
     ProgressCallback,
-    backup_dir,
     emit,
     make_run_id,
     raise_if_cancelled,
 )
 
 LOGGER = get_logger(__name__)
-READBACK_TOLERANCE_METRES = 2.0
+_READBACK_TOLERANCE_KM = 0.002
 
 # ExifTool writes the QuickTime ``Keys`` location atom only in real QuickTime
 # containers. HEIC/HEIF are ISO-BMFF based too, but ExifTool refuses the Keys
@@ -50,15 +49,12 @@ _QUICKTIME_LOCATION_SUFFIXES = {".mp4", ".mov", ".m4v"}
 _EXIFTOOL_NO_UPDATE_RE = re.compile(r"^\s*0 image files updated", re.MULTILINE)
 
 
-def _iso6709(latitude: float, longitude: float) -> str:
-    """Return a signed ISO-6709 location without invented altitude."""
-    return f"{latitude:+010.6f}{longitude:+011.6f}/"
-
-
-def gps_write_arguments(path: Path, latitude: float, longitude: float) -> list[str]:
-    """Return format-appropriate ExifTool assignments for one coordinate."""
+def gps_write_arguments(path: Path, position: Position) -> list[str]:
+    """Return format-appropriate ExifTool assignments for one position."""
+    latitude, longitude = position
     if path.suffix.lower() in _QUICKTIME_LOCATION_SUFFIXES:
-        return [f"-Keys:GPSCoordinates={_iso6709(latitude, longitude)}"]
+        # Signed ISO 6709 without an invented altitude.
+        return [f"-Keys:GPSCoordinates={latitude:+010.6f}{longitude:+011.6f}/"]
     return [
         f"-EXIF:GPSLatitude={abs(latitude):.8f}",
         f"-EXIF:GPSLatitudeRef={'N' if latitude >= 0 else 'S'}",
@@ -75,21 +71,77 @@ def _require_exiftool_update(stdout: str, path: Path) -> None:
     name the actual cause here instead.
     """
     if _EXIFTOOL_NO_UPDATE_RE.search(stdout or ""):
-        raise RuntimeError(
-            f"ExifTool hat {path.name} nicht verändert (0 image files updated); "
-            "das Dateiformat akzeptiert die verwendeten GPS-Tags nicht."
+        raise PipelineError(
+            tr("ExifTool hat {name} nicht verändert; das Dateiformat akzeptiert die GPS-Tags nicht.").format(
+                name=path.name
+            )
         )
 
 
-def _relative_or_name(path: Path, root: Path) -> Path:
-    try:
-        return path.relative_to(root)
-    except ValueError:
-        return Path(path.name)
+def apply_gps_assignments(
+    assignments: Sequence[GpsAssignment],
+    settings: AppSettings,
+    *,
+    create_backups: bool,
+    progress_callback: ProgressCallback | None = None,
+    cancel_callback: CancelCallback | None = None,
+) -> GpsRepairReport:
+    """Write confirmed positions one by one; a file that fails does not stop the others."""
+    report = GpsRepairReport(run_id=make_run_id())
+    for index, assignment in enumerate(assignments):
+        if cancel_callback is not None and cancel_callback():
+            report.cancelled = True
+            break
+        path = assignment.target.path
+        emit(progress_callback, Phase.GPS_REPAIR, index, len(assignments), f"GPS: {path.name}")
+        entry = GpsRepairEntryResult(assignment)
+        report.entries.append(entry)
+        try:
+            _repair_file(entry, settings, report.run_id if create_backups else None, cancel_callback)
+        except PipelineCancelled:
+            report.cancelled = True
+            entry.skipped = True
+            break
+        except Exception as exc:
+            LOGGER.exception("GPS repair failed for %s", path)
+            entry.error = str(exc)
+        emit(progress_callback, Phase.GPS_REPAIR, index + 1, len(assignments), f"GPS: {path.name}")
+    _write_manifests(report)
+    return report
+
+
+def _repair_file(
+    entry: GpsRepairEntryResult,
+    settings: AppSettings,
+    backup_run_id: str | None,
+    cancel_callback: CancelCallback | None,
+) -> None:
+    """Write one position, unless the file has got one since the scan."""
+    assignment = entry.assignment
+    target = assignment.target
+    if not assignment.position.is_valid:
+        latitude, longitude = assignment.position
+        raise PipelineError(
+            tr("Ungültige Zielkoordinate: {latitude}, {longitude}").format(latitude=latitude, longitude=longitude)
+        )
+    original = target.path.stat()
+    current = _read_one(MediaItem(target.path, target.root, target.kind), settings)
+    if current is None:
+        raise PipelineError(tr("ExifTool konnte die Datei vor dem Schreiben nicht lesen."))
+    if gps_coordinates(current.tags) is not None:
+        entry.skipped = True
+        entry.readback = current
+        return
+    raise_if_cancelled(cancel_callback)
+    if backup_run_id is not None:
+        entry.backup_path = back_up_source(target.path, target.root, backup_run_id)
+    entry.readback = _write_verified_copy(assignment, settings, original, cancel_callback)
+    entry.success = True
 
 
 def _read_one(item: MediaItem, settings: AppSettings) -> RawMetadata | None:
-    return read_metadata_batch([item], settings.tools.exiftool).get(item.path.resolve())
+    """Read the current metadata of a single file."""
+    return read_metadata_batch([item], settings.tools.exiftool).get(item.path)
 
 
 def _write_verified_copy(
@@ -98,51 +150,51 @@ def _write_verified_copy(
     original: os.stat_result,
     cancel_callback: CancelCallback | None,
 ) -> RawMetadata:
-    """Publish only a verified GPS write, even when persistent backups are off."""
-    target = assignment.target
-    path = target.path
+    """Replace a file only after its position could be read back from a copy."""
+    path = assignment.target.path
     # Keep the filename for timestamp inference and stage on the same filesystem.
-    with TemporaryDirectory(
-        dir=path.parent, prefix="_VacationMediaProcessor_GPS_", ignore_cleanup_errors=True
-    ) as folder:
+    with TemporaryDirectory(dir=path.parent, prefix=f"{GENERATED_PREFIX}GPS_", ignore_cleanup_errors=True) as folder:
         staged = Path(folder) / path.name
         shutil.copy2(path, staged)
         raise_if_cancelled(cancel_callback)
-        args = [settings.tools.exiftool, "-m", "-P", "-overwrite_original"]
-        args.extend(gps_write_arguments(path, assignment.lat, assignment.lon))
-        args.append(str(staged))
-        _require_exiftool_update(run_process(args).stdout, path)
+        arguments = [settings.tools.exiftool, "-m", "-P", "-overwrite_original"]
+        arguments += [*gps_write_arguments(path, assignment.position), str(staged)]
+        _require_exiftool_update(run_exiftool(arguments).stdout, path)
         raise_if_cancelled(cancel_callback)
-        _restore_file_times(staged, original)
-        readback = _read_one(MediaItem(staged, staged.parent, target.kind), settings)
-        coords = gps_coordinates(readback.tags) if readback else None
-        if (
-            readback is None
-            or coords is None
-            or haversine_km(coords, (assignment.lat, assignment.lon)) * 1000 > READBACK_TOLERANCE_METRES
-        ):
-            raise RuntimeError("GPS-Readback stimmt nicht mit der gewünschten Position überein.")
+        restore_file_times(staged, original)
+        readback = _read_one(MediaItem(staged, staged.parent, assignment.target.kind), settings)
+        written = gps_coordinates(readback.tags) if readback is not None else None
+        if written is None or distance_km(written, assignment.position) > _READBACK_TOLERANCE_KM:
+            raise PipelineError(
+                tr("Die gespeicherte Position weicht von der gewünschten ab; die Datei bleibt unverändert.")
+            )
         require_unchanged_source(path, original)
         raise_if_cancelled(cancel_callback)
         staged.replace(path)
-        readback.source_file = str(path)
-        readback.tags["SourceFile"] = str(path)
-        readback.tags["System:Directory"] = str(path.parent)
-        return readback
+    # The metadata was read from the copy, but from now on describes the original path.
+    readback.source_file = str(path)
+    readback.tags["SourceFile"] = str(path)
+    readback.tags["System:Directory"] = str(path.parent)
+    return readback
 
 
-def _restore_file_times(path: Path, stat_result: os.stat_result) -> None:
-    """Keep a metadata-only repair from changing filesystem timestamps."""
-    os.utime(path, ns=(stat_result.st_atime_ns, stat_result.st_mtime_ns))
-    if os.name == "nt":
+def _write_manifests(report: GpsRepairReport) -> None:
+    """Document the run in every scanned folder it touched."""
+    by_root: dict[Path, list[GpsRepairEntryResult]] = defaultdict(list)
+    for entry in report.entries:
+        by_root[entry.assignment.target.root].append(entry)
+    for root, entries in by_root.items():
         try:
-            _set_windows_creation_time(path, getattr(stat_result, "st_birthtime", stat_result.st_ctime))
-        except OSError:
-            LOGGER.warning("Could not restore Windows creation time for %s", path, exc_info=True)
+            report.manifest_paths.append(_write_manifest(root, report, entries))
+        except OSError as exc:
+            LOGGER.exception("Could not write GPS repair manifest under %s", root)
+            last = entries[-1]
+            last.error = "; ".join(filter(None, (last.error, f"Manifest: {exc}")))
 
 
 def _write_manifest(root: Path, report: GpsRepairReport, entries: list[GpsRepairEntryResult]) -> Path:
-    path = root / "_VacationMediaProcessor_Manifest" / f"{report.run_id}_gps_repair.json"
+    """Write what happened to the files of one scanned folder."""
+    path = manifest_dir(root) / f"{report.run_id}_gps_repair.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "created_at": datetime.now().isoformat(timespec="seconds"),
@@ -154,8 +206,8 @@ def _write_manifest(root: Path, report: GpsRepairReport, entries: list[GpsRepair
                 "path": entry.assignment.target.path,
                 "method": entry.assignment.method,
                 "anchors": entry.assignment.anchor_paths,
-                "latitude": entry.assignment.lat,
-                "longitude": entry.assignment.lon,
+                "latitude": entry.assignment.position.latitude,
+                "longitude": entry.assignment.position.longitude,
                 "backup_path": entry.backup_path,
                 "success": entry.success,
                 "skipped": entry.skipped,
@@ -166,74 +218,3 @@ def _write_manifest(root: Path, report: GpsRepairReport, entries: list[GpsRepair
     }
     path.write_text(json.dumps(payload, default=json_default, indent=2, sort_keys=True), encoding="utf-8")
     return path
-
-
-def apply_gps_assignments(
-    assignments: list[GpsAssignment],
-    settings: AppSettings,
-    *,
-    create_backups: bool,
-    progress_callback: ProgressCallback | None = None,
-    cancel_callback: CancelCallback | None = None,
-) -> GpsRepairReport:
-    """Write confirmed coordinates independently, continuing after per-file errors."""
-    report = GpsRepairReport(run_id=make_run_id())
-    total = len(assignments)
-    for index, assignment in enumerate(assignments, start=1):
-        if cancel_callback is not None and cancel_callback():
-            report.cancelled = True
-            break
-        path = assignment.target.path
-        entry = GpsRepairEntryResult(assignment=assignment)
-        report.entries.append(entry)
-        emit(progress_callback, Phase.GPS_REPAIR, index - 1, total, f"GPS: {path.name}")
-        try:
-            if not is_valid_position(assignment.lat, assignment.lon):
-                raise RuntimeError(
-                    f"Ungültige Zielkoordinate {assignment.lat}, {assignment.lon}; "
-                    "erwartet werden -90..90 und -180..180."
-                )
-            stat_result = path.stat()
-            item = MediaItem(path, assignment.target.root, assignment.target.kind)
-            before = _read_one(item, settings)
-            if before is None:
-                raise RuntimeError("ExifTool konnte die Datei vor dem Schreiben nicht lesen.")
-            if gps_coordinates(before.tags) is not None:
-                entry.skipped = True
-                entry.readback = before
-                continue
-            raise_if_cancelled(cancel_callback)
-            if create_backups:
-                destination = backup_dir(assignment.target.root, report.run_id) / _relative_or_name(
-                    path, assignment.target.root
-                )
-                copy_no_replace(path, destination)
-                entry.backup_path = destination
-
-            raise_if_cancelled(cancel_callback)
-            entry.readback = _write_verified_copy(assignment, settings, stat_result, cancel_callback)
-            entry.success = True
-        except PipelineCancelled:
-            report.cancelled = True
-            entry.skipped = True
-            break
-        except Exception as exc:
-            LOGGER.exception("GPS repair failed for %s", path)
-            entry.error = str(exc)
-        finally:
-            emit(progress_callback, Phase.GPS_REPAIR, index, total, f"GPS: {path.name}")
-
-    by_root: dict[Path, list[GpsRepairEntryResult]] = defaultdict(list)
-    for entry in report.entries:
-        by_root[entry.assignment.target.root].append(entry)
-    for root, entries in by_root.items():
-        try:
-            report.manifest_paths.append(_write_manifest(root, report, entries))
-        except OSError as exc:
-            LOGGER.exception("Could not write GPS repair manifest under %s", root)
-            if entries:
-                entries[-1].error = "; ".join(part for part in (entries[-1].error, f"Manifest: {exc}") if part)
-    return report
-
-
-__all__ = ["READBACK_TOLERANCE_METRES", "apply_gps_assignments", "gps_write_arguments"]

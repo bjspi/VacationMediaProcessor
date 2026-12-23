@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import tempfile
 import unittest
@@ -20,17 +19,17 @@ from vmp.core.models import (
     RawMetadata,
 )
 from vmp.core.processes import ProcessResult
-from vmp.core.settings import _settings_from_payload
-from vmp.gps_repair import (
+from vmp.core.settings import settings_from_payload
+from vmp.gps.positions import Position, normalize_position
+from vmp.gps.records import (
     GpsAssignment,
     GpsRepairEntryResult,
     GpsRepairRecord,
     GpsRepairReport,
     GpsSuggestionMethod,
     GpsSuggestionStatus,
-    build_gps_suggestions,
-    normalize_position,
 )
+from vmp.gps.suggestions import build_gps_suggestions
 from vmp.metadata import gps_coordinates
 from vmp.pipeline.gps_repair import apply_gps_assignments, gps_write_arguments
 
@@ -50,8 +49,7 @@ def record(
     name: str,
     minutes: int,
     *,
-    lat: float | None = None,
-    lon: float | None = None,
+    position: tuple[float, float] | None = None,
     make: str = "Apple",
     model: str = "iPhone 17",
     confidence: Confidence = Confidence.HIGH,
@@ -64,8 +62,7 @@ def record(
         local_dt=BASE + timedelta(minutes=minutes),
         confidence=confidence,
         date_only=False,
-        lat=lat,
-        lon=lon,
+        position=Position(*position) if position else None,
         make=make,
         model=model,
     )
@@ -73,21 +70,21 @@ def record(
 
 class GpsSuggestionTests(unittest.TestCase):
     def test_same_device_bracket_is_safe_and_time_weighted(self) -> None:
-        before = record("before.jpg", 0, lat=52.0, lon=13.0)
+        before = record("before.jpg", 0, position=(52.0, 13.0))
         target = record("target.jpg", 5)
-        after = record("after.jpg", 20, lat=52.0, lon=13.02)
+        after = record("after.jpg", 20, position=(52.0, 13.02))
 
         suggestion = build_gps_suggestions([before, target, after], GpsRepairSettings())[0]
 
         self.assertEqual(suggestion.status, GpsSuggestionStatus.SAFE)
         self.assertEqual(suggestion.method, GpsSuggestionMethod.INTERPOLATED)
-        self.assertAlmostEqual(suggestion.lon or 0, 13.005, places=4)
+        self.assertAlmostEqual(suggestion.position.longitude, 13.005, places=4)
 
     def test_cross_device_pair_requires_review_without_cluster(self) -> None:
         target = record("camera.jpg", 5, make="Canon", model="R6")
         anchors = [
-            record("a.jpg", 0, lat=52.0, lon=13.0),
-            record("b.jpg", 10, lat=52.0, lon=13.005),
+            record("a.jpg", 0, position=(52.0, 13.0)),
+            record("b.jpg", 10, position=(52.0, 13.005)),
         ]
         suggestion = build_gps_suggestions([*anchors, target], GpsRepairSettings())[0]
         self.assertEqual(suggestion.status, GpsSuggestionStatus.REVIEW)
@@ -95,33 +92,39 @@ class GpsSuggestionTests(unittest.TestCase):
     def test_stationary_cluster_promotes_cross_device_but_keeps_interpolation(self) -> None:
         target = record("camera.jpg", 15, make="Canon", model="R6")
         anchors = [
-            record("a.jpg", 0, lat=52.0, lon=13.000),
-            record("b.jpg", 10, lat=52.0, lon=13.001),
-            record("c.jpg", 20, lat=52.0, lon=13.002),
+            record("a.jpg", 0, position=(52.0, 13.000)),
+            record("b.jpg", 10, position=(52.0, 13.001)),
+            record("c.jpg", 20, position=(52.0, 13.002)),
         ]
         suggestion = build_gps_suggestions([*anchors, target], GpsRepairSettings())[0]
         self.assertEqual(suggestion.status, GpsSuggestionStatus.SAFE)
         self.assertEqual(suggestion.method, GpsSuggestionMethod.CLUSTER_SUPPORTED)
-        self.assertAlmostEqual(suggestion.lon or 0, 13.0015, places=5)
+        self.assertAlmostEqual(suggestion.position.longitude, 13.0015, places=5)
 
     def test_single_same_device_anchor_is_safe_only_inside_two_minutes(self) -> None:
-        anchor = record("a.jpg", 0, lat=52.0, lon=13.0)
+        anchor = record("a.jpg", 0, position=(52.0, 13.0))
         safe = build_gps_suggestions([anchor, record("safe.jpg", 2)], GpsRepairSettings())[0]
         review = build_gps_suggestions([anchor, record("review.jpg", 3)], GpsRepairSettings())[0]
         self.assertEqual(safe.status, GpsSuggestionStatus.SAFE)
         self.assertEqual(review.status, GpsSuggestionStatus.REVIEW)
 
+    def test_close_anchor_helps_although_the_next_one_is_hours_away(self) -> None:
+        anchors = [record("a.jpg", 0, position=(52.0, 13.0)), record("b.jpg", 600, position=(48.0, 11.0))]
+        suggestion = build_gps_suggestions([*anchors, record("target.jpg", 1)], GpsRepairSettings())[0]
+        self.assertEqual(suggestion.status, GpsSuggestionStatus.SAFE)
+        self.assertEqual(suggestion.position, (52.0, 13.0))
+
     def test_low_confidence_time_has_map_context_only(self) -> None:
-        anchor = record("a.jpg", 0, lat=52.0, lon=13.0)
+        anchor = record("a.jpg", 0, position=(52.0, 13.0))
         target = record("low.jpg", 1, confidence=Confidence.LOW)
         suggestion = build_gps_suggestions([anchor, target], GpsRepairSettings())[0]
         self.assertEqual(suggestion.status, GpsSuggestionStatus.MANUAL)
-        self.assertFalse(suggestion.has_position)
+        self.assertIsNone(suggestion.position)
 
     def test_pair_beyond_review_cap_is_manual(self) -> None:
-        before = record("a.jpg", 0, lat=52.0, lon=13.0)
+        before = record("a.jpg", 0, position=(52.0, 13.0))
         target = record("target.jpg", 150)
-        after = record("b.jpg", 300, lat=52.0, lon=13.01)
+        after = record("b.jpg", 300, position=(52.0, 13.01))
         suggestion = build_gps_suggestions([before, target, after], GpsRepairSettings())[0]
         self.assertEqual(suggestion.status, GpsSuggestionStatus.MANUAL)
 
@@ -146,8 +149,8 @@ class GpsMetadataTests(unittest.TestCase):
         )
 
     def test_writer_uses_exif_for_png_and_iso6709_for_mp4(self) -> None:
-        png = gps_write_arguments(Path("photo.png"), -33.5, -70.6)
-        video = gps_write_arguments(Path("clip.mp4"), 52.52, 13.405)
+        png = gps_write_arguments(Path("photo.png"), Position(-33.5, -70.6))
+        video = gps_write_arguments(Path("clip.mp4"), Position(52.52, 13.405))
         self.assertIn("-EXIF:GPSLatitudeRef=S", png)
         self.assertIn("-EXIF:GPSLongitudeRef=W", png)
         self.assertEqual(video, ["-Keys:GPSCoordinates=+52.520000+013.405000/"])
@@ -158,7 +161,7 @@ class GpsMetadataTests(unittest.TestCase):
         # from a HEIC anyway.
         for name in ("shot.heic", "shot.HEIF"):
             with self.subTest(name=name):
-                args = gps_write_arguments(Path(name), 52.52, 13.405)
+                args = gps_write_arguments(Path(name), Position(52.52, 13.405))
                 self.assertEqual(
                     args,
                     [
@@ -175,19 +178,19 @@ class GpsMetadataTests(unittest.TestCase):
             path = root / "photo.heic"
             path.write_bytes(b"image")
             target = GpsRepairRecord(path, root, MediaKind.IMAGE, BASE, Confidence.HIGH, False)
-            assignment = GpsAssignment(target, 52.52, 13.405, GpsSuggestionMethod.MANUAL)
+            assignment = GpsAssignment(target, Position(52.52, 13.405), GpsSuggestionMethod.MANUAL)
             empty = RawMetadata(str(path), {})
             with (
                 patch("vmp.pipeline.gps_repair._read_one", return_value=empty),
                 patch(
-                    "vmp.pipeline.gps_repair.run_process",
+                    "vmp.pipeline.gps_repair.run_exiftool",
                     return_value=exiftool_result(REFUSED_STDOUT),
                 ),
             ):
-                report = apply_gps_assignments([assignment], _settings_from_payload({}), create_backups=False)
+                report = apply_gps_assignments([assignment], settings_from_payload({}), create_backups=False)
         self.assertEqual(report.changed, 0)
         self.assertEqual(report.failed, 1)
-        self.assertIn("0 image files updated", report.entries[0].error)
+        self.assertIn("nicht verändert", report.entries[0].error)
 
     def test_unwrapped_map_longitude_is_folded_back_into_range(self) -> None:
         # Leaflet reports 200.0 for a click on the world copy east of the
@@ -205,19 +208,19 @@ class GpsMetadataTests(unittest.TestCase):
             path = root / "photo.png"
             path.write_bytes(b"image")
             target = GpsRepairRecord(path, root, MediaKind.IMAGE, BASE, Confidence.HIGH, False)
-            assignment = GpsAssignment(target, 48.0, 200.0, GpsSuggestionMethod.MANUAL)
+            assignment = GpsAssignment(target, Position(48.0, 200.0), GpsSuggestionMethod.MANUAL)
             with (
                 patch("vmp.pipeline.gps_repair._read_one") as read_one,
-                patch("vmp.pipeline.gps_repair.run_process") as process,
+                patch("vmp.pipeline.gps_repair.run_exiftool") as process,
             ):
-                report = apply_gps_assignments([assignment], _settings_from_payload({}), create_backups=False)
+                report = apply_gps_assignments([assignment], settings_from_payload({}), create_backups=False)
         self.assertEqual(report.failed, 1)
         self.assertIn("Ungültige Zielkoordinate", report.entries[0].error)
         process.assert_not_called()
         read_one.assert_not_called()
 
     def test_settings_load_and_clamp_gps_thresholds(self) -> None:
-        settings = _settings_from_payload(
+        settings = settings_from_payload(
             {
                 "gps_repair": {
                     "single_safe_minutes": 7,
@@ -245,7 +248,7 @@ class GpsMetadataTests(unittest.TestCase):
                 confidence=Confidence.HIGH,
                 date_only=False,
             )
-            assignment = GpsAssignment(target, 52.52, 13.405, GpsSuggestionMethod.MANUAL)
+            assignment = GpsAssignment(target, Position(52.52, 13.405), GpsSuggestionMethod.MANUAL)
             before = RawMetadata(str(path), {})
             after = RawMetadata(
                 str(path),
@@ -253,11 +256,11 @@ class GpsMetadataTests(unittest.TestCase):
             )
             with (
                 patch("vmp.pipeline.gps_repair._read_one", side_effect=[before, after]),
-                patch("vmp.pipeline.gps_repair.run_process", return_value=exiftool_result()),
+                patch("vmp.pipeline.gps_repair.run_exiftool", return_value=exiftool_result()),
             ):
                 report = apply_gps_assignments(
                     [assignment],
-                    _settings_from_payload({}),
+                    settings_from_payload({}),
                     create_backups=True,
                 )
             self.assertEqual(report.changed, 1)
@@ -272,7 +275,7 @@ class GpsMetadataTests(unittest.TestCase):
                 path = root / "photo.jpg"
                 path.write_bytes(b"original")
                 target = GpsRepairRecord(path, root, MediaKind.IMAGE, BASE, Confidence.HIGH, False)
-                assignment = GpsAssignment(target, 1, 2, GpsSuggestionMethod.MANUAL)
+                assignment = GpsAssignment(target, Position(1, 2), GpsSuggestionMethod.MANUAL)
                 empty = RawMetadata(str(path), {})
 
                 def partial_write(args: list[str]) -> ProcessResult:
@@ -281,11 +284,11 @@ class GpsMetadataTests(unittest.TestCase):
 
                 with (
                     patch("vmp.pipeline.gps_repair._read_one", return_value=empty),
-                    patch("vmp.pipeline.gps_repair.run_process", side_effect=partial_write) as writer,
+                    patch("vmp.pipeline.gps_repair.run_exiftool", side_effect=partial_write) as writer,
                 ):
                     report = apply_gps_assignments(
                         [assignment],
-                        _settings_from_payload({}),
+                        settings_from_payload({}),
                         create_backups=False,
                         cancel_callback=lambda cancel=cancel, writer=writer: cancel and writer.called,
                     )
@@ -300,13 +303,13 @@ class GpsMetadataTests(unittest.TestCase):
             path = root / "photo.png"
             path.write_bytes(b"image")
             target = GpsRepairRecord(path, root, MediaKind.IMAGE, BASE, Confidence.HIGH, False)
-            assignment = GpsAssignment(target, 1.0, 2.0, GpsSuggestionMethod.MANUAL)
+            assignment = GpsAssignment(target, Position(1.0, 2.0), GpsSuggestionMethod.MANUAL)
             current = RawMetadata(str(path), {"GPS:GPSLatitude": "52", "GPS:GPSLongitude": "13"})
             with (
                 patch("vmp.pipeline.gps_repair._read_one", return_value=current),
-                patch("vmp.pipeline.gps_repair.run_process", return_value=exiftool_result()) as process,
+                patch("vmp.pipeline.gps_repair.run_exiftool", return_value=exiftool_result()) as process,
             ):
-                report = apply_gps_assignments([assignment], _settings_from_payload({}), create_backups=False)
+                report = apply_gps_assignments([assignment], settings_from_payload({}), create_backups=False)
             self.assertEqual(report.changed, 0)
             self.assertEqual(report.failed, 0)
             self.assertTrue(report.entries[0].skipped)
@@ -322,8 +325,7 @@ class GpsMetadataTests(unittest.TestCase):
             assignments = [
                 GpsAssignment(
                     GpsRepairRecord(path, root, MediaKind.IMAGE, BASE, Confidence.HIGH, False),
-                    52.52,
-                    13.405,
+                    Position(52.52, 13.405),
                     GpsSuggestionMethod.MANUAL,
                 )
                 for path in paths
@@ -338,9 +340,9 @@ class GpsMetadataTests(unittest.TestCase):
                     "vmp.pipeline.gps_repair._read_one",
                     side_effect=[RuntimeError("broken"), before, after],
                 ),
-                patch("vmp.pipeline.gps_repair.run_process", return_value=exiftool_result()),
+                patch("vmp.pipeline.gps_repair.run_exiftool", return_value=exiftool_result()),
             ):
-                report = apply_gps_assignments(assignments, _settings_from_payload({}), create_backups=False)
+                report = apply_gps_assignments(assignments, settings_from_payload({}), create_backups=False)
             self.assertEqual(report.changed, 1)
             self.assertEqual(report.failed, 1)
             self.assertEqual(len(report.entries), 2)
@@ -353,15 +355,15 @@ class GpsRepairDialogTests(unittest.TestCase):
 
         cls.app = QApplication.instance() or QApplication([])
 
-    @patch("vmp.gui.gps.dialog.webengine_available", return_value=False)
+    @patch("vmp.gui.gps.map_panel.webengine_available", return_value=False)
     def test_offline_dialog_starts_unchecked_and_safe_button_selects_only_safe(self, _webengine) -> None:
         from PyQt6.QtCore import Qt
 
         from vmp.gui.gps.dialog import GpsRepairDialog
 
         anchors = [
-            record("before.jpg", 0, lat=52.0, lon=13.0),
-            record("after.jpg", 10, lat=52.0, lon=13.005),
+            record("before.jpg", 0, position=(52.0, 13.0)),
+            record("after.jpg", 10, position=(52.0, 13.005)),
         ]
         target = record("target.jpg", 5)
         dialog = GpsRepairDialog(
@@ -371,18 +373,16 @@ class GpsRepairDialogTests(unittest.TestCase):
             thumbnail_workers=0,
         )
         try:
-            item = dialog.tree.topLevelItem(0)
+            item = dialog.media_list.topLevelItem(0)
             self.assertEqual(item.checkState(0), Qt.CheckState.Unchecked)
-            self.assertFalse(dialog.pin_apply_button.isEnabled())
-            dialog._select_safe()
+            self.assertFalse(dialog.map_panel.confirm_button.isEnabled())
+            dialog._choose_safe()
             self.assertEqual(item.checkState(0), Qt.CheckState.Checked)
-            self.assertIn("QTreeWidget::indicator:checked", dialog.tree.styleSheet())
-            self.assertIn("check.svg", dialog.tree.styleSheet())
             self.assertTrue(dialog.apply_button.isEnabled())
         finally:
             dialog.close()
 
-    @patch("vmp.gui.gps.dialog.webengine_available", return_value=False)
+    @patch("vmp.gui.gps.map_panel.webengine_available", return_value=False)
     def test_geometry_position_is_relative_to_parent_top_left(self, _webengine) -> None:
         from PyQt6.QtCore import QPoint
         from PyQt6.QtWidgets import QWidget
@@ -415,28 +415,28 @@ class GpsRepairDialogTests(unittest.TestCase):
             restored.close()
             parent.close()
 
-    @patch("vmp.gui.gps.dialog.webengine_available", return_value=False)
+    @patch("vmp.gui.gps.map_panel.webengine_available", return_value=False)
     def test_map_always_contains_device_specific_used_anchors(self, _webengine) -> None:
         from vmp.gui.gps.dialog import GpsRepairDialog
 
         records = [
-            record("iphone-before.jpg", 0, lat=52.0, lon=13.0),
-            record("canon-1.jpg", 3, lat=52.1, lon=13.1, make="Canon", model="R6"),
-            record("canon-2.jpg", 4, lat=52.2, lon=13.2, make="Canon", model="R6"),
+            record("iphone-before.jpg", 0, position=(52.0, 13.0)),
+            record("canon-1.jpg", 3, position=(52.1, 13.1), make="Canon", model="R6"),
+            record("canon-2.jpg", 4, position=(52.2, 13.2), make="Canon", model="R6"),
             record("target.jpg", 5),
-            record("canon-3.jpg", 6, lat=52.3, lon=13.3, make="Canon", model="R6"),
-            record("canon-4.jpg", 7, lat=52.4, lon=13.4, make="Canon", model="R6"),
-            record("iphone-after.jpg", 10, lat=52.0, lon=13.005),
+            record("canon-3.jpg", 6, position=(52.3, 13.3), make="Canon", model="R6"),
+            record("canon-4.jpg", 7, position=(52.4, 13.4), make="Canon", model="R6"),
+            record("iphone-after.jpg", 10, position=(52.0, 13.005)),
         ]
         dialog = GpsRepairDialog(None, records, GpsRepairSettings(), thumbnail_workers=0)
         try:
-            payload = json.loads(dialog._bridge.get_payload())
-            used = {point["label"].split(" · ", 1)[0] for point in payload["context"] if point["immediate"]}
+            scene = dialog.map_panel._bridge.scene
+            used = {point["label"].split(" · ", 1)[0] for point in scene["context"] if point["immediate"]}
             self.assertEqual(used, {"iphone-before.jpg", "iphone-after.jpg"})
         finally:
             dialog.close()
 
-    @patch("vmp.gui.gps.dialog.webengine_available", return_value=False)
+    @patch("vmp.gui.gps.map_panel.webengine_available", return_value=False)
     def test_apply_report_survives_repairing_the_last_missing_file(self, _webengine) -> None:
         """Writing the final missing positions empties the tree without a crash.
 
@@ -449,7 +449,7 @@ class GpsRepairDialogTests(unittest.TestCase):
         from vmp.gui.gps.dialog import GpsRepairDialog
 
         records = [
-            record("anchor.jpg", 0, lat=52.0, lon=13.0),
+            record("anchor.jpg", 0, position=(52.0, 13.0)),
             record("t1.jpg", 5),
             record("t2.jpg", 10),
         ]
@@ -458,12 +458,12 @@ class GpsRepairDialogTests(unittest.TestCase):
             entries = []
             for name in ("t1.jpg", "t2.jpg"):
                 path = Path("C:/trip") / name
-                dialog.tree.clearSelection()
-                dialog.tree.setCurrentItem(dialog._items[path])
-                dialog._items[path].setSelected(True)
-                dialog._draft_pin = (52.001, 13.001)
-                dialog._apply_pin_to_selection()
-                assignment = dialog._manual[path]
+                dialog.media_list.clearSelection()
+                dialog.media_list.setCurrentItem(dialog.media_list._items[path])
+                dialog.media_list._items[path].setSelected(True)
+                dialog.map_panel.move_pin(52.001, 13.001)
+                dialog.apply_pin_to_selection()
+                assignment = dialog.review.manual[path]
                 readback = RawMetadata(
                     str(path),
                     {"GPS:GPSLatitude": "52.001", "GPS:GPSLongitude": "13.001"},
@@ -474,101 +474,62 @@ class GpsRepairDialogTests(unittest.TestCase):
             with patch.object(QMessageBox, "exec", return_value=QMessageBox.StandardButton.Ok):
                 dialog.apply_report(report)
 
-            self.assertEqual(dialog.tree.topLevelItemCount(), 0)
-            self.assertEqual(dialog.remaining_missing, 0)
-            self.assertFalse(dialog._checked)
-            self.assertFalse(dialog._manual)
-            self.assertFalse(dialog.pin_apply_button.isEnabled())
+            self.assertEqual(dialog.media_list.topLevelItemCount(), 0)
+            self.assertFalse(dialog.review.suggestions)
+            self.assertFalse(dialog.review.chosen)
+            self.assertFalse(dialog.review.manual)
+            self.assertFalse(dialog.map_panel.confirm_button.isEnabled())
         finally:
             dialog.close()
 
-    @patch("vmp.gui.gps.dialog.webengine_available", return_value=False)
+    @patch("vmp.gui.gps.map_panel.webengine_available", return_value=False)
     def test_manual_position_advances_past_the_edited_selection(self, _webengine) -> None:
         from vmp.gui.gps.dialog import GpsRepairDialog
 
         records = [
-            record("before.jpg", 0, lat=52.0, lon=13.0),
+            record("before.jpg", 0, position=(52.0, 13.0)),
             record("target-1.jpg", 5),
             record("target-2.jpg", 10),
             record("target-3.jpg", 15),
-            record("after.jpg", 20, lat=52.01, lon=13.01),
+            record("after.jpg", 20, position=(52.01, 13.01)),
         ]
         dialog = GpsRepairDialog(None, records, GpsRepairSettings(), thumbnail_workers=0)
         try:
             target_1 = Path("C:/trip/target-1.jpg")
             target_2 = Path("C:/trip/target-2.jpg")
             target_3 = Path("C:/trip/target-3.jpg")
-            first = dialog._items[target_1]
-            second = dialog._items[target_2]
-            dialog.tree.clearSelection()
-            dialog.tree.setCurrentItem(first)
+            first = dialog.media_list._items[target_1]
+            second = dialog.media_list._items[target_2]
+            dialog.media_list.clearSelection()
+            dialog.media_list.setCurrentItem(first)
             first.setSelected(True)
             second.setSelected(True)
-            dialog._draft_pin = (52.005, 13.005)
+            dialog.map_panel.move_pin(52.005, 13.005)
 
-            dialog._apply_pin_to_selection()
+            dialog.apply_pin_to_selection()
 
-            self.assertIn(target_1, dialog._manual)
-            self.assertIn(target_2, dialog._manual)
-            self.assertEqual(dialog._active_path(), target_3)
-            self.assertEqual(dialog.tree.selectedItems(), [dialog._items[target_3]])
+            self.assertIn(target_1, dialog.review.manual)
+            self.assertIn(target_2, dialog.review.manual)
+            self.assertEqual(dialog.media_list.active_path(), target_3)
+            self.assertEqual(dialog.media_list.selectedItems(), [dialog.media_list._items[target_3]])
         finally:
             dialog.close()
 
-    @patch("vmp.gui.gps.dialog.webengine_available", return_value=False)
+    @patch("vmp.gui.gps.map_panel.webengine_available", return_value=False)
     def test_pin_from_the_page_is_wrapped_and_range_checked(self, _webengine) -> None:
         from vmp.gui.gps.dialog import GpsRepairDialog
 
-        records = [record("anchor.jpg", 0, lat=52.0, lon=13.0), record("target.jpg", 5)]
+        records = [record("anchor.jpg", 0, position=(52.0, 13.0)), record("target.jpg", 5)]
         dialog = GpsRepairDialog(None, records, GpsRepairSettings(), thumbnail_workers=0)
         try:
-            dialog._pin_moved(48.0, 200.0)
-            self.assertEqual(dialog._draft_pin, (48.0, -160.0))
+            dialog.map_panel.move_pin(48.0, 200.0)
+            self.assertEqual(dialog.map_panel.pin, (48.0, -160.0))
 
             # A latitude cannot be wrapped; keep the previous draft instead.
-            dialog._pin_moved(120.0, 13.0)
-            self.assertEqual(dialog._draft_pin, (48.0, -160.0))
+            dialog.map_panel.move_pin(120.0, 13.0)
+            self.assertEqual(dialog.map_panel.pin, (48.0, -160.0))
         finally:
             dialog.close()
-
-
-class GpsMapConfigurationTests(unittest.TestCase):
-    def test_anchor_tooltip_expands_only_after_a_longer_hover(self) -> None:
-        from vmp.gui.gps.map_view import MAP_HTML
-
-        self.assertIn("ANCHOR_PREVIEW_DELAY_MS=700", MAP_HTML)
-        self.assertIn("bindExpandableAnchorTooltip(marker", MAP_HTML)
-        self.assertIn("gps-media-expanded .gps-media-card img", MAP_HTML)
-        self.assertIn("marker.on('mouseout',resetPreview)", MAP_HTML)
-
-    def test_map_reports_only_wrapped_pin_coordinates(self) -> None:
-        from vmp.gui.gps.map_view import MAP_HTML
-
-        # Leaflet hands out unwrapped longitudes on repeated world copies, so
-        # every path to the bridge must go through reportPin()/wrap().
-        self.assertIn("var wrapped=latlng.wrap();", MAP_HTML)
-        self.assertIn("reportPin(pin.getLatLng())", MAP_HTML)
-        self.assertIn("reportPin(e.latlng)", MAP_HTML)
-        self.assertEqual(MAP_HTML.count("bridge.pin_moved("), 1)
-
-    def test_file_backed_map_may_load_leaflet_and_tiles(self) -> None:
-        from unittest.mock import Mock, call
-
-        from PyQt6.QtWebEngineCore import QWebEngineSettings
-
-        from vmp.gui.gps.map_view import configure_local_map_settings
-
-        settings = Mock()
-        configure_local_map_settings(settings)
-
-        self.assertEqual(
-            settings.setAttribute.call_args_list,
-            [
-                call(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True),
-                call(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True),
-                call(QWebEngineSettings.WebAttribute.JavascriptEnabled, True),
-            ],
-        )
 
 
 class GpsRepairCompletionTests(unittest.TestCase):
@@ -588,8 +549,8 @@ class GpsRepairCompletionTests(unittest.TestCase):
         flow.settings_model = AppSettings()
         flow.status_label = Mock()
         flow._set_busy = Mock()
-        flow._apply_table_filters = Mock()
-        flow._update_missing_gps_badge = Mock()
+        flow.table = Mock()
+        flow._update_badges = Mock()
         flow._gps_repair_dialog = Mock()
         callbacks = []
         report = GpsRepairReport(run_id="run")
@@ -638,18 +599,18 @@ class GpsRepairCompletionTests(unittest.TestCase):
         flow = Flow()
         flow.results = [scanned]
         flow.plans = [MediaPlan(analysis=scanned)]
+        flow._row_by_path = {item.path: 0}
         flow._backup_paths = {}
         flow.settings_model = AppSettings()
         flow.status_label = Mock()
         flow._set_busy = Mock()
-        flow._apply_table_filters = Mock()
-        flow._update_missing_gps_badge = Mock()
-        flow._refresh_table_row = Mock()
+        flow.table = Mock()
+        flow._update_badges = Mock()
         flow._gps_repair_dialog = None
 
         target = GpsRepairRecord(item.path, root, MediaKind.VIDEO, BASE, Confidence.HIGH, False)
         entry = GpsRepairEntryResult(
-            assignment=GpsAssignment(target, 52.52, 13.405, GpsSuggestionMethod.MANUAL),
+            assignment=GpsAssignment(target, Position(52.52, 13.405), GpsSuggestionMethod.MANUAL),
             success=True,
             readback=RawMetadata(
                 str(item.path),

@@ -3,23 +3,21 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from ..core.models import MediaKind, RawMetadata
+from ..core.models import FILENAME_SOURCE, MediaKind, RawMetadata
 from .parsing import (
     get_first_str,
-    parse_exif_datetime,
-    parse_exif_datetime_with_offset,
     parse_filename_date_only,
     parse_filename_datetime,
     parse_gps_datetime,
-    parse_iso_datetime,
     parse_offset,
+    parse_tag_datetime,
 )
 
 
@@ -42,17 +40,10 @@ class TimeCandidate:
     offset: timedelta | None
     source_tags: tuple[str, ...]
     score: int
-    is_embedded_offset: bool = False
 
 
-@dataclass(slots=True)
-class ResolutionEvidence:
-    """Evidence gathered while resolving timestamps."""
-
-    matched_tags: list[str] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
-    notes: list[str] = field(default_factory=list)
-
+FILENAME_DATETIME_LABEL = "filename_datetime"
+FILENAME_DATE_ONLY_LABEL = "filename_date_only"
 
 DATETIME_KEY_HINT_RE = re.compile(r"(date|time|timestamp|creation)", re.IGNORECASE)
 
@@ -60,7 +51,6 @@ OFFSET_KEY_HINT_RE = re.compile(
     r"(utc[_:\-. ]?offset|offsettime|timezone|time[_:\-. ]?zone|tzoffset)",
     re.IGNORECASE,
 )
-
 
 LOCAL_EXIF_KEYS = (
     "Composite:SubSecDateTimeOriginal",
@@ -89,19 +79,35 @@ OFFSET_KEYS = (
     "Samsung:SamsungAndroidUtcOffset",
 )
 
-UTC_KEYS = (
-    "QuickTime:CreateDate",
-    "QuickTime:ModifyDate",
-    "QuickTime:TrackCreateDate",
-    "QuickTime:TrackModifyDate",
-    "QuickTime:MediaCreateDate",
-    "QuickTime:MediaModifyDate",
-    "Track1:TrackCreateDate",
-    "Track1:TrackModifyDate",
-    "Track2:TrackCreateDate",
-    "Track2:TrackModifyDate",
-    "Keys:CreationTime",
-)
+# The MP4/MOV specification stores all header dates in UTC. ExifTool reports them per
+# container ("QuickTime:CreateDate") and per track ("Track2:MediaCreateDate").
+_UTC_HEADER_KEY_RE = re.compile(r"^(QuickTime|Track\d+):(Track|Media)?(Create|Modify)Date$")
+_UTC_KEY_HINTS = ("utc", "encodeddate", "taggeddate", "creation_time", "keys:creationtime")
+
+# Trust per kind of candidate; the highest score wins. Every further tag that agrees
+# with a candidate adds one point.
+_SCORE_LOCAL_FILENAME_VIDEO = 98
+_SCORE_LOCAL_SUBSECOND = 98
+_SCORE_LOCAL_CAPTURE_WITH_ZONE = 95
+_SCORE_UTC_KEY_WITH_ZONE = 92
+_SCORE_LOCAL_CAPTURE = 90
+_SCORE_OFFSET_KNOWN_KEY = 86
+_SCORE_OFFSET_OTHER_KEY = 84
+_SCORE_LOCAL_OTHER_WITH_ZONE = 84
+_SCORE_UTC_KEY = 82
+_SCORE_UTC_CALCULATED = 82
+_SCORE_LOCAL_OTHER = 72
+_SCORE_LOCAL_FILENAME_IMAGE = 70
+# The GPS clock is exact, but it belongs to the last satellite fix, not to the shutter.
+_SCORE_UTC_GPS = 65
+_SCORE_DATE_ONLY_FILENAME = 40
+
+# GPS time starts in January 1980. Phones without a fix store a placeholder such as 1970-01-01.
+_GPS_FIRST_YEAR = 1980
+
+# From these scores on, two differing values are worth a conflict warning.
+STRONG_LOCAL_SCORE = 85
+STRONG_UTC_SCORE = 80
 
 
 def is_datetime_like_key(key: str) -> bool:
@@ -110,41 +116,29 @@ def is_datetime_like_key(key: str) -> bool:
 
 
 def is_ignored_datetime_source(key: str) -> bool:
-    """Return True for derived datetime tags VMP must not trust."""
-    group, _, name = key.partition(":")
-    normalized_name = (name or group).casefold()
-    normalized_group = group.casefold()
-    if normalized_name == "oldestdatetime":
+    """Return True for derived datetime tags VMP must not trust.
+
+    ``GPSDateTime`` only repeats the GPS date and time stamps, which are read on their
+    own with the low trust they deserve.
+    """
+    group, _, name = key.casefold().partition(":")
+    name = name or group
+    if name in {"oldestdatetime", "gpsdatetime"}:
         return True
-    return normalized_name == "profiledatetime" and normalized_group.startswith("icc")
+    return name == "profiledatetime" and group.startswith("icc")
 
 
 def is_core_metadata_datetime_key(key: str) -> bool:
     """Return True for datetime keys that are not filesystem-only fields."""
-    if not is_datetime_like_key(key):
-        return False
-    lowered = key.lower()
-    return not lowered.startswith(("file:", "system:"))
+    return is_datetime_like_key(key) and not key.lower().startswith(("file:", "system:"))
 
 
 def is_utc_biased_key(key: str) -> bool:
     """Return True if a key usually stores UTC container timestamps."""
-    lowered = key.lower()
-    if key in UTC_KEYS:
+    if _UTC_HEADER_KEY_RE.match(key):
         return True
-    utc_tokens = (
-        "utc",
-        "encodeddate",
-        "taggeddate",
-        "creation_time",
-        "quicktime:createdate",
-        "quicktime:modifydate",
-        "quicktime:trackcreatedate",
-        "quicktime:trackmodifydate",
-        "quicktime:mediacreatedate",
-        "quicktime:mediamodifydate",
-    )
-    return any(token in lowered for token in utc_tokens)
+    lowered = key.lower()
+    return any(hint in lowered for hint in _UTC_KEY_HINTS)
 
 
 def is_offset_like_key(key: str) -> bool:
@@ -152,180 +146,142 @@ def is_offset_like_key(key: str) -> bool:
     return OFFSET_KEY_HINT_RE.search(key) is not None
 
 
+def iter_tag_datetimes(tags: dict[str, Any]) -> Iterator[tuple[str, datetime, timedelta | None]]:
+    """Yield every trusted datetime tag as (key, value, embedded offset) in stable order."""
+    for key in sorted(tags):
+        if is_ignored_datetime_source(key) or not is_core_metadata_datetime_key(key):
+            continue
+        parsed = parse_tag_datetime(str(tags[key]))
+        if parsed is not None:
+            yield key, *parsed
+
+
+def gps_utc(tags: dict[str, Any]) -> datetime | None:
+    """Return the UTC time of the satellite fix, when both GPS stamps are present."""
+    gps_date = get_first_str(tags, "GPS:GPSDateStamp", "GPS:GPSDate")
+    gps_time = get_first_str(tags, "GPS:GPSTimeStamp")
+    fix = parse_gps_datetime(gps_date, gps_time) if gps_date and gps_time else None
+    return fix if fix is not None and fix.year > _GPS_FIRST_YEAR else None
+
+
 def merge_duplicate_candidates(candidates: list[TimeCandidate]) -> list[TimeCandidate]:
     """Merge duplicate candidates while retaining evidence tags."""
-    merged: dict[tuple[TimeRole, datetime | None, int | None], TimeCandidate] = {}
+    merged: dict[tuple[TimeRole, datetime | None, timedelta | None], TimeCandidate] = {}
     for candidate in candidates:
-        offset_seconds = int(candidate.offset.total_seconds()) if candidate.offset is not None else None
-        key = (candidate.role, candidate.dt, offset_seconds)
-        existing = merged.get(key)
-        if existing is None:
-            merged[key] = candidate
+        existing = merged.setdefault((candidate.role, candidate.dt, candidate.offset), candidate)
+        if existing is candidate:
             continue
         existing.score += 1
         existing.source_tags = tuple(dict.fromkeys((*existing.source_tags, *candidate.source_tags)))
-        existing.is_embedded_offset = existing.is_embedded_offset or candidate.is_embedded_offset
     return list(merged.values())
 
 
-def collect_datetime_value_pool(
-    tags: dict[str, Any],
-) -> tuple[dict[datetime, int], dict[datetime, set[str]], dict[tuple[datetime, datetime, int], set[str]]]:
-    """Parse all datetime-like fields into value and local/UTC/offset pools."""
-    value_counts: dict[datetime, int] = {}
-    value_sources: dict[datetime, set[str]] = {}
-    pair_sources: dict[tuple[datetime, datetime, int], set[str]] = {}
-    for key in sorted(tags.keys()):
-        if is_ignored_datetime_source(key) or not is_core_metadata_datetime_key(key):
-            continue
-        value = str(tags.get(key, "")).strip()
-        if not value:
-            continue
-        parsed_iso = parse_iso_datetime(value)
-        parsed_exif_tz = parse_exif_datetime_with_offset(value)
-        parsed_exif = parse_exif_datetime(value)
-        if parsed_iso is not None:
-            dt, embedded_offset = parsed_iso
-        elif parsed_exif_tz is not None:
-            dt, embedded_offset = parsed_exif_tz
-        elif parsed_exif is not None:
-            dt, embedded_offset = parsed_exif, None
-        else:
-            continue
-        if embedded_offset is not None:
-            utc_dt = dt - embedded_offset
-            offset_seconds = int(embedded_offset.total_seconds())
-            pair_key = (dt, utc_dt, offset_seconds)
-            pair_sources.setdefault(pair_key, set()).add(key)
-            for value_dt in (dt, utc_dt):
-                value_counts[value_dt] = value_counts.get(value_dt, 0) + 1
-                value_sources.setdefault(value_dt, set()).add(key)
-        else:
-            value_counts[dt] = value_counts.get(dt, 0) + 1
-            value_sources.setdefault(dt, set()).add(key)
-    return value_counts, value_sources, pair_sources
+def _zoned_candidates(key: str, dt: datetime, offset: timedelta) -> list[TimeCandidate]:
+    """Split a datetime with an explicit zone into its UTC, local and offset evidence."""
+    is_utc_key = is_utc_biased_key(key)
+    utc_score = _SCORE_UTC_KEY_WITH_ZONE if is_utc_key else _SCORE_UTC_CALCULATED
+    utc = TimeCandidate(key, TimeRole.UTC, dt - offset, offset, (key,), utc_score)
+    if is_utc_key and not offset:
+        # A "Z" on a container date says nothing about where the clip was recorded.
+        return [utc]
+    local_score = _SCORE_LOCAL_CAPTURE_WITH_ZONE if key in LOCAL_EXIF_KEYS else _SCORE_LOCAL_OTHER_WITH_ZONE
+    return [
+        utc,
+        TimeCandidate(key, TimeRole.LOCAL, dt, offset, (key,), local_score),
+        TimeCandidate(key, TimeRole.OFFSET, None, offset, (key,), _SCORE_OFFSET_KNOWN_KEY),
+    ]
+
+
+def _naive_candidate(key: str, dt: datetime) -> TimeCandidate:
+    """Classify a datetime without zone by the meaning of its tag."""
+    if is_utc_biased_key(key):
+        return TimeCandidate(key, TimeRole.UTC, dt, timedelta(0), (key,), _SCORE_UTC_KEY)
+    if "SubSec" in key:
+        score = _SCORE_LOCAL_SUBSECOND
+    elif key in LOCAL_EXIF_KEYS:
+        score = _SCORE_LOCAL_CAPTURE
+    else:
+        score = _SCORE_LOCAL_OTHER
+    return TimeCandidate(key, TimeRole.LOCAL, dt, None, (key,), score)
+
+
+def _offset_tag_candidates(tags: dict[str, Any]) -> Iterator[TimeCandidate]:
+    """Yield offsets from dedicated offset tags, well-known keys first."""
+    other_keys = [key for key in sorted(tags) if key not in OFFSET_KEYS and is_offset_like_key(key)]
+    for key in (*OFFSET_KEYS, *other_keys):
+        value = get_first_str(tags, key)
+        offset = parse_offset(value) if value else None
+        if offset is not None:
+            score = _SCORE_OFFSET_KNOWN_KEY if key in OFFSET_KEYS else _SCORE_OFFSET_OTHER_KEY
+            yield TimeCandidate(key, TimeRole.OFFSET, None, offset, (key,), score)
+
+
+def _filename_candidate(filename: str, kind: MediaKind) -> TimeCandidate | None:
+    """Return the capture time (or at least the date) encoded in the filename."""
+    sources = (FILENAME_SOURCE,)
+    if (dt := parse_filename_datetime(filename)) is not None:
+        score = _SCORE_LOCAL_FILENAME_VIDEO if kind == MediaKind.VIDEO else _SCORE_LOCAL_FILENAME_IMAGE
+        return TimeCandidate(FILENAME_DATETIME_LABEL, TimeRole.LOCAL, dt, None, sources, score)
+    if (date := parse_filename_date_only(filename)) is not None:
+        return TimeCandidate(
+            FILENAME_DATE_ONLY_LABEL, TimeRole.DATE_ONLY, date, None, sources, _SCORE_DATE_ONLY_FILENAME
+        )
+    return None
 
 
 def build_time_candidates(metadata: RawMetadata, kind: MediaKind) -> list[TimeCandidate]:
     """Build normalized time candidates from raw metadata."""
     tags = metadata.tags
     candidates: list[TimeCandidate] = []
-    for key in sorted(tags.keys()):
-        if is_ignored_datetime_source(key) or not is_core_metadata_datetime_key(key):
-            continue
-        value = str(tags.get(key, "")).strip()
-        if not value:
-            continue
-        parsed_iso = parse_iso_datetime(value)
-        parsed_exif_tz = parse_exif_datetime_with_offset(value)
-        parsed_exif = parse_exif_datetime(value)
-        if parsed_iso is not None or parsed_exif_tz is not None:
-            dt, embedded_offset = parsed_iso if parsed_iso is not None else parsed_exif_tz  # type: ignore[misc]
-            if embedded_offset is None:
-                if is_utc_biased_key(key):
-                    candidates.append(TimeCandidate(key, TimeRole.UTC, dt, timedelta(0), (key,), 88))
-                else:
-                    local_score = 95 if key in LOCAL_EXIF_KEYS else 75
-                    candidates.append(TimeCandidate(key, TimeRole.LOCAL, dt, None, (key,), local_score))
-                continue
-            local_score = 95 if key in LOCAL_EXIF_KEYS else 84
-            utc_score = 92 if is_utc_biased_key(key) else 82
-            if not (is_utc_biased_key(key) and embedded_offset == timedelta(0)):
-                candidates.append(TimeCandidate(key, TimeRole.LOCAL, dt, embedded_offset, (key,), local_score, True))
-                candidates.append(TimeCandidate(key, TimeRole.OFFSET, None, embedded_offset, (key,), 86, True))
-            candidates.append(
-                TimeCandidate(key, TimeRole.UTC, dt - embedded_offset, embedded_offset, (key,), utc_score, True)
-            )
-            continue
-        if parsed_exif is not None:
-            if is_utc_biased_key(key):
-                candidates.append(TimeCandidate(key, TimeRole.UTC, parsed_exif, timedelta(0), (key,), 82))
-            else:
-                score = 98 if "SubSec" in key else 90 if key in LOCAL_EXIF_KEYS else 72
-                candidates.append(TimeCandidate(key, TimeRole.LOCAL, parsed_exif, None, (key,), score))
-    for key in OFFSET_KEYS:
-        value = get_first_str(tags, key)
-        if not value:
-            continue
-        offset = parse_offset(value)
-        if offset is not None:
-            candidates.append(TimeCandidate(key, TimeRole.OFFSET, None, offset, (key,), 86))
-    for key in sorted(tags.keys()):
-        if key in OFFSET_KEYS or not is_offset_like_key(key):
-            continue
-        value = get_first_str(tags, key)
-        offset = parse_offset(value) if value else None
-        if offset is not None:
-            candidates.append(TimeCandidate(key, TimeRole.OFFSET, None, offset, (key,), 84))
-    gps_date = get_first_str(tags, "GPS:GPSDateStamp", "GPS:GPSDate")
-    gps_time = get_first_str(tags, "GPS:GPSTimeStamp")
-    if gps_date and gps_time:
-        gps_dt = parse_gps_datetime(gps_date, gps_time)
-        if gps_dt is not None:
-            candidates.append(
-                TimeCandidate(
-                    "GPS:GPSDateStamp+GPS:GPSTimeStamp",
-                    TimeRole.UTC,
-                    gps_dt,
-                    timedelta(0),
-                    ("GPS:GPSDateStamp", "GPS:GPSTimeStamp"),
-                    65,
-                )
-            )
-    filename_dt = parse_filename_datetime(Path(metadata.source_file).name)
-    if filename_dt is not None:
-        filename_score = 98 if kind == MediaKind.VIDEO else 70
+    for key, dt, offset in iter_tag_datetimes(tags):
+        if offset is None:
+            candidates.append(_naive_candidate(key, dt))
+        else:
+            candidates.extend(_zoned_candidates(key, dt, offset))
+    candidates.extend(_offset_tag_candidates(tags))
+    if (gps_dt := gps_utc(tags)) is not None:
+        gps_sources = ("GPS:GPSDateStamp", "GPS:GPSTimeStamp")
         candidates.append(
-            TimeCandidate("filename_datetime", TimeRole.LOCAL, filename_dt, None, ("System:FileName",), filename_score)
+            TimeCandidate("+".join(gps_sources), TimeRole.UTC, gps_dt, timedelta(0), gps_sources, _SCORE_UTC_GPS)
         )
-    else:
-        filename_date = parse_filename_date_only(Path(metadata.source_file).name)
-        if filename_date is not None:
-            candidates.append(
-                TimeCandidate("filename_date_only", TimeRole.DATE_ONLY, filename_date, None, ("System:FileName",), 40)
-            )
-    candidates = merge_duplicate_candidates(candidates)
-    if kind == MediaKind.IMAGE:
-        candidates.sort(key=lambda item: (item.role != TimeRole.LOCAL, -item.score, item.label))
-    else:
-        candidates.sort(key=lambda item: (item.role == TimeRole.DATE_ONLY, -item.score, item.label))
-    return candidates
+    if (from_filename := _filename_candidate(Path(metadata.source_file).name, kind)) is not None:
+        candidates.append(from_filename)
+    return sorted(merge_duplicate_candidates(candidates), key=lambda item: (-item.score, item.label))
+
+
+def _capture_rank(candidate: TimeCandidate) -> int:
+    """Rank how directly a local candidate describes the moment of capture."""
+    # Inspect all merged sources, not just the first candidate's label.
+    names = {tag.rsplit(":", 1)[-1] for tag in candidate.source_tags}
+    if "SubSecDateTimeOriginal" in names:
+        return 3
+    if "DateTimeOriginal" in names:
+        return 2
+    if any(tag in LOCAL_EXIF_KEYS and tag != "IFD0:ModifyDate" for tag in candidate.source_tags):
+        return 1
+    return 0
 
 
 def choose_best_local(candidates: Sequence[TimeCandidate], kind: MediaKind) -> TimeCandidate | None:
     """Prefer capture semantics before scores, offsets or alphabetical ties."""
-    local_candidates = [c for c in candidates if c.role == TimeRole.LOCAL and c.dt is not None]
 
     def priority(candidate: TimeCandidate) -> tuple[int, bool, int]:
-        # Inspect all merged sources, not just the first candidate's label.
-        names = {tag.rsplit(":", 1)[-1] for tag in candidate.source_tags}
-        if "SubSecDateTimeOriginal" in names:
-            capture_rank = 3
-        elif "DateTimeOriginal" in names:
-            capture_rank = 2
-        elif any(tag in LOCAL_EXIF_KEYS and tag != "IFD0:ModifyDate" for tag in candidate.source_tags):
-            capture_rank = 1
-        else:
-            capture_rank = 0
-        embedded = kind == MediaKind.VIDEO and (candidate.offset is not None or candidate.is_embedded_offset)
-        return capture_rank, embedded, candidate.score
+        has_video_offset = kind == MediaKind.VIDEO and candidate.offset is not None
+        return _capture_rank(candidate), has_video_offset, candidate.score
 
-    return max(local_candidates, key=priority) if local_candidates else None
-
-
-def choose_best_offset(candidates: Sequence[TimeCandidate]) -> TimeCandidate | None:
-    """Select the best offset candidate."""
-    offsets = [c for c in candidates if c.role == TimeRole.OFFSET and c.offset is not None]
-    return max(offsets, key=lambda item: item.score) if offsets else None
+    return max((c for c in candidates if c.role == TimeRole.LOCAL), key=priority, default=None)
 
 
 def choose_best_utc(candidates: Sequence[TimeCandidate]) -> TimeCandidate | None:
-    """Select the best UTC candidate."""
-    utc_candidates = [c for c in candidates if c.role == TimeRole.UTC and c.dt is not None]
-    return max(utc_candidates, key=lambda item: item.score) if utc_candidates else None
+    """Prefer creation dates; a pure modification date is the end of the clip or a later edit."""
+
+    def priority(candidate: TimeCandidate) -> tuple[bool, int]:
+        is_creation = not all(tag.endswith("ModifyDate") for tag in candidate.source_tags)
+        return is_creation, candidate.score
+
+    return max((c for c in candidates if c.role == TimeRole.UTC), key=priority, default=None)
 
 
-def choose_date_only(candidates: Sequence[TimeCandidate]) -> TimeCandidate | None:
-    """Select a date-only candidate."""
-    date_only = [c for c in candidates if c.role == TimeRole.DATE_ONLY and c.dt is not None]
-    return max(date_only, key=lambda item: item.score) if date_only else None
+def choose_best(candidates: Sequence[TimeCandidate], role: TimeRole) -> TimeCandidate | None:
+    """Select the most trusted candidate of one role."""
+    return max((c for c in candidates if c.role == role), key=lambda item: item.score, default=None)

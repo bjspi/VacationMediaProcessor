@@ -1,196 +1,143 @@
-"""Scan phase: discover media, read metadata in batches, and build dry-run plans."""
+"""Scan phase: read metadata in batches and build dry-run plans."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
 from fractions import Fraction
-from math import isfinite
 from pathlib import Path
 
-from ..core.discovery import discover_media, normalize_root
 from ..core.i18n import tr
 from ..core.logging_config import get_logger
 from ..core.models import (
     AnalysisResult,
     AppSettings,
+    Confidence,
     MediaItem,
     MediaKind,
     MediaPlan,
     Phase,
     PlanStatus,
     RawMetadata,
+    ResolvedTimestamp,
 )
 from ..metadata import analyze_item, read_metadata_batch
 from ..planner import build_plans, finish_optional_renames
-from ..tools import probe_video
+from ..tools.video import probe_video, transcodable_streams
 from .shared import (
     CancelCallback,
     ProgressCallback,
-    ResultsCallback,
-    _resolve_required_tool,
+    ScannedCallback,
     emit,
     raise_if_cancelled,
+    resolve_required_tool,
 )
 
 LOGGER = get_logger(__name__)
 
 
-def scan_and_plan(
-    root: Path,
-    settings: AppSettings,
-    callback: ProgressCallback | None = None,
-    results_callback: ResultsCallback | None = None,
-    cancel_callback: CancelCallback | None = None,
-) -> tuple[list[AnalysisResult], list[MediaPlan]]:
-    """Discover files, read metadata, analyze timestamps, and build plans."""
-    normalized_root = normalize_root(root)
-    raise_if_cancelled(cancel_callback)
-    LOGGER.info("Starting scan for %s", normalized_root)
-    items = discover_media(normalized_root, recursive=settings.recursive)
-    LOGGER.info("Discovered %s media files", len(items))
-    emit(callback, Phase.DISCOVERY, len(items), len(items), f"Found {len(items)} media files.")
-    return scan_items_and_plan(items, settings, callback, results_callback, cancel_callback)
-
-
-def scan_items_and_plan(
+def scan_files(
     items: list[MediaItem],
     settings: AppSettings,
     callback: ProgressCallback | None = None,
-    results_callback: ResultsCallback | None = None,
+    scanned_callback: ScannedCallback | None = None,
     cancel_callback: CancelCallback | None = None,
-) -> tuple[list[AnalysisResult], list[MediaPlan]]:
-    """Scan and plan an already-discovered, potentially multi-root item list."""
+) -> list[MediaPlan]:
+    """Read the metadata of files from one or more folders and plan what to do with them.
+
+    ``scanned_callback`` gets each plan as soon as its file was read, in the given order.
+    """
     raise_if_cancelled(cancel_callback)
-    _resolve_required_tool("ExifTool", settings.tools.exiftool)
+    resolve_required_tool("ExifTool", settings.tools.exiftool)
     if any(item.kind == MediaKind.VIDEO for item in items):
-        _resolve_required_tool("FFprobe", settings.tools.ffprobe)
-    results: list[AnalysisResult] = []
+        resolve_required_tool("FFprobe", settings.tools.ffprobe)
     total = len(items)
-    chunk_size = max(1, min(200, int(settings.exiftool_read_batch_size)))
-    parallel_batches = max(1, min(8, int(settings.exiftool_parallel_batches)))
-    chunks = [items[start : start + chunk_size] for start in range(0, total, chunk_size)]
+    batch_size = settings.exiftool_read_batch_size
+    batches = [items[start : start + batch_size] for start in range(0, total, batch_size)]
+    emit(callback, Phase.METADATA_SCAN, 0, total, _read_message(len(batches), settings.exiftool_parallel_batches))
+
     plans: list[MediaPlan] = []
+    # Targets are reserved once for all files, so previews and the final plan agree.
     reserved: set[Path] = set()
-
-    def read_batch(chunk: list[MediaItem]) -> dict[Path, RawMetadata]:
-        raise_if_cancelled(cancel_callback)
-        return read_metadata_batch(chunk, settings.tools.exiftool)
-
-    # map yields in discovery order even when later reads finish first. Reserve
-    # each target once, so previews and the returned plan agree across batches.
-    parallel = parallel_batches > 1 and len(chunks) > 1
-    if chunks:
-        emit(
-            callback,
-            Phase.METADATA_SCAN,
-            0,
-            total,
-            tr("ExifTool liest Metadaten in {count} Batches ({parallel} parallel)...").format(
-                count=len(chunks), parallel=min(len(chunks), parallel_batches)
-            ),
-        )
-    with ThreadPoolExecutor(max_workers=parallel_batches) if parallel else nullcontext() as pool:
-        batches = pool.map(read_batch, chunks) if pool else map(read_batch, chunks)
-        for chunk, records in zip(chunks, batches, strict=True):
+    for batch, records in _read_batches(batches, settings, cancel_callback):
+        for item in batch:
             raise_if_cancelled(cancel_callback)
-            batch = _analyze_metadata_chunk(chunk, records, settings, cancel_callback)
-            results.extend(batch)
-            plans.extend(build_plans(batch, settings, reserved=reserved))
-            if results_callback is not None:
-                results_callback(results.copy(), plans.copy())
-            emit(callback, Phase.METADATA_SCAN, len(results), total, "Metadata scan in progress...")
+            result = _analyze(item, records.get(item.path), settings)
+            plans.extend(build_plans([result], settings, reserved=reserved))
+            if scanned_callback is not None:
+                scanned_callback(plans[-1])
+        message = tr("Metadaten werden gelesen ({done}/{total})...").format(done=len(plans), total=total)
+        emit(callback, Phase.METADATA_SCAN, len(plans), total, message)
     raise_if_cancelled(cancel_callback)
     finish_optional_renames(plans, settings, reserved)
-    emit(callback, Phase.PLANNING, total, total, "Dry-run plan ready.")
-    LOGGER.info("Item scan finished with %s results and %s plans", len(results), len(plans))
-    return results, plans
+    emit(callback, Phase.PLANNING, total, total, tr("Plan ist fertig."))
+    LOGGER.info("Item scan finished with %s plans", len(plans))
+    return plans
 
 
-def _analyze_metadata_chunk(
-    chunk: list[MediaItem],
-    raw_records: dict[Path, RawMetadata],
-    settings: AppSettings,
-    cancel_callback: CancelCallback | None,
-) -> list[AnalysisResult]:
-    """Analyze one metadata chunk while preserving discovery order."""
-    results: list[AnalysisResult] = []
-    for item in chunk:
+def _read_message(batch_count: int, parallel_batches: int) -> str:
+    """Return the status text for the start of the metadata scan."""
+    return tr("ExifTool liest Metadaten in {count} Batches ({parallel} parallel)...").format(
+        count=batch_count, parallel=min(batch_count, parallel_batches)
+    )
+
+
+def _read_batches(
+    batches: list[list[MediaItem]], settings: AppSettings, cancel_callback: CancelCallback | None
+) -> Iterator[tuple[list[MediaItem], dict[Path, RawMetadata]]]:
+    """Read batches in parallel, but yield them in discovery order."""
+
+    def read(batch: list[MediaItem]) -> dict[Path, RawMetadata]:
         raise_if_cancelled(cancel_callback)
-        raw = raw_records.get(item.path.resolve())
-        if raw is None:
-            results.append(_missing_metadata_result(item))
-            continue
-        result = analyze_item(item, raw, settings.metadata)
-        if item.kind == MediaKind.VIDEO and (
-            result.width is None or result.height is None or result.codec is None or result.fps is None
-        ):
-            _enrich_video_with_ffprobe(result, settings)
-        results.append(result)
-    return results
+        return read_metadata_batch(batch, settings.tools.exiftool)
+
+    with ThreadPoolExecutor(max_workers=settings.exiftool_parallel_batches) as pool:
+        yield from zip(batches, pool.map(read, batches), strict=True)
+
+
+def _analyze(item: MediaItem, metadata: RawMetadata | None, settings: AppSettings) -> AnalysisResult:
+    """Interpret the metadata of one file; videos often need FFprobe for the technical part."""
+    if metadata is None:
+        return _missing_metadata_result(item)
+    result = analyze_item(item, metadata, settings.metadata)
+    if item.kind == MediaKind.VIDEO and None in (result.width, result.height, result.codec, result.fps):
+        _enrich_video_with_ffprobe(result, settings)
+    return result
 
 
 def _missing_metadata_result(item: MediaItem) -> AnalysisResult:
     """Create a skipped result when ExifTool returned no payload."""
-    from ..core.models import Confidence, RawMetadata, ResolvedTimestamp
-
+    warning = "ExifTool returned no metadata."
     return AnalysisResult(
         item=item,
         metadata=RawMetadata(source_file=str(item.path), tags={}),
-        resolved=ResolvedTimestamp(None, None, None, Confidence.LOW, "", ["ExifTool returned no metadata."]),
+        resolved=ResolvedTimestamp(None, None, None, Confidence.LOW, warnings=[warning]),
         status=PlanStatus.SKIP,
-        warnings=["ExifTool returned no metadata."],
+        warnings=[warning],
     )
 
 
 def _enrich_video_with_ffprobe(result: AnalysisResult, settings: AppSettings) -> None:
-    """Fill missing video dimensions, codec, and frame rate from FFprobe."""
+    """Fill in what the tags did not say about the picture track."""
     try:
-        payload = probe_video(result.item.path, settings)
-    except Exception:  # noqa: BLE001
+        streams = transcodable_streams(probe_video(result.item.path, settings))
+    except Exception:
+        # Size and frame rate only refine the plan; a broken clip fails when it is applied.
+        LOGGER.warning("FFprobe could not read %s", result.item.path, exc_info=True)
         return
-    streams = payload.get("streams", [])
-    if not isinstance(streams, list):
+    video = next((stream for stream in streams if stream["codec_type"] == "video"), None)
+    if video is None:
         return
-    for stream in streams:
-        if not isinstance(stream, dict) or stream.get("codec_type") != "video":
-            continue
-        if result.width is None:
-            result.width = _safe_int(stream.get("width"))
-        if result.height is None:
-            result.height = _safe_int(stream.get("height"))
-        if result.codec is None and stream.get("codec_name"):
-            result.codec = str(stream["codec_name"])
-        if result.fps is None:
-            result.fps = _safe_frame_rate(
-                stream.get("avg_frame_rate"),
-                stream.get("r_frame_rate"),
-            )
-        return
+    result.width = result.width or video.get("width")
+    result.height = result.height or video.get("height")
+    result.codec = result.codec or video.get("codec_name")
+    result.fps = result.fps or _frame_rate(video.get("avg_frame_rate")) or _frame_rate(video.get("r_frame_rate"))
 
 
-def _safe_int(value: object) -> int | None:
-    """Convert an object to int when possible."""
+def _frame_rate(value: str | None) -> float | None:
+    """Convert FFprobe's rational such as "60000/1001"; an unknown rate is "0/0"."""
     try:
-        return int(str(value))
-    except (TypeError, ValueError):
+        rate = float(Fraction(value or "0"))
+    except (ValueError, ZeroDivisionError):
         return None
-
-
-def _safe_frame_rate(*values: object) -> float | None:
-    """Return the first valid positive FFprobe frame-rate value.
-
-    FFprobe normally reports rates as rational strings such as ``60000/1001``.
-    Prefer the average rate supplied first, while allowing the raw stream rate
-    as a fallback for payloads where ``avg_frame_rate`` is ``0/0`` or missing.
-    """
-    for value in values:
-        if value in (None, ""):
-            continue
-        try:
-            rate = float(Fraction(str(value)))
-        except (ValueError, ZeroDivisionError):
-            continue
-        if rate > 0 and isfinite(rate):
-            return rate
-    return None
+    return rate or None

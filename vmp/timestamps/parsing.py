@@ -28,6 +28,17 @@ ISO_DT_RE = re.compile(
     r"(?P<time>\d{2}:\d{2}:\d{2})(?:\.(?P<subsec>\d+))?"
     r"(?P<tz>Z|[+-]\d{2}:?\d{2})?$"
 )
+_DURATION_KEYS = (
+    "QuickTime:Duration",
+    "Composite:Duration",
+    "Track1:TrackDuration",
+    "Track1:MediaDuration",
+)
+
+# Real timezones are quarter-hour steps (Nepal is +05:45) and never exceed ±14:00.
+TIMEZONE_STEP = timedelta(minutes=15)
+MAX_TIMEZONE_OFFSET = timedelta(hours=14)
+
 OFFSET_RE = re.compile(r"^(?P<sign>[+-])(?P<hours>\d{2}):?(?P<minutes>\d{2})$")
 
 FILENAME_DT_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -133,46 +144,35 @@ def parse_exif_datetime_with_offset(value: str) -> tuple[datetime, timedelta] | 
     return (dt, offset) if offset is not None else None
 
 
+def parse_tag_datetime(value: str) -> tuple[datetime, timedelta | None] | None:
+    """Parse any datetime notation ExifTool reports, with its offset when it has one."""
+    text = value.strip()
+    parsed = parse_iso_datetime(text) or parse_exif_datetime_with_offset(text)
+    if parsed is not None:
+        return parsed
+    naive = parse_exif_datetime(text)
+    return (naive, None) if naive is not None else None
+
+
 def parse_gps_datetime(date_value: str, time_value: str) -> datetime | None:
     """Parse GPS date and time tags into UTC."""
-    date_match = re.match(r"^(\d{4}):(\d{2}):(\d{2})$", date_value.strip())
-    if not date_match:
+    day = parse_exif_datetime(f"{date_value.strip()} 00:00:00")
+    clock = re.match(r"\s*(\d+)\D(\d+)\D(\d+(?:\.\d+)?)", time_value)
+    if day is None or clock is None:
         return None
-    numbers = re.findall(r"\d+(?:\.\d+)?", time_value)
-    if len(numbers) < 3:
-        return None
-    seconds_float = float(numbers[2])
-    base = safe_make_datetime(
-        int(date_match.group(1)),
-        int(date_match.group(2)),
-        int(date_match.group(3)),
-        int(float(numbers[0])),
-        int(float(numbers[1])),
-        0,
-    )
-    if base is None:
-        return None
-    return base + timedelta(seconds=seconds_float)
+    hours, minutes, seconds = map(float, clock.groups())
+    return day + timedelta(hours=hours, minutes=minutes, seconds=seconds)
 
 
 def parse_filename_datetime(filename: str | Path) -> datetime | None:
     """Extract a datetime from a filename."""
-    parsed, _ = parse_filename_datetime_with_format(filename)
-    return parsed
-
-
-def parse_filename_datetime_with_format(filename: str | Path) -> tuple[datetime | None, str | None]:
-    """Extract a datetime plus matched filename format hint."""
     name = Path(filename).name
     for pattern in FILENAME_DT_PATTERNS:
         match = pattern.search(name)
-        if not match:
-            continue
-        parts = [int(value) for value in match.groups()[:6]]
-        dt = safe_make_datetime(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5])
+        dt = safe_make_datetime(*map(int, match.groups())) if match else None
         if dt is not None:
-            return dt, pattern.pattern
-    return None, None
+            return dt
+    return None
 
 
 def parse_filename_date_only(filename: str | Path) -> datetime | None:
@@ -180,9 +180,7 @@ def parse_filename_date_only(filename: str | Path) -> datetime | None:
     name = Path(filename).name
     for pattern in FILENAME_DATE_ONLY_PATTERNS:
         match = pattern.search(name)
-        if not match:
-            continue
-        dt = safe_make_datetime(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        dt = safe_make_datetime(*map(int, match.groups())) if match else None
         if dt is not None:
             return dt
     return None
@@ -199,11 +197,6 @@ def format_offset(value: timedelta) -> str:
     sign = "+" if total_minutes >= 0 else "-"
     total_minutes = abs(total_minutes)
     return f"{sign}{total_minutes // 60:02d}:{total_minutes % 60:02d}"
-
-
-def format_offset_compact(value: timedelta) -> str:
-    """Format an offset as +HHMM."""
-    return format_offset(value).replace(":", "")
 
 
 def format_iso_with_offset(local_dt: datetime, offset: timedelta) -> str:
@@ -230,54 +223,26 @@ def has_any_tag(tags: dict[str, Any], *keys: str) -> bool:
     return any(key in tags for key in keys)
 
 
-_DURATION_SECONDS_RE = re.compile(r"^\s*([\d.]+)\s*s\s*$", re.IGNORECASE)
-
-
 def _parse_duration_value(value: str) -> float | None:
     """Parse one ExifTool duration string ('0:00:52', '26.99 s', '52') to seconds."""
-    text = str(value).strip()
-    if not text:
-        return None
-    match = _DURATION_SECONDS_RE.match(text)
-    if match:
-        try:
-            return float(match.group(1))
-        except ValueError:
-            return None
-    if ":" in text:
-        seconds = 0.0
-        try:
-            for part in text.split(":"):
-                seconds = seconds * 60 + float(part)
-            return seconds
-        except ValueError:
-            return None
+    seconds = 0.0
     try:
-        return float(text)
+        for part in value.strip().removesuffix("s").split(":"):
+            seconds = seconds * 60 + float(part)
     except ValueError:
         return None
+    return seconds
 
 
-def _nearest_quarter_hour_offset(seconds: float) -> tuple[timedelta, float]:
-    """Return the nearest 15-minute timezone offset and the drift from it."""
-    nearest = round(seconds / 900.0) * 900.0
+def nearest_timezone_offset(seconds: float) -> tuple[timedelta, float]:
+    """Return the nearest quarter-hour timezone offset and the drift from it in seconds."""
+    step = TIMEZONE_STEP.total_seconds()
+    nearest = round(seconds / step) * step
     return timedelta(seconds=nearest), abs(seconds - nearest)
 
 
 def parse_duration_seconds(tags: dict[str, Any]) -> float | None:
     """Return the media duration in seconds from ExifTool duration tags."""
-    value = get_first_str(
-        tags,
-        "QuickTime:Duration",
-        "Composite:Duration",
-        "Matroska:Duration",
-        "Track1:TrackDuration",
-        "Track1:MediaDuration",
-    )
-    if value is None:
-        for key in sorted(tags.keys()):
-            if key.endswith("Duration"):
-                value = get_first_str(tags, key)
-                if value:
-                    break
+    other_keys = sorted(key for key in tags if key.endswith("Duration"))
+    value = get_first_str(tags, *_DURATION_KEYS, *other_keys)
     return _parse_duration_value(value) if value else None

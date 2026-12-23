@@ -1,4 +1,4 @@
-"""Qt worker objects for long-running pipeline work."""
+"""Background work of the main window; each worker runs once on its own ``QThread``."""
 
 from __future__ import annotations
 
@@ -7,232 +7,135 @@ from pathlib import Path
 
 from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
 
+from ..core.discovery import discover_media
 from ..core.logging_config import get_logger
-from ..core.models import (
-    AnalysisResult,
-    ApplyItemUpdate,
-    AppSettings,
-    MediaItem,
-    MediaPlan,
-    PipelineProgress,
-)
-from ..gps_repair import GpsAssignment
-from ..pipeline import apply_plans, maintain_jpegs, scan_and_plan, scan_items_and_plan
+from ..core.models import AppSettings, MediaItem, MediaPlan, PipelineReport
+from ..gps.records import GpsAssignment, GpsRepairReport
+from ..pipeline import apply_plans, maintain_jpegs, scan_files
 from ..pipeline.gps_repair import apply_gps_assignments
+from ..pipeline.shared import PipelineCancelled
 
 LOGGER = get_logger(__name__)
 
 
-class ScanWorker(QObject):
-    """Worker that scans a root folder and builds a dry-run plan."""
+class Worker(QObject):
+    """Runs :meth:`_work` and reports how it ended.
 
-    progress = pyqtSignal(object)
-    partial = pyqtSignal(object, object)
-    finished = pyqtSignal(object, object)
+    Every worker gets a copy of the settings, because the user may change them meanwhile.
+    """
+
+    progress = pyqtSignal(object)  # PipelineProgress
+    finished = pyqtSignal(object)  # what _work returned
     failed = pyqtSignal(str)
 
-    def __init__(self, root: Path, settings: AppSettings, items: list[MediaItem] | None = None) -> None:
+    def __init__(self, settings: AppSettings) -> None:
         super().__init__()
-        self._root = root
         self._settings = copy.deepcopy(settings)
-        self._items = items
 
     @pyqtSlot()
     def run(self) -> None:
-        """Run the scan task."""
+        """Do the work and report the result or the error."""
+        name = type(self).__name__
+        LOGGER.info("%s started", name)
         try:
-            LOGGER.info("ScanWorker started for root=%s", self._root)
-            if self._items is None:
-                results, plans = scan_and_plan(
-                    self._root,
-                    self._settings,
-                    self._emit_progress,
-                    self._emit_partial,
-                    self._cancel_requested,
-                )
-            else:
-                results, plans = scan_items_and_plan(
-                    self._items,
-                    self._settings,
-                    self._emit_progress,
-                    self._emit_partial,
-                    self._cancel_requested,
-                )
-            LOGGER.info("ScanWorker finished with results=%s plans=%s", len(results), len(plans))
-            self.finished.emit(results, plans)
-        except Exception as exc:
-            LOGGER.exception("ScanWorker failed")
+            result = self._work()
+        except PipelineCancelled as exc:
+            LOGGER.info("%s was cancelled", name)
             self.failed.emit(str(exc))
+            return
+        except Exception as exc:
+            LOGGER.exception("%s failed", name)
+            self.failed.emit(str(exc))
+            return
+        LOGGER.info("%s finished", name)
+        self.finished.emit(result)
 
-    def _emit_progress(self, event: PipelineProgress) -> None:
-        """Forward progress events to Qt."""
-        self.progress.emit(event)
+    def _work(self) -> object:
+        """Do the actual work."""
+        raise NotImplementedError
 
-    def _emit_partial(self, results: list[AnalysisResult], plans: list[MediaPlan]) -> None:
-        """Forward partial scan results to Qt."""
-        self.partial.emit(results, plans)
-
-    def _cancel_requested(self) -> bool:
-        """Return the interruption state of the worker's current QThread."""
+    def _is_cancelled(self) -> bool:
+        """Return whether the user aborted the run."""
         thread = self.thread()
         return thread is not None and thread.isInterruptionRequested()
 
 
-class ApplyWorker(QObject):
-    """Worker that applies a prepared media plan."""
+class ScanWorker(Worker):
+    """Finds the files in folders, reads their metadata and plans what to do with them."""
 
-    progress = pyqtSignal(object)
-    item_updated = pyqtSignal(object)
-    finished = pyqtSignal(object)
-    failed = pyqtSignal(str)
+    filesFound = pyqtSignal(list)  # MediaItem, before the first one is read
+    itemScanned = pyqtSignal(object)  # MediaPlan of one file, in the same order
+
+    def __init__(self, folders: list[Path], known_paths: set[Path], settings: AppSettings) -> None:
+        super().__init__(settings)
+        self._folders = folders
+        self._known_paths = known_paths
+
+    def _work(self) -> list[MediaPlan]:
+        """Scan all files that are not known yet."""
+        items = self._find_files()
+        self.filesFound.emit(items)
+        return scan_files(items, self._settings, self.progress.emit, self.itemScanned.emit, self._is_cancelled)
+
+    def _find_files(self) -> list[MediaItem]:
+        """Return the new files. One folder may contain another, but every file counts once."""
+        found = {
+            item.path: item
+            for folder in self._folders
+            for item in discover_media(folder, recursive=self._settings.recursive)
+        }
+        return [item for path, item in found.items() if path not in self._known_paths]
+
+
+class ApplyWorker(Worker):
+    """Carries out a prepared plan."""
+
+    itemUpdated = pyqtSignal(object)  # ApplyItemUpdate
 
     def __init__(self, root: Path, plans: list[MediaPlan], settings: AppSettings) -> None:
-        super().__init__()
+        super().__init__(settings)
         self._root = root
         self._plans = plans
-        self._settings = copy.deepcopy(settings)
 
-    @pyqtSlot()
-    def run(self) -> None:
-        """Run the apply task."""
-        try:
-            # Work on an isolated deep copy of the plans. The GUI thread mutates
-            # the original plan objects in on_apply_item_updated (final_path,
-            # status, item.path) as per-file updates arrive, while this worker
-            # thread still reads the plans for the end-of-run manifest/readback.
-            # Results flow back via ApplyItemUpdate (by path), not identity, so
-            # nothing depends on sharing the instances. Copying here — on the
-            # worker thread — keeps the click that starts the apply instant;
-            # no update can arrive before run() emits the first one itself.
-            self._plans = copy.deepcopy(self._plans)
-            LOGGER.info("ApplyWorker started for root=%s plans=%s", self._root, len(self._plans))
-            report = apply_plans(
-                self._root,
-                self._plans,
-                self._settings,
-                self._emit_progress,
-                self._emit_item_update,
-                self._cancel_requested,
-            )
-            LOGGER.info(
-                "ApplyWorker finished run_id=%s changed=%s skipped=%s errors=%s",
-                report.run_id,
-                report.changed,
-                report.skipped,
-                len(report.errors),
-            )
-            self.finished.emit(report)
-        except Exception as exc:
-            LOGGER.exception("ApplyWorker failed")
-            self.failed.emit(str(exc))
+    def _work(self) -> PipelineReport:
+        """Process all files.
 
-    def _emit_progress(self, event: PipelineProgress) -> None:
-        """Forward progress events to Qt."""
-        self.progress.emit(event)
-
-    def _emit_item_update(self, update: ApplyItemUpdate) -> None:
-        """Forward per-file apply updates to Qt."""
-        self.item_updated.emit(update)
-
-    def _cancel_requested(self) -> bool:
-        """Return the interruption state of the worker's current QThread."""
-        thread = self.thread()
-        return thread is not None and thread.isInterruptionRequested()
+        The window changes its plans with every finished file, while the manifest at the end
+        needs them as they were. Copying them here instead of in the constructor keeps the
+        window responsive; nothing is changed before the first file is finished.
+        """
+        plans = copy.deepcopy(self._plans)
+        return apply_plans(
+            self._root, plans, self._settings, self.progress.emit, self.itemUpdated.emit, self._is_cancelled
+        )
 
 
-class JpegMaintenanceWorker(QObject):
-    """Worker that repairs JPEG EXIF thumbnails and orientation."""
-
-    progress = pyqtSignal(object)
-    finished = pyqtSignal(object)
-    failed = pyqtSignal(str)
+class JpegMaintenanceWorker(Worker):
+    """Repairs orientation and embedded thumbnails of JPEG files."""
 
     def __init__(self, root: Path, settings: AppSettings) -> None:
-        super().__init__()
+        super().__init__(settings)
         self._root = root
-        self._settings = copy.deepcopy(settings)
 
-    @pyqtSlot()
-    def run(self) -> None:
-        """Run the JPEG maintenance task."""
-        try:
-            LOGGER.info("JpegMaintenanceWorker started for root=%s", self._root)
-            report = maintain_jpegs(
-                self._root,
-                self._settings,
-                self._emit_progress,
-                self._cancel_requested,
-            )
-            LOGGER.info(
-                "JpegMaintenanceWorker finished run_id=%s changed=%s skipped=%s errors=%s",
-                report.run_id,
-                report.changed,
-                report.skipped,
-                len(report.errors),
-            )
-            self.finished.emit(report)
-        except Exception as exc:
-            LOGGER.exception("JpegMaintenanceWorker failed")
-            self.failed.emit(str(exc))
-
-    def _emit_progress(self, event: PipelineProgress) -> None:
-        """Forward progress events to Qt."""
-        self.progress.emit(event)
-
-    def _cancel_requested(self) -> bool:
-        """Return the interruption state of the worker's current QThread."""
-        thread = self.thread()
-        return thread is not None and thread.isInterruptionRequested()
+    def _work(self) -> PipelineReport:
+        """Repair all JPEG files of the folder."""
+        return maintain_jpegs(self._root, self._settings, self.progress.emit, self._is_cancelled)
 
 
-class GpsRepairWorker(QObject):
-    """Write confirmed GPS assignments in the shared worker slot."""
+class GpsRepairWorker(Worker):
+    """Writes the positions the user confirmed."""
 
-    progress = pyqtSignal(object)
-    finished = pyqtSignal(object)
-    failed = pyqtSignal(str)
-
-    def __init__(
-        self,
-        assignments: list[GpsAssignment],
-        settings: AppSettings,
-        create_backups: bool,
-    ) -> None:
-        super().__init__()
+    def __init__(self, assignments: list[GpsAssignment], settings: AppSettings, create_backups: bool) -> None:
+        super().__init__(settings)
         self._assignments = assignments
-        self._settings = copy.deepcopy(settings)
         self._create_backups = create_backups
 
-    @pyqtSlot()
-    def run(self) -> None:
-        try:
-            LOGGER.info("GpsRepairWorker started with %s assignment(s)", len(self._assignments))
-            report = apply_gps_assignments(
-                self._assignments,
-                self._settings,
-                create_backups=self._create_backups,
-                progress_callback=self.progress.emit,
-                cancel_callback=self._cancel_requested,
-            )
-            LOGGER.info(
-                "GpsRepairWorker finished run_id=%s changed=%s failed=%s",
-                report.run_id,
-                report.changed,
-                report.failed,
-            )
-            self.finished.emit(report)
-        except Exception as exc:
-            LOGGER.exception("GpsRepairWorker failed")
-            self.failed.emit(str(exc))
-
-    def _cancel_requested(self) -> bool:
-        thread = self.thread()
-        return thread is not None and thread.isInterruptionRequested()
-
-
-__all__ = [
-    "ApplyWorker",
-    "GpsRepairWorker",
-    "JpegMaintenanceWorker",
-    "ScanWorker",
-]
+    def _work(self) -> GpsRepairReport:
+        """Write all positions."""
+        return apply_gps_assignments(
+            self._assignments,
+            self._settings,
+            create_backups=self._create_backups,
+            progress_callback=self.progress.emit,
+            cancel_callback=self._is_cancelled,
+        )

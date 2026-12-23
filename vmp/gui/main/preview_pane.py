@@ -1,99 +1,98 @@
-"""Background preview decoding for the main window's side panel."""
+"""Preview of the selected file in the side panel of the main window."""
 
 from __future__ import annotations
 
-import logging
-import threading
-from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
-from PyQt6.QtGui import QImage, QPixmap
+from PyQt6.QtCore import QObject, Qt, pyqtSignal
+from PyQt6.QtGui import QImage, QPixmap, QResizeEvent
+from PyQt6.QtWidgets import QLabel, QSizePolicy
 
 from ...core.i18n import tr
-from ...core.models import MediaKind, MediaPlan
-from ..common.thumbnails import (
-    HEIC_SUFFIXES,
-    VIDEO_SUFFIXES,
-    heic_to_qimage,
-    load_oriented_qimage,
-    video_frame_thumb,
-)
-from ..common.widgets import AspectRatioPreview, PreviewRelay
+from ...core.models import AppSettings
+from ..common.image_decoding import decode_image
 
-LOGGER = logging.getLogger("vmp.gui.main.preview_pane")
-
-_PREVIEWABLE_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".heic", ".heif"}
-# Cap for decoded preview images; the AspectRatioPreview label rescales to its
-# box anyway, so full 48 MP decodes would only cost time and memory.
-_PREVIEW_DECODE_SIZE = 2048
-_VIDEO_FRAME_SIZE = 1280
+# Sharp on a large screen with a wide side panel; full photos would only cost time.
+_DECODE_SIZE = 1280
+_MIN_HEIGHT = 160
 
 
-class PreviewController:
-    """Decodes media previews off the GUI thread and feeds the preview label."""
+class PreviewLabel(QLabel):
+    """Shows a picture as large as the label allows, or a text."""
 
-    def __init__(self, preview: AspectRatioPreview, get_ffmpeg: Callable[[], str]) -> None:
-        self._preview = preview
-        self._get_ffmpeg = get_ffmpeg
-        self._token = 0
-        self._relay = PreviewRelay()
-        self._relay.ready.connect(self._on_ready)
+    def __init__(self) -> None:
+        super().__init__("Preview")
+        self._picture = QPixmap()
+        self.setObjectName("preview")
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setMinimumHeight(_MIN_HEIGHT)
+        # The layout decides about the size. Following the picture would let both grow in turns.
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
 
-    def clear(self, placeholder: str = "Preview") -> None:
-        """Drop any pending decode and reset the preview to a placeholder."""
-        self._token += 1
-        self._preview.set_source_pixmap(None)
-        self._preview.set_placeholder(placeholder)
+    def show_text(self, text: str) -> None:
+        """Replace the picture by a text."""
+        self._picture = QPixmap()
+        self.setText(text)
 
-    def request(self, plan: MediaPlan) -> None:
-        """Show the preview for a plan; the image decodes in the background."""
-        item = plan.analysis.item
-        self._token += 1
-        token = self._token
-        previewable = (item.kind == MediaKind.IMAGE and item.suffix in _PREVIEWABLE_IMAGE_SUFFIXES) or (
-            item.kind == MediaKind.VIDEO and item.suffix in VIDEO_SUFFIXES
-        )
-        self._preview.set_source_pixmap(None)
-        if not previewable:
-            self._preview.set_placeholder(item.path.name)
+    def show_picture(self, picture: QPixmap) -> None:
+        """Replace the text by a picture."""
+        self._picture = picture
+        self._fit_picture()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        """Fit the picture to the new size."""
+        super().resizeEvent(event)
+        self._fit_picture()
+
+    def _fit_picture(self) -> None:
+        """Scale the original picture, so that repeated resizing does not blur it."""
+        if not self._picture.isNull():
+            self.setPixmap(
+                self._picture.scaled(
+                    self.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+                )
+            )
+
+
+class PreviewController(QObject):
+    """Decodes the selected file in the background.
+
+    One file at a time is enough: while the user moves quickly through the table, all
+    files but the last one are skipped.
+    """
+
+    _decoded = pyqtSignal(int, object)  # request, QImage | None
+
+    def __init__(self, label: PreviewLabel, settings: AppSettings) -> None:
+        super().__init__(label)
+        self._label = label
+        self._settings = settings
+        self._latest_request = 0
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="preview")
+        self._decoded.connect(self._show)
+
+    def clear(self) -> None:
+        """Show nothing, also when a file is still being decoded."""
+        self._latest_request += 1
+        self._label.show_text("Preview")
+
+    def request(self, path: Path) -> None:
+        """Show the preview of a file as soon as it is decoded."""
+        self._latest_request += 1
+        self._label.show_text(tr("Vorschau wird geladen …"))
+        self._pool.submit(self._decode, self._latest_request, path)
+
+    def _decode(self, request: int, path: Path) -> None:
+        """Decode a file unless another one was selected in the meantime (background thread)."""
+        if request == self._latest_request:
+            self._decoded.emit(request, decode_image(path, self._settings.tools.ffmpeg, _DECODE_SIZE))
+
+    def _show(self, request: int, image: QImage | None) -> None:
+        """Show a decoded image if it still belongs to the selected file."""
+        if request != self._latest_request:
             return
-        self._preview.set_placeholder(tr("Vorschau wird geladen …"))
-        threading.Thread(target=self._worker, args=(token, plan), daemon=True).start()
-
-    def _worker(self, token: int, plan: MediaPlan) -> None:
-        """Decode the preview image off the GUI thread, then hand it back."""
-        image = None
-        try:
-            image = self._decode(plan)
-        except Exception:
-            LOGGER.warning("Preview decode failed for %s", plan.analysis.item.path, exc_info=True)
-        self._relay.ready.emit(token, image)
-
-    def _on_ready(self, token: int, image: object) -> None:
-        """Apply a decoded preview image if the selection has not changed."""
-        if token != self._token:
-            return  # selection changed while decoding; drop the stale result
-        if isinstance(image, QImage) and not image.isNull():
-            self._preview.set_source_pixmap(QPixmap.fromImage(image))
+        if image is None:
+            self._label.show_text(tr("Keine Vorschau verfügbar"))
         else:
-            self._preview.set_source_pixmap(None)
-            self._preview.set_placeholder(tr("Keine Vorschau verfügbar"))
-
-    def _decode(self, plan: MediaPlan) -> QImage | None:
-        """Return a preview QImage for an image or video plan.
-
-        HEIC/HEIF are decoded via pillow-heif (bundled libheif), which already
-        applies the stored rotation, with an ffmpeg fallback. JPEG/PNG are loaded
-        via QImageReader with auto-transform so Qt applies the file's own EXIF
-        orientation. Videos get a single ffmpeg frame grab.
-        """
-        item = plan.analysis.item
-        if item.kind == MediaKind.IMAGE and item.suffix in _PREVIEWABLE_IMAGE_SUFFIXES:
-            if item.suffix in HEIC_SUFFIXES:
-                image = heic_to_qimage(item.path, _PREVIEW_DECODE_SIZE)
-                if image is None or image.isNull():
-                    image = video_frame_thumb(item.path, self._get_ffmpeg(), _VIDEO_FRAME_SIZE, seek=None)
-                return image
-            return load_oriented_qimage(item.path, max_size=_PREVIEW_DECODE_SIZE)
-        if item.kind == MediaKind.VIDEO and item.suffix in VIDEO_SUFFIXES:
-            return video_frame_thumb(item.path, self._get_ffmpeg(), _VIDEO_FRAME_SIZE, seek="1")
-        return None
+            self._label.show_picture(QPixmap.fromImage(image))

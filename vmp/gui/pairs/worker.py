@@ -1,138 +1,88 @@
-"""Background decode + containment confirmation worker for the pair cleanup overlay."""
+"""Decodes the previews of all pairs and checks the crops in the background."""
 
 from __future__ import annotations
 
-import logging
-import threading
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtGui import QImage
 
-from ...pair_cleanup import (
-    PairCandidate,
-    confirm_contained,
-    confirm_contained_from_arrays,
-)
-from ..common.thumbnails import decode_thumb
+from ...core.logging_config import get_logger
+from ...core.models import AnalysisResult
+from ...pair_cleanup import PairCandidate
+from ..common.image_decoding import decode_image
 
-LOGGER = logging.getLogger("vmp.gui.pairs.worker")
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from ...pair_containment import GrayImage
+
+LOGGER = get_logger(__name__)
 
 THUMB_SIZE = 200
 
 
-def _qimage_to_gray(image: QImage | None):
-    """Convert a decoded QImage to a float64 grayscale numpy array (or None).
-
-    Lets the containment check reuse the pixels already decoded for the preview,
-    so each source image is decoded only once (HEIC decode dominates the cost).
-    """
-    if image is None or image.isNull():
-        return None
-    try:
-        import numpy as np
-
-        gray = image.convertToFormat(QImage.Format.Format_Grayscale8)
-        w, h = gray.width(), gray.height()
-        ptr = gray.constBits()
-        ptr.setsize(gray.sizeInBytes())
-        # Account for per-row padding (bytesPerLine) before cropping to width.
-        arr = np.frombuffer(ptr, np.uint8).reshape((h, gray.bytesPerLine()))[:, :w]
-        return arr.astype(np.float64)
-    except Exception:
-        LOGGER.debug("QImage->gray conversion failed", exc_info=True)
-        return None
-
-
-def _pair_dims(pair: PairCandidate, path: Path) -> tuple[int, int] | None:
-    """Return the metadata (width, height) for one side of a pair, if known."""
-    for result in (pair.base, pair.edit):
-        if result.item.path == path and result.width and result.height:
-            return int(result.width), int(result.height)
-    return None
-
-
 class PairWorker(QObject):
-    """Background decoder + containment confirmer for the pair list."""
+    """Handles the pairs in parallel; results arrive in any order with the index of the pair."""
 
-    thumb_ready = pyqtSignal(int, str, object)  # row, side ("big"/"small"), QImage|None
-    confirm_ready = pyqtSignal(int, bool, float)  # row, contained, ncc
-    progressed = pyqtSignal(int, int)  # done, total
+    biggerReady = pyqtSignal(int, object)  # pair, QImage | None
+    smallerReady = pyqtSignal(int, object)  # pair, QImage | None
+    containmentChecked = pyqtSignal(int, bool, float)  # pair, contained, score
+    progressed = pyqtSignal(int)  # finished pairs
     finished = pyqtSignal()
 
-    def __init__(self, pairs: list[PairCandidate], ffmpeg: str | None, workers: int = 8) -> None:
+    def __init__(self, pairs: list[PairCandidate], ffmpeg: str | None, workers: int) -> None:
         super().__init__()
         self._pairs = pairs
         self._ffmpeg = ffmpeg
-        self._workers = max(1, min(16, int(workers)))
-        self._stop = False
-        self._done = 0
-        self._lock = threading.Lock()
+        self._workers = workers
+        self._is_stopped = False
 
     def stop(self) -> None:
-        """Signal the worker to stop after the current item."""
-        self._stop = True
+        """Skip all pairs that were not started yet."""
+        self._is_stopped = True
 
     def run(self) -> None:
-        """Decode thumbnails and confirm containment for every pair in parallel.
+        """Handle all pairs; decoding and comparing release the GIL, so threads help."""
+        with ThreadPoolExecutor(max_workers=self._workers) as pool:
+            jobs = [pool.submit(self._process, index, pair) for index, pair in enumerate(self._pairs)]
+            for done, job in enumerate(as_completed(jobs), start=1):
+                if job.exception() is not None:
+                    LOGGER.warning("Pair could not be checked", exc_info=job.exception())
+                self.progressed.emit(done)
+        self.finished.emit()
 
-        Each pair is processed by a thread-pool worker. PIL decode and the numpy
-        containment correlation release the GIL for their heavy sections, so several
-        cores are used concurrently. Qt signals are emitted from the pool threads;
-        they marshal to the GUI thread via queued connections.
-        """
-        total = len(self._pairs)
-        if total == 0:
-            self.finished.emit()
+    def _process(self, index: int, pair: PairCandidate) -> None:
+        """Decode both previews and compare them if one should be a crop of the other."""
+        if self._is_stopped:
             return
-        try:
-            with ThreadPoolExecutor(max_workers=self._workers) as pool:
-                for row, pair in enumerate(self._pairs):
-                    future = pool.submit(self._process_one, row, pair, total)
-                    future.add_done_callback(self._log_worker_failure)
-        finally:
-            self.finished.emit()
+        bigger = decode_image(pair.bigger_path, self._ffmpeg, THUMB_SIZE)
+        self.biggerReady.emit(index, bigger)
+        smaller = decode_image(pair.smaller_path, self._ffmpeg, THUMB_SIZE)
+        self.smallerReady.emit(index, smaller)
+        if pair.is_crop and bigger is not None and smaller is not None:
+            self.containmentChecked.emit(index, *_check_containment(pair, bigger, smaller))
 
-    @staticmethod
-    def _log_worker_failure(future) -> None:
-        """Surface unexpected worker exceptions instead of dropping them silently."""
-        exc = future.exception()
-        if exc is not None:
-            LOGGER.warning("Pair worker task failed: %s", exc, exc_info=exc)
 
-    def _process_one(self, row: int, pair: PairCandidate, total: int) -> None:
-        if self._stop:
-            return
-        try:
-            big = decode_thumb(pair.bigger_path, "image", self._ffmpeg, THUMB_SIZE)
-            self.thumb_ready.emit(row, "big", big)
-            if self._stop:
-                return
-            small = decode_thumb(pair.smaller_path, "image", self._ffmpeg, THUMB_SIZE)
-            self.thumb_ready.emit(row, "small", small)
-            if pair.is_crop and not self._stop:
-                try:
-                    # Reuse the pixels already decoded for the preview instead of
-                    # decoding both source images a second time. Original dims let
-                    # the containment check derive the correct template scale.
-                    big_gray = _qimage_to_gray(big)
-                    small_gray = _qimage_to_gray(small)
-                    if big_gray is not None and small_gray is not None:
-                        contained, ncc = confirm_contained_from_arrays(
-                            big_gray,
-                            small_gray,
-                            _pair_dims(pair, pair.bigger_path),
-                            _pair_dims(pair, pair.smaller_path),
-                        )
-                    else:
-                        contained, ncc = confirm_contained(pair.bigger_path, pair.smaller_path)
-                except Exception:
-                    LOGGER.debug("Containment check failed for %s", pair.smaller_path, exc_info=True)
-                    contained, ncc = False, -1.0
-                self.confirm_ready.emit(row, contained, ncc)
-        finally:
-            with self._lock:
-                self._done += 1
-                done = self._done
-            self.progressed.emit(done, total)
+def _check_containment(pair: PairCandidate, bigger: QImage, smaller: QImage) -> tuple[bool, float]:
+    """Compare the previews, which saves decoding the photos a second time."""
+    # Loads numpy, which is too slow for the start of the app.
+    from ...pair_containment import confirm_contained
+
+    return confirm_contained(_to_gray(bigger), _to_gray(smaller), _long_edge(pair.bigger), _long_edge(pair.smaller))
+
+
+def _long_edge(result: AnalysisResult) -> int:
+    """Return the longer side in pixels; it is known for every crop."""
+    return max(result.width or 0, result.height or 0)
+
+
+def _to_gray(image: QImage) -> GrayImage:
+    """Convert a preview to an array of brightness values."""
+    import numpy as np
+
+    gray = image.convertToFormat(QImage.Format.Format_Grayscale8)
+    pixels = gray.constBits()
+    pixels.setsize(gray.sizeInBytes())
+    # Qt pads every line to a multiple of four bytes.
+    lines = np.frombuffer(pixels, np.uint8).reshape(gray.height(), gray.bytesPerLine())
+    return lines[:, : gray.width()].astype(np.float64)

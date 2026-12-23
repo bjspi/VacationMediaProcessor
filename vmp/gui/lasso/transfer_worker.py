@@ -1,4 +1,4 @@
-"""Worker-thread move/copy of selected media (keeps the Lasso dialog responsive)."""
+"""Moves or copies the selected media outside the GUI thread."""
 
 from __future__ import annotations
 
@@ -6,28 +6,30 @@ from pathlib import Path
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
-from ..common.file_transfer import perform_transfer
+from ..common.file_transfer import transfer_file
 
 
 class TransferWorker(QObject):
-    """Moves/copies the selected media on a worker thread (GUI stays responsive)."""
+    """Transfers files one by one; the results can be read once ``finished`` was emitted."""
 
     progressed = pyqtSignal(int, int)  # done, total
-    finished = pyqtSignal(object, object)  # moved: list[Path], errors: list[(Path, str)]
+    finished = pyqtSignal()
 
-    def __init__(self, sources: list[Path], dest_dir: Path, copy: bool) -> None:
+    def __init__(self, sources: list[Path], target: Path, copy: bool) -> None:
         super().__init__()
+        self.target = target
+        self.copy = copy
+        self.transferred: list[Path] = []
+        self.errors: list[tuple[Path, str]] = []
         self._sources = sources
-        self._dest_dir = dest_dir
-        self._copy = copy
 
     def run(self) -> None:
-        moved: list[Path] = []
-        errors: list[tuple[Path, str]] = []
-        total = len(self._sources)
-        for index, source in enumerate(self._sources, start=1):
-            file_moved, file_errors = perform_transfer([source], self._dest_dir, self._copy)
-            moved.extend(file_moved)
-            errors.extend(file_errors)
-            self.progressed.emit(index, total)
-        self.finished.emit(moved, errors)
+        """Transfer every file and keep going after a failure."""
+        for done, source in enumerate(self._sources, start=1):
+            error = transfer_file(source, self.target, self.copy)
+            if error is None:
+                self.transferred.append(source)
+            else:
+                self.errors.append((source, error))
+            self.progressed.emit(done, len(self._sources))
+        self.finished.emit()

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import os
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
+from typing import TypeVar
 
+from ..core.generated_dirs import backup_root, work_root
 from ..core.logging_config import get_logger
 from ..core.models import (
-    AnalysisResult,
     ApplyItemUpdate,
     MediaPlan,
     Phase,
@@ -18,9 +21,12 @@ from ..core.processes import resolve_executable
 
 ProgressCallback = Callable[[PipelineProgress], None]
 ApplyItemCallback = Callable[[ApplyItemUpdate], None]
-ResultsCallback = Callable[[list[AnalysisResult], list[MediaPlan]], None]
+ScannedCallback = Callable[[MediaPlan], None]
 CancelCallback = Callable[[], bool]
 LOGGER = get_logger(__name__)
+
+_Item = TypeVar("_Item")
+_Result = TypeVar("_Result")
 
 
 class PipelineError(RuntimeError):
@@ -54,27 +60,45 @@ def raise_if_cancelled(callback: CancelCallback | None) -> None:
 
 def work_dir(root: Path, run_id: str) -> Path:
     """Return the work directory for a run."""
-    return root / "_VacationMediaProcessor_Work" / run_id
+    return work_root(root) / run_id
 
 
 def backup_dir(root: Path, run_id: str) -> Path:
     """Return the backup directory for a run."""
-    return root / "_VacationMediaProcessor_Backup" / run_id
+    return backup_root(root) / run_id
 
 
-def _cleanup_empty_generated_dirs(root: Path, run_id: str) -> None:
-    """Remove empty work directories after a run completes."""
-    work_root = root / "_VacationMediaProcessor_Work"
-    work_run = work_root / run_id
+def discard_working_copy(path: Path) -> None:
+    """Delete an unpublished working copy; a leftover is harmless, so only log failures."""
     try:
-        if work_run.exists() and work_run.is_dir() and not any(work_run.iterdir()):
-            work_run.rmdir()
-            LOGGER.info("Removed empty work run directory: %s", work_run)
-        if work_root.exists() and work_root.is_dir() and not any(work_root.iterdir()):
-            work_root.rmdir()
-            LOGGER.info("Removed empty work root directory: %s", work_root)
+        path.unlink(missing_ok=True)
     except OSError:
-        LOGGER.info("Keeping work directories because they are not empty: %s", work_root)
+        LOGGER.warning("Could not remove working copy: %s", path, exc_info=True)
+
+
+def remove_empty_work_dirs(root: Path, run_id: str) -> None:
+    """Remove the empty folder tree a finished run leaves behind; files such as the run log stay."""
+    run_folder = work_dir(root, run_id)
+    subfolders = [Path(folder) for folder, _, _ in os.walk(run_folder, topdown=False)]
+    for folder in (*subfolders, work_root(root)):
+        try:
+            folder.rmdir()
+        except OSError:
+            LOGGER.debug("Keeping work directory: %s", folder)
+
+
+def run_in_pool(process: Callable[[_Item], _Result], items: Sequence[_Item], workers: int) -> Iterator[_Result]:
+    """Process items in parallel and yield each result as soon as it is ready.
+
+    Every item yields a result even after a cancellation, so files that were already
+    published still reach the manifest. ``process`` must return quickly once cancelled.
+    """
+    if workers <= 1 or len(items) <= 1:
+        yield from map(process, items)
+        return
+    with ThreadPoolExecutor(max_workers=min(workers, len(items))) as pool:
+        for future in as_completed([pool.submit(process, item) for item in items]):
+            yield future.result()
 
 
 def emit(callback: ProgressCallback | None, phase: Phase, current: int, total: int, message: str) -> None:
@@ -83,7 +107,7 @@ def emit(callback: ProgressCallback | None, phase: Phase, current: int, total: i
         callback(PipelineProgress(phase=phase, current=current, total=total, message=message))
 
 
-def _resolve_required_tool(label: str, executable: str) -> str:
+def resolve_required_tool(label: str, executable: str) -> str:
     """Resolve a required external executable or raise a friendly error."""
     LOGGER.info("Resolving required tool %s executable=%s", label, executable)
     resolved = resolve_executable(executable)

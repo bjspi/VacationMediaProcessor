@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css">
+<script src="map.js"></script>
+<style>
+html, body, #map { height: 100%; margin: 0; background: var(--window); }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+<script>
+'use strict';
+
+const NORMAL = {color: COLORS.marker, fillColor: COLORS.marker, fillOpacity: 0.7, radius: 5, weight: 1};
+const SELECTED = {...NORMAL, fillOpacity: 0.9, radius: 6};
+const FADED = {...NORMAL, color: COLORS.marker_faded, fillColor: COLORS.marker_faded, fillOpacity: 0.25, radius: 4};
+const POLYGON = {allowIntersection: false, shapeOptions: {color: COLORS.marker_highlight}};
+const VIEW_MARGIN = {padding: [30, 30]};
+
+// By file, not by position in a list: positions shift when files are moved away.
+const markers = new Map();
+let bridge = null;
+let drawn = null;
+
+function start(points) {
+  createMap();
+  const renderer = L.canvas();
+  for (const {id, lat, lon} of points) {
+    markers.set(id, L.circleMarker([lat, lon], {...NORMAL, renderer}).addTo(map));
+  }
+  showBounds(points.map(({lat, lon}) => [lat, lon]), VIEW_MARGIN);
+  addPolygonTool();
+}
+
+function addPolygonTool() {
+  drawn = new L.FeatureGroup().addTo(map);
+  map.addControl(new L.Control.Draw({
+    draw: {polygon: POLYGON, marker: false, polyline: false, rectangle: false, circle: false, circlemarker: false},
+    edit: {featureGroup: drawn, edit: false, remove: true},
+  }));
+  map.on(L.Draw.Event.CREATED, ({layer}) => {
+    clearPolygon();
+    drawn.addLayer(layer);
+    reportPolygon(layer.getLatLngs()[0]);
+  });
+  map.on(L.Draw.Event.DELETED, () => reportPolygon([]));
+  // Let the user draw right away instead of looking for the button first.
+  new L.Draw.Polygon(map, POLYGON).enable();
+}
+
+function reportPolygon(corners) {
+  bridge.polygon_drawn(JSON.stringify(corners.map(({lat, lng}) => [lat, lng])));
+}
+
+// The functions below are called from Python.
+
+function highlight(ids) {
+  const selected = new Set(ids);
+  markers.forEach((marker, id) => marker.setStyle(selected.has(id) ? SELECTED : FADED));
+}
+
+function resetColors() {
+  markers.forEach((marker) => marker.setStyle(NORMAL));
+}
+
+function removeMarkers(ids) {
+  for (const id of ids) {
+    markers.get(id)?.remove();
+    markers.delete(id);
+  }
+}
+
+function clearPolygon() {
+  drawn.clearLayers();
+}
+
+connectBridge((connected) => {
+  bridge = connected;
+  bridge.get_points((points) => start(JSON.parse(points)));
+});
+</script>
+</body>
+</html>
