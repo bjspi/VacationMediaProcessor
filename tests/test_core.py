@@ -20,6 +20,7 @@ from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import QMessageBox
 
 from tests.qt_app import qt_application
+from vmp.core.i18n import DEFAULT_LANGUAGE, init_language
 from vmp.core.models import (
     ActionKind,
     AnalysisResult,
@@ -1163,6 +1164,7 @@ class MainWindowPostApplyTests(WindowTestCase):
 
     def test_other_design_keeps_the_open_files(self) -> None:
         self.addCleanup(apply_design, qt_application(), "light")
+        self.addCleanup(init_language, DEFAULT_LANGUAGE)  # The new window loads the language of the system.
         window = self._window_with_two_files()
         settings = window.settings_model
         replacements: list[MainWindow] = []
