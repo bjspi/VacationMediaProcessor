@@ -4,129 +4,18 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import NamedTuple
 
-from PyQt6.QtCore import QLocale, QSize, Qt
-from PyQt6.QtWidgets import (
-    QComboBox,
-    QFileDialog,
-    QFormLayout,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QPushButton,
-    QSpinBox,
-    QStyle,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6.QtCore import QLocale
+from PyQt6.QtWidgets import QComboBox, QLabel, QLineEdit, QPushButton, QSpinBox
 
 from ...core.i18n import available_languages, current_language, resolve_language, tr
-from ...core.models import AppSettings, ToolPaths
+from ...core.models import AppSettings
 from ...core.processes import command_template_error
 from ...map_providers import provider_by_id
 from ..common.form_rows import choice_combo, setting_spinbox, stepper_row
 from ..common.map_provider import MapProviderCombo
 from ..common.tool_launcher import launch_helper_tool
-
-_SMALL_BUTTON_WIDTH = 34
-_SMALL_ICON_SIZE = QSize(16, 16)
-
-
-class Problem(NamedTuple):
-    """Why a tab cannot be saved, as message box title and text."""
-
-    title: str
-    message: str
-
-
-class SettingsTab(QWidget):
-    """A titled form with a short explanation at the top."""
-
-    def __init__(self, title: str, hint: str) -> None:
-        super().__init__()
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        section = QFrame()
-        section.setObjectName("sideSection")
-        section_layout = QVBoxLayout(section)
-        section_layout.setContentsMargins(14, 12, 14, 14)
-        section_layout.setSpacing(10)
-        title_label = QLabel(title)
-        title_label.setObjectName("sectionTitle")
-        self.form = QFormLayout()
-        self.form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
-        self.form.setFormAlignment(Qt.AlignmentFlag.AlignTop)
-        self.form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
-        self.form.setHorizontalSpacing(12)
-        self.form.setVerticalSpacing(9)
-        section_layout.addWidget(title_label)
-        section_layout.addLayout(self.form)
-        layout.addWidget(section)
-        layout.addStretch(1)
-
-        hint_label = QLabel(hint)
-        hint_label.setObjectName("sectionHint")
-        hint_label.setWordWrap(True)
-        self.form.addRow("", hint_label)
-
-    def problem(self) -> Problem | None:
-        """Return why the current input cannot be saved, if anything is wrong."""
-        return None
-
-    def store(self, settings: AppSettings) -> None:
-        """Write the current input into the settings."""
-        raise NotImplementedError
-
-    def _add_path_row(self, label: str, value: str, *extra_buttons: QPushButton) -> QLineEdit:
-        """Add a field for an executable with a browse button."""
-        edit = QLineEdit(value)
-        browse_button = QPushButton()
-        browse_button.setObjectName("miniButton")
-        browse_button.setFixedWidth(_SMALL_BUTTON_WIDTH)
-        browse_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DirOpenIcon))
-        browse_button.setIconSize(_SMALL_ICON_SIZE)
-        browse_button.clicked.connect(lambda: self._browse(edit, label))
-        row = QWidget()
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
-        layout.addWidget(edit, 1)
-        for button in (browse_button, *extra_buttons):
-            layout.addWidget(button)
-        self.form.addRow(label, row)
-        return edit
-
-    def _browse(self, edit: QLineEdit, display_name: str) -> None:
-        """Let the user pick a tool executable."""
-        selected, _ = QFileDialog.getOpenFileName(
-            self,
-            tr("{name} wählen").format(name=display_name),
-            edit.text(),
-            tr("Executables (*.exe);;Alle Dateien (*)"),
-        )
-        if selected:
-            edit.setText(selected)
-
-
-class CommandToolsTab(SettingsTab):
-    """Paths of the command line tools the pipeline depends on."""
-
-    def __init__(self, settings: AppSettings) -> None:
-        super().__init__("CMD Tools", tr("Diese Tools braucht die Automatik zum Scannen und Verarbeiten."))
-        self.exiftool_edit = self._add_path_row("ExifTool", settings.tools.exiftool)
-        self.ffmpeg_edit = self._add_path_row("FFmpeg", settings.tools.ffmpeg)
-        self.ffprobe_edit = self._add_path_row("FFprobe", settings.tools.ffprobe)
-        self.xnconvert_edit = self._add_path_row("NConvert", settings.tools.xnconvert)
-
-    def store(self, settings: AppSettings) -> None:
-        """Store the paths; an emptied field falls back to the lookup in PATH."""
-        defaults = ToolPaths()
-        settings.tools.exiftool = self.exiftool_edit.text().strip() or defaults.exiftool
-        settings.tools.ffmpeg = self.ffmpeg_edit.text().strip() or defaults.ffmpeg
-        settings.tools.ffprobe = self.ffprobe_edit.text().strip() or defaults.ffprobe
-        settings.tools.xnconvert = self.xnconvert_edit.text().strip() or defaults.xnconvert
+from .base import SMALL_BUTTON_WIDTH, Problem, SettingsTab
 
 
 class DiffToolsTab(SettingsTab):
@@ -200,7 +89,7 @@ class GuiToolsTab(SettingsTab):
         launch_button = QPushButton("▶")
         launch_button.setObjectName("assistantButton")
         launch_button.setToolTip(tr("{name} öffnen").format(name=display_name))
-        launch_button.setFixedWidth(_SMALL_BUTTON_WIDTH)
+        launch_button.setFixedWidth(SMALL_BUTTON_WIDTH)
         edit = self._add_path_row(display_name, value, launch_button)
         launch_button.clicked.connect(lambda: launch_helper_tool(self, edit.text(), display_name, arguments))
         return edit

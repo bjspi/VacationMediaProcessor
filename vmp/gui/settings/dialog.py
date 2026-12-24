@@ -21,7 +21,9 @@ from ...core.logging_config import get_logger
 from ...core.models import AppSettings
 from ...core.settings import save_settings
 from ..common.theme import stylesheet
-from .tabs import CommandToolsTab, DiffToolsTab, GuiToolsTab, MapsTab, MiscTab, SettingsTab
+from .base import SettingsTab
+from .command_tools import CommandToolsTab
+from .tabs import DiffToolsTab, GuiToolsTab, MapsTab, MiscTab
 
 LOGGER = get_logger(__name__)
 
@@ -43,6 +45,7 @@ class SettingsDialog(QDialog):
         self.setModal(True)
         self.setStyleSheet(stylesheet("settings.qss"))
         self.command_tools = CommandToolsTab(settings)
+        self.finished.connect(self.command_tools.exiftool_update.cancel)
         self.diff_tools = DiffToolsTab(settings)
         self.gui_tools = GuiToolsTab(settings, root)
         self.misc = MiscTab(settings, preview_table_font)

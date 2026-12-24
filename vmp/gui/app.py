@@ -53,4 +53,5 @@ def run_app() -> int:
 
     window.replaced.connect(keep)
     window.show()
+    window.check_for_exiftool_update()
     return app.exec()

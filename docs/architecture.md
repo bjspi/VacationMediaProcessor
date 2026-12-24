@@ -14,7 +14,8 @@ vmp/
 ├─ metadata/                # __init__ (ExifTool read + analysis) · writing · gps
 ├─ gps/                     # positions (geometry) · records · suggestions (clusters, interpolation)
 ├─ tools/                   # __init__ (ExifTool write) · image (NConvert) · video (FFmpeg) ·
-│                           # validation (check results before they replace an original)
+│                           # validation (check results before they replace an original) ·
+│                           # exiftool_release (download and verify a newer ExifTool)
 ├─ pipeline/                # __init__ (facade) · scan · apply (run) · apply_item (one file) ·
 │                           # encode (video queue, ETA) · jpeg_maintenance (JPG Fix) · gps_repair · shared
 ├─ planner.py               # dry-run plan building
@@ -28,16 +29,17 @@ vmp/
    ├─ workers.py            # QThread workers around the pipeline
    ├─ common/               # colors and theme, widgets, form rows, dialogs and their geometry,
    │                        # image decoding, thumbnails (LRU cache), file transfer, plan display,
-   │                        # backup discovery, tool launcher, leaflet_view (map base), map provider
+   │                        # backup discovery, tool launcher, ExifTool update, leaflet_view (map base), map provider
    ├─ main/                 # window (orchestrator) + mixins: scan_flow, apply_flow, plan_refresh,
    │  │                     # settings_flow, diff_actions, overlay_flow, table_actions, status_stats,
-   │  │                     # worker_lifecycle; builders: layout, header; preview_pane, log_dock
+   │  │                     # worker_lifecycle, update_reminder; builders: layout, header; preview_pane, log_dock
    │  ├─ table/             # columns (widths) · model · cells · filter · view
    │  └─ workflow/          # the option groups of the right sidebar
    ├─ lasso/                # Trip Lasso: map, histogram, thumbnail strip, destination, transfer
    ├─ gps/                  # missing-GPS review: media list, map, limits, review state
    ├─ pairs/                # Pair Cleanup: rows, comparison, viewer, worker
-   └─ settings/             # settings dialog and its tabs
+   └─ settings/             # settings dialog · base (common parts of the tabs) · tabs ·
+                            # command_tools (tool paths, ExifTool update)
 ```
 
 ## Design notes
@@ -62,6 +64,9 @@ vmp/
 - **Background threads and Qt:** a thread reports through a small `QObject` without a
   parent, which may outlive the window, and `gui/app.py` keeps the `QApplication` until the
   process ends. Otherwise closing a window during a preview crashes.
+- **ExifTool updates:** a downloaded program gets its final name only after everything is
+  unpacked, and its path reaches the settings only after its checksum matched and it has
+  started once. An interrupted update therefore never replaces a working version.
 - **Settings:** each option is declared once in `core/models.py` with its default and its
   range or choices. The loader, the spin boxes and the settings dialog read them there.
 - **Colors:** `gui/common/colors.py` is the only place with color values. The QSS files,

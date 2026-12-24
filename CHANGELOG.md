@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Update ExifTool from within the app (Settings > CMD Tools). Once a week, the app compares the configured ExifTool with the newest version on exiftool.org and asks whether to download it. A button in the settings does the same at any time. The app checks the download against the official SHA-256 checksum, starts it once and switches when you save. You can go back to the version used before. The download is for this app only: an ExifTool installed elsewhere is never changed, and nothing is downloaded without consent. The weekly check can be turned off.
+- Tested with ExifTool 13.33, 13.70 and 13.71. Reading takes the same time with 13.33 and 13.70, except for pictures from Google Pixel phones, which take 0.15 to 0.2 seconds longer each because 13.70 decodes more of their data.
+
 ## 0.3.0 · 2026-12-23
 
 Major rework: smaller modules, a faster scan and media table, and many fixes found with real files from phones, cameras and drones. Settings from 0.2.x keep working.

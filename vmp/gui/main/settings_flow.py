@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QMessageBox
 from ...core.i18n import current_language, init_language, resolve_language, tr
 from ...core.logging_config import get_logger
 from ...core.settings import save_settings
+from ...tools.exiftool_release import ExifToolRelease
 from ..common.dialog_geometry import window_geometry
 from ..settings import SettingsDialog
 
@@ -24,8 +25,22 @@ class SettingsFlowMixin:
 
     def open_settings_dialog(self) -> None:
         """Edit tool paths and interface options, then apply them."""
+        self._edit_settings(self._settings_dialog())
+
+    def install_exiftool(self, release: ExifToolRelease) -> None:
+        """Open the settings dialog and download a release there, with progress and a way to cancel."""
+        dialog = self._settings_dialog()
+        dialog.command_tools.exiftool_update.install(release)
+        self._edit_settings(dialog)
+
+    def _settings_dialog(self) -> SettingsDialog:
+        """Create the dialog for the settings of this window."""
+        return SettingsDialog(self.settings_model, self, self.root, self.table.apply_font_size)
+
+    def _edit_settings(self, dialog: SettingsDialog) -> None:
+        """Show the dialog and apply what the user saved."""
         LOGGER.info("Opening settings dialog")
-        SettingsDialog(self.settings_model, self, self.root, self.table.apply_font_size).exec()
+        dialog.exec()
         self.table.apply_font_size(self.settings_model.table_font_size)
         new_language = resolve_language(self.settings_model.language, QLocale.system().name())
         if new_language != current_language():

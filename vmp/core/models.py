@@ -97,6 +97,7 @@ class ToolPaths:
     """External executable paths used by the processing pipeline."""
 
     exiftool: str = "exiftool"
+    exiftool_previous: str = ""  # used before the last update, to go back to
     ffmpeg: str = "ffmpeg"
     ffprobe: str = "ffprobe"
     xnconvert: str = "nconvert"
@@ -213,6 +214,8 @@ class AppSettings:
     pair_check_workers: int = _number(8, 1, 16)
     exiftool_read_batch_size: int = _number(20, 1, 200)
     exiftool_parallel_batches: int = _number(4, 1, 8)
+    exiftool_update_check: bool = True
+    exiftool_update_checked_on: str = ""  # ISO date of the last automatic check
     tools: ToolPaths = field(default_factory=ToolPaths)
     diff_tools: DiffToolSettings = field(default_factory=DiffToolSettings)
     images: ImageSettings = field(default_factory=ImageSettings)

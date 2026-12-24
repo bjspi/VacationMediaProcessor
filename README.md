@@ -213,7 +213,7 @@ App-generated folders (`_VacationMediaProcessor_*`, including Pair Cleanup backu
 
 ## Quick start
 
-**Requirements:** Windows · Python 3.11+ · [ExifTool](https://exiftool.org/), [FFmpeg + FFprobe](https://ffmpeg.org/) and [NConvert](https://www.xnview.com/en/nconvert/) on your `PATH` (or point the app at them later under `Settings > Settings öffnen …`).
+**Requirements:** Windows · Python 3.11+ · [ExifTool](https://exiftool.org/), [FFmpeg + FFprobe](https://ffmpeg.org/) and [NConvert](https://www.xnview.com/en/nconvert/) on your `PATH` (or point the app at them later under `Settings > Settings öffnen …`, which can also download ExifTool for you).
 
 ```powershell
 git clone https://github.com/bjspi/VacationMediaProcessor.git
@@ -286,11 +286,19 @@ Persisted under `%LOCALAPPDATA%/VacationMediaProcessor/settings.json` (with a lo
 
 The automatic pipeline calls these command‑line tools (paths configurable in the GUI):
 
-- **ExifTool** — metadata scan & write
+- **ExifTool** — metadata scan & write. `Settings > Settings öffnen … > CMD Tools` looks for a newer version and can download it for this app only
 - **FFmpeg** / **FFprobe** — video transcode & probing
 - **NConvert** (XnConvert‑compatible CLI) — image conversion & JPG Fix
 
 The settings dialog splits tools into **CMD Tools** (pipeline), **Difftools** (image/video/text diff templates using `$source`/`$target`), and **Standalone GUI Tools** (manual launchers for XnConvert, XnView MP, Shutter Encoder). Diff tools are backup‑aware: a media diff only appears when the original backup exists and the matching template is configured. A great pairing: [`video-compare`](https://github.com/pixop/video-compare) as the **video** diff and Beyond Compare as the **image** diff — then a single click on a processed file's size gives you an instant before/after.
+
+### ExifTool updates
+
+Once a week, the app compares the ExifTool you configured with the newest version on [exiftool.org](https://exiftool.org/) when it starts. If there is a newer one, it asks whether to download it; nothing is downloaded without your consent. You can turn the weekly check off in the question itself or in the settings, where a button looks for updates at any time.
+
+The app downloads the official 64-bit package from SourceForge, where exiftool.org links to. That server is slow at times, so the download of about 11 MB takes from under a minute to several minutes. Before the new version is used, the app compares its SHA-256 checksum with the one on exiftool.org and starts it once. It takes effect when you save the dialog.
+
+The versions live in `%LOCALAPPDATA%/VacationMediaProcessor/tools/exiftool/`; only this app uses them. An ExifTool installed elsewhere, or a path of your own, is never overwritten. The version used before stays available under **Back to the previous version**, older downloads are removed. ExifTool cannot start from a folder with characters outside the Windows code page (such as `Č` on a Western European system). In that case the app says so and keeps the current version.
 
 ## Outputs
 

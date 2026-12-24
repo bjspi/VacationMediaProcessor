@@ -42,6 +42,7 @@ from .scan_flow import FolderRequest, ScanFlowMixin
 from .settings_flow import SettingsFlowMixin
 from .status_stats import StatusStatsMixin
 from .table_actions import TableActionsMixin
+from .update_reminder import UpdateReminderMixin
 from .worker_lifecycle import WorkerLifecycleMixin
 
 LOGGER = get_logger(__name__)
@@ -81,6 +82,7 @@ class MainWindow(
     WorkerLifecycleMixin,
     PlanRefreshMixin,
     SettingsFlowMixin,
+    UpdateReminderMixin,
     QMainWindow,
 ):
     """Main window for the Vacation Media Processor GUI."""

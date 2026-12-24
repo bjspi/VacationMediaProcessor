@@ -25,6 +25,7 @@ import tempfile
 import tomllib
 import unittest
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -46,6 +47,7 @@ _REQUIRED_TOOLS = ("exiftool", "nconvert")
 _POSITION_TOLERANCE_DEGREES = 0.00001
 _QUARTER_TURN = 6
 _ROUNDING_TOLERANCE = 0.0001
+_PARALLEL_READS = 8
 _READ_TAGS = (
     "-EXIF:all",
     "-MakerNotes:all",
@@ -171,9 +173,19 @@ def _expectations(collection: Path) -> dict[str, Expected]:
 
 
 def _read_tags(root: Path) -> dict[str, dict[str, object]]:
-    """Return the tags of all pictures in a folder by file name."""
-    output = run_process(["exiftool", "-j", "-n", "-u", "-G1", "-ext", "jpg", *_READ_TAGS, str(root)]).stdout
-    return {Path(tags["SourceFile"]).name: tags for tags in json.loads(output)}
+    """Return the tags of all pictures in a folder by file name.
+
+    Each picture gets its own ExifTool: which undocumented tags of Google pictures it lists
+    depends on the pictures it has read before (seen with 13.70).
+    """
+    pictures = sorted(root.glob("*.jpg"))
+    with ThreadPoolExecutor(_PARALLEL_READS) as pool:
+        return dict(zip((picture.name for picture in pictures), pool.map(_read_picture_tags, pictures), strict=True))
+
+
+def _read_picture_tags(picture: Path) -> dict[str, object]:
+    """Return the tags of one picture."""
+    return json.loads(run_process(["exiftool", "-j", "-n", "-u", "-G1", *_READ_TAGS, str(picture)]).stdout)[0]
 
 
 def _upright_size(picture: Path) -> list[int]:
