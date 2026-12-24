@@ -15,20 +15,23 @@ from ..common.image_decoding import decode_image
 
 # Sharp on a large screen with a wide side panel; full photos would only cost time.
 _DECODE_SIZE = 1280
-_MIN_HEIGHT = 160
 
 
 class PreviewLabel(QLabel):
     """Shows a picture as large as the label allows, or a text."""
 
     def __init__(self) -> None:
-        super().__init__("Preview")
+        super().__init__()
         self._picture = QPixmap()
         self.setObjectName("preview")
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setMinimumHeight(_MIN_HEIGHT)
         # The layout decides about the size. Following the picture would let both grow in turns.
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.show_hint()
+
+    def show_hint(self) -> None:
+        """Say how to get a preview."""
+        self.show_text(tr("Wähle eine Datei in der Tabelle aus."))
 
     def show_text(self, text: str) -> None:
         """Replace the picture by a text."""
@@ -80,7 +83,7 @@ class PreviewController(QObject):
     def clear(self) -> None:
         """Show nothing, also when a file is still being decoded."""
         self._latest_request += 1
-        self._label.show_text("Preview")
+        self._label.show_hint()
 
     def request(self, path: Path) -> None:
         """Show the preview of a file as soon as it is decoded."""

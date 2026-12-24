@@ -19,6 +19,8 @@ class WorkerLifecycleMixin:
 
     def _start_worker(self, worker, finished_slot) -> None:
         """Move a worker onto a fresh QThread with the standard signal wiring."""
+        if not isinstance(worker, ScanWorker):
+            self.table.previews.pause()
         thread = QThread(self)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
@@ -42,6 +44,7 @@ class WorkerLifecycleMixin:
         LOGGER.info("Worker thread finished, clearing refs")
         self.worker_thread = None
         self.worker = None
+        self.table.previews.resume()
         self._load_waiting_folders()
 
     def _has_running_work(self) -> bool:
@@ -115,6 +118,8 @@ class WorkerLifecycleMixin:
 
     def _set_busy(self, busy: bool) -> None:
         """Enable or disable controls during long-running work."""
+        self.progress.setValue(0)
+        self.progress.setVisible(busy)
         self.workflow.setEnabled(not busy)
         self.open_action.setEnabled(not busy)
         self.scan_button.setEnabled(not busy)

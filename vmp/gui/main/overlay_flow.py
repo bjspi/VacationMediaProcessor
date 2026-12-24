@@ -161,7 +161,6 @@ class OverlayFlowMixin:
             self._block_if_busy()
             return
         self._set_busy(True)
-        self.progress.setValue(0)
         self.status_label.setText(tr("GPS-Daten werden geschrieben …"))
         worker = GpsRepairWorker(assignments, self.settings_model, create_backups)
         if dialog is not None:

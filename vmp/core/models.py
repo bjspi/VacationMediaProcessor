@@ -195,13 +195,17 @@ class AppSettings:
 
     recursive: bool = True
     language: str = "auto"  # or a language code; "auto" follows the system
+    theme: str = _choice("auto", "light", "dark")  # "auto" follows the system
     folder_drop_behavior: str = _choice("ask", "add", "replace")
+    recent_folders: list[str] = field(default_factory=list)  # newest first
     skip_backup: bool = False
     read_after_exif: bool = False
     table_font_size: int = _number(10, 7, 20)
-    # Only columns the user resized or hid; all others are fitted automatically.
+    table_previews: bool = True
+    # Only columns the user resized; all others are fitted automatically.
     table_column_widths: dict[str, int] = field(default_factory=dict)
-    table_hidden_columns: list[str] = field(default_factory=list)
+    # Other columns show the same in short, so these are only of interest for filters.
+    table_hidden_columns: list[str] = field(default_factory=lambda: ["TYPE", "SOURCE", "BUCKET", "CODEC"])
     main_window_geometry: str = ""
     lasso_window_geometry: str = ""
     pair_window_geometry: str = ""

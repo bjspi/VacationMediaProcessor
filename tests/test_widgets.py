@@ -7,17 +7,20 @@ from pathlib import Path
 from unittest.mock import patch
 
 from PyQt6 import sip
+from PyQt6.QtCore import QSize
 from PyQt6.QtWidgets import QWidget
 
 from tests.qt_app import qt_application
-from vmp.core.models import AppSettings
-from vmp.gui.common.widgets import BadgeHeaderButton
+from vmp.core.models import AppSettings, MediaItem, MediaKind
+from vmp.gui.common.icons import Icon
+from vmp.gui.common.widgets import BadgeButton
 from vmp.gui.lasso.folder_name import FolderNameSuggester
-from vmp.gui.main.header import build_header
+from vmp.gui.main.action_bar import build_action_bar
 from vmp.gui.main.preview_pane import PreviewController, PreviewLabel
+from vmp.gui.main.table.previews import RowPreviews
 
 
-class BadgeHeaderButtonTests(unittest.TestCase):
+class BadgeButtonTests(unittest.TestCase):
     """The warning bubble is useful only when it has a positive count."""
 
     @classmethod
@@ -25,7 +28,7 @@ class BadgeHeaderButtonTests(unittest.TestCase):
         qt_application()
 
     def test_zero_badge_is_hidden_and_positive_badge_is_visible(self) -> None:
-        button = BadgeHeaderButton()
+        button = BadgeButton("GPS", Icon.GPS_MISSING, "")
         self.assertTrue(button._badge.isHidden())
 
         button.set_count(3)
@@ -35,7 +38,7 @@ class BadgeHeaderButtonTests(unittest.TestCase):
         self.assertTrue(button._badge.isHidden())
 
     def test_large_positive_badge_remains_capped(self) -> None:
-        button = BadgeHeaderButton()
+        button = BadgeButton("GPS", Icon.GPS_MISSING, "")
         button.set_count(123)
         self.assertFalse(button._badge.isHidden())
         self.assertEqual(button._badge.text(), "99+")
@@ -46,15 +49,11 @@ class BadgeHeaderButtonTests(unittest.TestCase):
                 return lambda *args, **kwargs: None
 
         window = WindowStub()
-        header = build_header(window)  # type: ignore[arg-type]
-        action_row = header.layout().itemAt(1).layout()
+        bar = build_action_bar(window)  # type: ignore[arg-type]
+        action_row = bar.layout()
         widgets = [action_row.itemAt(index).widget() for index in range(action_row.count())]
         pairs_index = widgets.index(window.pairs_button)
         self.assertIs(widgets[pairs_index + 1], window.gps_repair_button)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class ClosedWindowTests(unittest.TestCase):
@@ -77,3 +76,25 @@ class ClosedWindowTests(unittest.TestCase):
         sip.delete(dialog)
         with patch("vmp.gui.lasso.folder_name.reverse_geocode_place", return_value="Palma"):
             names._look_up(39.57, 2.65, " 2026", 0)
+
+
+class RowPreviewTests(unittest.TestCase):
+    """Windows cannot replace a file that a preview is being read from."""
+
+    def test_nothing_is_decoded_while_files_are_written(self) -> None:
+        qt_application()
+        parent = QWidget()
+        previews = RowPreviews(AppSettings(), parent)
+        previews.set_size(QSize(56, 40))
+        item = MediaItem(Path("photo.jpg"), Path.cwd(), MediaKind.IMAGE)
+        with patch("vmp.gui.main.table.previews.ThumbnailService") as service:
+            previews.pause()
+            self.assertFalse(previews.picture(item).isNull())
+            service.assert_not_called()
+            previews.resume()
+            previews.picture(item)
+            service.return_value.submit.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

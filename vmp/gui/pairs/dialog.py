@@ -63,7 +63,7 @@ class PairCleanupDialog(QDialog):
         self._worker.biggerReady.connect(self._show_bigger)
         self._worker.smallerReady.connect(self._show_smaller)
         self._worker.containmentChecked.connect(self._show_containment)
-        self._worker.progressed.connect(self._progress.setValue)
+        self._worker.progressed.connect(self._show_progress)
         self._thread = QThread(self)
         self._worker.moveToThread(self._thread)
         self._worker.finished.connect(self._thread.quit)
@@ -88,7 +88,7 @@ class PairCleanupDialog(QDialog):
         summary.setWordWrap(True)
         self._progress = QProgressBar()
         self._progress.setRange(0, len(self._rows))
-        self._progress.setFormat(tr("Vorschau/Prüfung: %v / %m"))
+        self._progress.setTextVisible(False)
         layout = QVBoxLayout(self)
         layout.addWidget(summary)
         layout.addWidget(self._progress)
@@ -125,6 +125,11 @@ class PairCleanupDialog(QDialog):
         return footer
 
     # -- results of the worker ----------------------------------------------- #
+
+    def _show_progress(self, checked: int) -> None:
+        """Show how many pairs are checked; the bar goes away after the last one."""
+        self._progress.setValue(checked)
+        self._progress.setVisible(checked < self._progress.maximum())
 
     def _show_bigger(self, index: int, image: QImage | None) -> None:
         """Show the preview of an original."""

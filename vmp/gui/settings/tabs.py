@@ -6,13 +6,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PyQt6.QtCore import QLocale
-from PyQt6.QtWidgets import QComboBox, QLabel, QLineEdit, QPushButton, QSpinBox
+from PyQt6.QtWidgets import QCheckBox, QComboBox, QLabel, QLineEdit, QPushButton, QSpinBox
 
 from ...core.i18n import available_languages, current_language, resolve_language, tr
 from ...core.models import AppSettings
 from ...core.processes import command_template_error
 from ...map_providers import provider_by_id
-from ..common.form_rows import choice_combo, setting_spinbox, stepper_row
+from ..common.form_rows import choice_combo, setting_spinbox, stepper
+from ..common.icons import Icon, themed_icon
 from ..common.map_provider import MapProviderCombo
 from ..common.tool_launcher import launch_helper_tool
 from .base import SMALL_BUTTON_WIDTH, Problem, SettingsTab
@@ -86,8 +87,9 @@ class GuiToolsTab(SettingsTab):
 
     def _add_launch_row(self, display_name: str, value: str, arguments: list[str]) -> QLineEdit:
         """Add a path field with an additional launch button."""
-        launch_button = QPushButton("▶")
-        launch_button.setObjectName("assistantButton")
+        launch_button = QPushButton()
+        launch_button.setObjectName("miniButton")
+        launch_button.setIcon(themed_icon(Icon.EXPLORER))
         launch_button.setToolTip(tr("{name} öffnen").format(name=display_name))
         launch_button.setFixedWidth(SMALL_BUTTON_WIDTH)
         edit = self._add_path_row(display_name, value, launch_button)
@@ -102,7 +104,7 @@ class GuiToolsTab(SettingsTab):
 
 
 class MiscTab(SettingsTab):
-    """Language, table look and how much runs in parallel."""
+    """Language, design, table and how much runs in parallel."""
 
     def __init__(self, settings: AppSettings, preview_table_font: Callable[[int], None] | None) -> None:
         super().__init__(
@@ -110,6 +112,11 @@ class MiscTab(SettingsTab):
             tr("UI-Optionen und Parallelität für interaktive Vorschauen, Bildverarbeitung und ExifTool-Reads."),
         )
         self.language_combo = self._language_combo(settings.language)
+        self.theme_combo = choice_combo(
+            settings.theme, ((tr("Wie Windows"), "auto"), (tr("Hell"), "light"), (tr("Dunkel"), "dark"))
+        )
+        self.previews_check = QCheckBox(tr("Vorschaubilder in der Tabelle"))
+        self.previews_check.setChecked(settings.table_previews)
         self.folder_drop_combo = choice_combo(
             settings.folder_drop_behavior,
             ((tr("Nachfragen"), "ask"), (tr("Ordner ergänzen"), "add"), (tr("Vorhandene Liste ersetzen"), "replace")),
@@ -130,6 +137,8 @@ class MiscTab(SettingsTab):
             self.table_font_spin.valueChanged.connect(preview_table_font)
 
         self.form.addRow(tr("Sprache / Language"), self.language_combo)
+        self.form.addRow("Design", self.theme_combo)
+        self.form.addRow("", self.previews_check)
         self.form.addRow(QLabel(tr("Drag & Drop bei geöffneter Liste")), self.folder_drop_combo)
         self._add_stepper_row(tr("Tabellenschrift"), self.table_font_spin)
         self.form.addRow("Lasso Thumbnail Cache", self.lasso_cache_combo)
@@ -141,7 +150,7 @@ class MiscTab(SettingsTab):
 
     def _add_stepper_row(self, label: str, spinbox: QSpinBox) -> None:
         """Add a number field with minus/plus buttons."""
-        self.form.addRow(label, stepper_row(spinbox))
+        self.form.addRow(label, stepper(spinbox))
 
     @staticmethod
     def _language_combo(selected: str) -> QComboBox:
@@ -160,6 +169,8 @@ class MiscTab(SettingsTab):
     def store(self, settings: AppSettings) -> None:
         """Store all interface and parallelism options."""
         settings.language = str(self.language_combo.currentData())
+        settings.theme = str(self.theme_combo.currentData())
+        settings.table_previews = self.previews_check.isChecked()
         settings.folder_drop_behavior = str(self.folder_drop_combo.currentData())
         settings.table_font_size = self.table_font_spin.value()
         settings.lasso_thumbnail_cache_mode = str(self.lasso_cache_combo.currentData())

@@ -13,7 +13,7 @@ from ..timestamps.parsing import get_first_str
 from .positions import Position
 
 _MAKE_TAGS = ("EXIF:Make", "IFD0:Make", "QuickTime:Make", "Keys:Make", "MakerNotes:Make")
-_MODEL_TAGS = (
+MODEL_TAGS = (
     "EXIF:Model",
     "IFD0:Model",
     "QuickTime:Model",
@@ -137,5 +137,5 @@ def record_from_result(result: AnalysisResult) -> GpsRepairRecord:
         date_only=result.resolved.local_date_only,
         position=gps_coordinates(tags),
         make=get_first_str(tags, *_MAKE_TAGS) or "",
-        model=get_first_str(tags, *_MODEL_TAGS) or "",
+        model=get_first_str(tags, *MODEL_TAGS) or "",
     )

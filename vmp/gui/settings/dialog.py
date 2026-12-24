@@ -10,7 +10,6 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QMessageBox,
     QPushButton,
-    QStyle,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -20,7 +19,8 @@ from ...core.i18n import tr
 from ...core.logging_config import get_logger
 from ...core.models import AppSettings
 from ...core.settings import save_settings
-from ..common.theme import stylesheet
+from ..common.colors import Color
+from ..common.icons import Icon, set_label_icon
 from .base import SettingsTab
 from .command_tools import CommandToolsTab
 from .tabs import DiffToolsTab, GuiToolsTab, MapsTab, MiscTab
@@ -43,7 +43,6 @@ class SettingsDialog(QDialog):
         self.setWindowTitle(tr("Settings – Tools & Pfade"))
         self.setMinimumWidth(520)
         self.setModal(True)
-        self.setStyleSheet(stylesheet("settings.qss"))
         self.command_tools = CommandToolsTab(settings)
         self.finished.connect(self.command_tools.exiftool_update.cancel)
         self.diff_tools = DiffToolsTab(settings)
@@ -66,7 +65,7 @@ class SettingsDialog(QDialog):
         """Build the save/cancel buttons."""
         save_button = QPushButton(tr("Speichern"))
         save_button.setObjectName("primaryButton")
-        save_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton))
+        set_label_icon(save_button, Icon.SAVE, Color.ON_ACCENT)
         save_button.clicked.connect(self.save)
         cancel_button = QPushButton(tr("Abbrechen"))
         cancel_button.clicked.connect(self.reject)

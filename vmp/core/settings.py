@@ -64,6 +64,9 @@ def settings_from_payload(payload: dict[str, Any]) -> AppSettings:
     settings = _read_group(AppSettings(), payload)
     if settings.tools.xnconvert.lower() == _FORMER_DEFAULT_CONVERTER:
         settings.tools.xnconvert = ToolPaths().xnconvert
+    if "theme" not in payload and not settings.table_hidden_columns:
+        # Saved before the table was redesigned, which made some columns redundant.
+        settings.table_hidden_columns = AppSettings().table_hidden_columns
     gps = settings.gps_repair
     # What needs no review must not be rejected by the stricter-looking review limits.
     gps.review_single_max_minutes = max(gps.review_single_max_minutes, gps.single_safe_minutes)

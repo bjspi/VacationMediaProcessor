@@ -1,6 +1,29 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 · 2026-12-24
+
+A new look with a light and a dark design, and updates for ExifTool from within the app. Settings from 0.3.0 keep working; files are processed exactly as before.
+
+### New look
+
+- A light and a dark design. The app follows Windows when it starts; the sun/moon button in the header or Settings > Misc choose one for good. Switching keeps the open folders and the plan.
+- One set of line icons ([Lucide](https://lucide.dev/)) instead of a mix of Windows symbols and drawings.
+- The table shows a preview, the camera, and codec, resolution and frame rate of videos below the file name. Status and planned steps are colored labels, position and confidence are symbols. Type, source, bucket and codec have their own columns, which are hidden at first; right-click the header to show them. If you have hidden columns before, your choice is kept.
+- Cards above the table count pictures, videos, and files that are ready, to review, done or without a position. A click shows only those files.
+- The workflow panel has four sections (run, images, videos, metadata and names). Each says in one line what it is set to; one is open at a time. Options that have no effect in the current mode are grayed out.
+- "Back up originals first" replaces "Skip backup". The setting is the same, only the switch is the other way round.
+- One button processes everything, a menu next to it only pictures, videos or the selected files.
+- Without an open folder, the window offers to open one and lists the last five.
+- Clearer words: Ready, Review and Done instead of OK, WARN and DONE.
+- Pair Cleanup and the list of files without a date are calmer to look at.
+
+### Fixed
+
+- The progress bar no longer starts full when a run follows a scan.
+- After switching the language with files open, a run no longer updated their rows.
+- After switching the language, every log message caused an error in the log file.
+
+### ExifTool updates
 
 - Update ExifTool from within the app (Settings > CMD Tools). Once a week, the app compares the configured ExifTool with the newest version on exiftool.org and asks whether to download it. A button in the settings does the same at any time. The app checks the download against the official SHA-256 checksum, starts it once and switches when you save. You can go back to the version used before. The download is for this app only: an ExifTool installed elsewhere is never changed, and nothing is downloaded without consent. The weekly check can be turned off.
 - Tested with ExifTool 13.33, 13.70 and 13.71. Reading takes the same time with 13.33 and 13.70, except for pictures from Google Pixel phones, which take 0.15 to 0.2 seconds longer each because 13.70 decodes more of their data.

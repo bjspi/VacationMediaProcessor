@@ -22,7 +22,7 @@ Drop a folder in, preview exactly what will happen, and apply it. Originals are 
     <img src="docs/images/main-window.jpg" width="100%" alt="VacationMediaProcessor main window — dry-run plan with live preview and per-file evidence">
   </a>
   <br>
-  <sub><b>The main window.</b> Every file becomes a reviewable row — status, resolved capture time, timestamp source, planned action, target name, video bucket/CRF and size — next to a live preview and a per-file evidence panel. Nothing is touched until you press <b>Apply</b>.</sub>
+  <sub><b>The main window.</b> Every file becomes a reviewable row — preview, status, resolved capture time, position, planned action, target name and size — next to a large preview and a per-file evidence panel. Nothing is touched until you press <b>Process everything</b>.</sub>
 </p>
 
 ---
@@ -41,7 +41,7 @@ Reads the *real* capture time from EXIF / QuickTime / GPS / filename, resolves t
 ### 🗜️ "My photos and videos are way too big"
 Converts HEIC/HEIF (and optionally PNG) to JPEG, and transcodes videos to modern **HEVC/x265** with per‑resolution quality (FHD/QHD/4K) — optionally capping oversized clips at Full HD. HEIC/HEIF conversion has its **own separate JPEG quality** slider, independent of the JPEG‑source quality, so you can trade size vs. fidelity differently for each. Phone "x265" clips are re‑encoded properly too, because real‑time phone encoding is far from optimal.
 
-**Because not every random vacation clip needs 60 fps.** If your partner's iPhone is once again set to 60 fps for a perfectly ordinary walk to the beach, tick **Limit video to a maximum of 30 FPS**. VMP caps only clips above 30 fps, leaves 24/25/30‑fps footage alone, and folds the frame‑rate reduction into the same FFmpeg pass as HEVC encoding and optional Full‑HD downscaling — no second quality hit.
+**Because not every random vacation clip needs 60 fps.** If your partner's iPhone is once again set to 60 fps for a perfectly ordinary walk to the beach, switch on **Limit to 30 fps**. VMP caps only clips above 30 fps, leaves 24/25/30‑fps footage alone, and folds the frame‑rate reduction into the same FFmpeg pass as HEVC encoding and optional Full‑HD downscaling — no second quality hit.
 
 **HDR stays HDR.** 10‑bit footage is encoded in 10 bit with its color information. Cover pictures and Apple's spatial‑audio track, which FFmpeg cannot handle, are left out; the regular audio track is kept. This applies to videos: re‑encoding a *picture* drops its HDR gain map (Ultra HDR, Apple HDR). The picture itself looks the same, but it no longer lights up on HDR screens. The same goes for depth maps that Android phones attach to a JPEG; **JPG Fix** and **Rename only** keep all of it.
 
@@ -100,6 +100,13 @@ The UI ships in **German and English**. The language is **auto-detected from the
 
 _Click any image to open it full size._
 
+### 🌗 Light or dark — as you like it
+
+<p align="center">
+<a href="docs/images/main-window-dark.jpg"><img src="docs/images/main-window-dark.jpg" width="100%" alt="The main window in the dark design"></a>
+<br><sub><b>The same window at night.</b> The app follows the design of Windows. One click on the sun/moon button switches, and the open folder and its plan stay as they are.</sub>
+</p>
+
 <a id="trip-lasso"></a>
 
 ### 🗺️ Trip Lasso — carve trips out of one giant folder
@@ -157,17 +164,17 @@ _Click any image to open it full size._
 <tr>
 <td colspan="2" align="center" valign="top">
 <a href="docs/images/video-quality-buckets.jpg"><img src="docs/images/video-quality-buckets.jpg" width="100%" alt="Per-resolution video CRF buckets shown in the plan"></a>
-<br><sub><b>Per-resolution video quality.</b> Clips are bucketed FHD/QHD/4K each with its own CRF (e.g. <code>4K / CRF 28</code>), the codec column shows resolution and frame rate of the source, HEIC→JPEG keeps a separate quality, and capture metadata is preserved throughout.</sub>
+<br><sub><b>Per-resolution video quality.</b> Clips are bucketed FHD/QHD/4K each with its own CRF (here 25 for Full HD and 28 for 4K), codec, resolution and frame rate of the source are shown below the file name, HEIC→JPEG keeps a separate quality, and capture metadata is preserved throughout.</sub>
 </td>
 </tr>
 <tr>
 <td width="42%" align="center" valign="top">
 <a href="docs/images/workflow-settings.jpg"><img src="docs/images/workflow-settings.jpg" width="86%" alt="Workflow settings side panel with inline tooltips"></a>
-<br><sub><b>The workflow panel.</b> HEIC/PNG conversion, depth handling, per-bucket CRF, Full-HD cap, apply mode, metadata checks and backups — every knob for the run, with inline tooltips.</sub>
+<br><sub><b>The workflow panel.</b> Run, images, videos, and metadata and names: four sections that say in one line what they are set to and open for the details — conversion, depth handling, CRF per resolution, Full-HD cap, mode, checks and backups.</sub>
 </td>
 <td width="58%" align="center" valign="top">
 <a href="docs/images/column-filter.jpg"><img src="docs/images/column-filter.jpg" width="62%" alt="Excel-style column filter popup"></a>
-<br><sub><b>Excel-style column filters.</b> Click any header to filter by text or a value list — e.g. show only videos, only <code>WARN</code> rows, or a single bucket.</sub>
+<br><sub><b>Excel-style column filters.</b> Click any header to filter by text or a value list — e.g. show only videos, only files to review, or a single day.</sub>
 <br><br>
 <a href="docs/images/column-menu.jpg"><img src="docs/images/column-menu.jpg" width="50%" alt="Header context menu to show or hide columns"></a>
 <br><sub><b>Your columns.</b> Right-click the header to hide or show columns, drag an edge for a fixed width. Both survive a restart.</sub>
@@ -197,11 +204,12 @@ _Click any image to open it full size._
 
 - 🎯 **Confidence rating per file** — every resolved capture time is scored high/medium/low, and conflicts are flagged.
 - 📆 **Trip date-span check** — warns when your dates span more weeks than expected, so a wrong-year outlier can't scatter your library.
-- ♻️ **Safe to re-run** — already-processed files are marked `DONE` and never re-converted or re-transcoded on the next scan.
+- ♻️ **Safe to re-run** — already-processed files are marked **Done** and never re-converted or re-transcoded on the next scan.
 - 🗺️ **Trip Lasso** — carve trips out of one huge folder via map polygon + date histogram, then move/copy them into subfolders.
 - 👯 **Pair Cleanup** — finds iPhone/burst `IMG_/IMG_E` duplicates by capture time, pixel‑verifies crops as contained in the original, and clears the redundant copy to a backup folder.
 - 📍 **Missing GPS repair** — proposes locations from nearby timed GPS anchors and stationary clusters, with batch review and precise manual pin placement.
 - 🔍 **Dry-run first, backups always** — inspect the full plan with previews before anything changes.
+- 🌗 **Light and dark design** — follows Windows or your own choice, switchable with one click while files are open.
 - 🌐 **German & English UI** — system-detected, switchable in Settings, extensible via JSON language files.
 
 ## Supported media
@@ -213,7 +221,7 @@ App-generated folders (`_VacationMediaProcessor_*`, including Pair Cleanup backu
 
 ## Quick start
 
-**Requirements:** Windows · Python 3.11+ · [ExifTool](https://exiftool.org/), [FFmpeg + FFprobe](https://ffmpeg.org/) and [NConvert](https://www.xnview.com/en/nconvert/) on your `PATH` (or point the app at them later under `Settings > Settings öffnen …`, which can also download ExifTool for you).
+**Requirements:** Windows · Python 3.11+ · [ExifTool](https://exiftool.org/), [FFmpeg + FFprobe](https://ffmpeg.org/) and [NConvert](https://www.xnview.com/en/nconvert/) on your `PATH` (or point the app at them later under `Settings > Open Settings …`, which can also download ExifTool for you).
 
 ```powershell
 git clone https://github.com/bjspi/VacationMediaProcessor.git
@@ -229,25 +237,26 @@ pythonw run.py
 
 For a double-click launcher, create a shortcut with target `pythonw run.py` and the repo folder as working directory — the app already suppresses console windows of its child tools (ExifTool/FFmpeg/NConvert) when run this way. Installing the package (`pip install .`) additionally gives you the `vmp` command.
 
-**First run:** open or drag-and-drop a folder → **Scan** → review the dry-run plan row by row → **Apply**. Add more folders to the same session anytime; every workflow setting lives in the right sidebar, and originals are backed up before anything is replaced.
+**First run:** open or drag-and-drop a folder → it is scanned right away → review the dry-run plan row by row → **Process everything**. Add more folders to the same session anytime; every workflow setting lives in the right sidebar, and originals are backed up before anything is replaced.
 
 ## The workflow
 
-1. Open or drag/drop a folder (add more folders to the same session if you like).
-2. Tune the right‑side workflow settings (quality, apply mode, cleanup, …).
-3. **Scan** builds a dry‑run plan.
-4. Review it in the sortable table — status, resolved date, timestamp source, planned action, target name, video bucket/CRF, size — with image/video preview and per‑file details.
-5. **Apply** all planned work, images only, videos only, or selected rows.
+1. Open or drag/drop a folder, or pick one you opened recently (add more folders to the same session if you like). **Scan** builds a dry‑run plan; it starts on its own.
+2. Tune the workflow settings on the right (quality, mode, cleanup, …). The plan follows at once.
+3. Review it in the table — status, resolved date, position, planned action, target name, size — with previews and per‑file details. The cards above the table count what is ready, needs a look or has no GPS position; click one to see only those files.
+4. **Process everything**, or open the menu next to it for images only, videos only, or the selected rows.
 
 Double‑click a row to open the file; double‑click the size column to launch your diff tool (when a backup exists). Right‑click a row for Explorer/open actions and backup‑aware image/video/EXIF diffs.
 
 ### Review & control
 
 - **Built‑in preview & evidence** — image and video preview (HEIC/HEIF via libheif, video frames via FFmpeg) plus a per‑file panel showing the resolved time, its confidence, and exactly which metadata tags produced it.
-- **Excel‑style column filters** — click any column header to filter by text or a value list (e.g. show only videos, only `WARN` rows, or one date).
-- **Columns your way** — drag a column edge for a fixed width, which survives a restart; all other columns stay automatic and share the space when the window grows. Double‑click the edge to make a column automatic again, right‑click the header to hide or show columns.
+- **Excel‑style column filters** — click any column header to filter by text or a value list (e.g. show only videos, only files to review, or one date).
+- **Columns your way** — drag a column edge for a fixed width, which survives a restart; all other columns stay automatic and share the space when the window grows. Double‑click the edge to make a column automatic again, right‑click the header to hide or show columns. Type, source, bucket and codec are hidden at first.
+- **Previews in the table** — every row shows its picture or video frame. Switch them off (right‑click the header, or `Settings > Misc`) for rows of one line, which fit twice as many files on the screen.
+- **Light or dark** — the design follows Windows when the app starts. The sun/moon button and `Settings > Misc` choose one of them for good.
 - **Live status bar** — image and video counts with total sizes, and a **before → after** delta once files are processed, so you can see how much space you saved.
-- **Process exactly what you want** — apply all, images only, videos only, or just the selected rows; ideal for handling a single problem file.
+- **Process exactly what you want** — everything, images only, videos only, or just the selected rows; ideal for handling a single problem file.
 - **Standalone JPG Fix** — lossless EXIF‑orientation rotation and EXIF‑thumbnail rebuild, separate from the normalize pipeline.
 - **Missing‑EXIF review** and **Excel export** for a quick overview of files without a core capture date.
 - **Log panel & log file** — toggle an in‑app log dock or open the full log; every apply run also writes its own run log.
@@ -266,27 +275,27 @@ Double‑click a row to open the file; double‑click the size column to launch 
 - **GPS repair.** Coordinates are written to a temporary copy in the same folder and verified within two metres before publication. Keep enough free space for the working copy and any requested backup.
 - **External edits.** Apply, JPG Fix and GPS repair compare file identity, size and modification time just before replacement. Avoid editing originals during processing. These checks cannot prevent simultaneous writes.
 - **Interrupted runs.** A cooperative Apply cancellation records completed changes and the remaining source paths in the run manifest. A forced process exit or power loss can still interrupt reporting.
-- **Backups first.** `Run All` and the one‑by‑one buttons copy originals into `_VacationMediaProcessor_Backup/<run-id>/` before changing or replacing anything — unless you explicitly enable `Backup überspringen`.
+- **Backups first.** Every run copies originals into `_VacationMediaProcessor_Backup/<run-id>/` before changing or replacing anything — unless you explicitly switch off **Back up originals first**.
 - **No fabricated times.** Date‑only files are never renamed or stamped with a fake `00:00:00`; they're held for review, cleanup‑only.
 - **One run at a time.** While a scan/apply/JPG‑Fix is running, opening a folder or starting another run is blocked, so a second run can never orphan the first (or its `ffmpeg`/`nconvert` processes).
 - **Fixed run settings.** Each worker uses its own settings snapshot. Workflow controls are disabled during processing, so backup and quality choices cannot change halfway through a run.
 - **No clobbering new targets.** Apply, backups, Trip Lasso and Pair Cleanup reject a destination that becomes occupied after planning. Cross-volume transfers finish a temporary copy before publishing it and removing the source.
 - **Metadata writes use working copies.** Apply writes metadata to a temporary file even when conversion and backups are disabled. A failed or cancelled metadata write leaves the original in place; replacement happens only after the write succeeds.
 - **Validate before replacement.** Images must decode completely and retain their display dimensions. Videos must retain their video/audio/subtitle stream counts and the length of every video and audio track (allowing frame rounding and audio padding), then pass a full video/audio decode check. Unverifiable durations or failed validation keep the original, even with backups disabled. Video validation adds a decoding pass, including for metadata-only video changes.
-- **Safe to re‑run.** Files already normalized by this app are marked (a small VMP comment) and shown as `DONE`, so re‑scanning a folder never re‑converts or re‑transcodes them — only idempotent cleanup is re‑applied.
+- **Safe to re‑run.** Files already normalized by this app are marked (a small VMP comment) and shown as **Done**, so re‑scanning a folder never re‑converts or re‑transcodes them — only idempotent cleanup is re‑applied.
 - **Explicit confirmation.** Every apply/JPG‑Fix asks first and states whether backups will be created or skipped.
 - **Optional filesystem dates.** Can set the real file access/modify (and, on Windows, creation) time to the resolved local capture time.
 - **Full HD cap.** The cap fits landscape video into 1920×1080 and portrait video into 1080×1920 while preserving the aspect ratio (UI shows e.g. `4K -> FHD / CRF 25`).
 
 ## Settings
 
-Persisted under `%LOCALAPPDATA%/VacationMediaProcessor/settings.json` (with a local `.vmp_settings/settings.json` fallback). The right panel includes recursive scan, backup skipping, JPEG quality, HEIC/HEIF‑to‑JPG and PNG‑to‑JPG toggles, **keep depth‑bearing HEICs / embed depth as GDepth**, JPG rotation/thumbnail rebuild, FHD/QHD/4K CRF and bucket thresholds, audio codec/bitrate (`copy` keeps the source track only when it is MP4‑safe, otherwise re‑encodes to AAC), Full‑HD downscale, an optional **30 fps cap for high‑frame‑rate videos**, apply mode, sanity tolerance, vacation date‑span warning, **millisecond collision naming** (`…155603.450ms.jpg` instead of `-2` when the shot has sub‑seconds), junk‑tag cleanup, filesystem‑date setting, stop‑on‑conflict, Before/After EXIF JSON export, diff‑tool templates, and table font size. Tool paths and the **Pair Cleanup parallel‑worker count** (Settings > Misc) live in `Settings > Settings öffnen …`.
+Persisted under `%LOCALAPPDATA%/VacationMediaProcessor/settings.json` (with a local `.vmp_settings/settings.json` fallback). The right panel includes subfolders, backups, JPEG quality, HEIC/HEIF‑to‑JPG and PNG‑to‑JPG toggles, **keep depth‑bearing HEICs / embed depth as GDepth**, JPG rotation/thumbnail rebuild, FHD/QHD/4K CRF and bucket thresholds, audio codec/bitrate (`copy` keeps the source track only when it is MP4‑safe, otherwise re‑encodes to AAC), Full‑HD downscale, an optional **30 fps cap for high‑frame‑rate videos**, apply mode, time tolerance, vacation date‑span warning, **millisecond collision naming** (`…155603.450ms.jpg` instead of `-2` when the shot has sub‑seconds), junk‑tag cleanup, filesystem‑date setting, stop‑on‑conflict, and Before/After EXIF JSON export. Everything else lives in `Settings > Open Settings …`: tool paths, diff‑tool templates, language, design, table font size, parallel workers and the map provider.
 
 ## External tools
 
 The automatic pipeline calls these command‑line tools (paths configurable in the GUI):
 
-- **ExifTool** — metadata scan & write. `Settings > Settings öffnen … > CMD Tools` looks for a newer version and can download it for this app only
+- **ExifTool** — metadata scan & write. `Settings > Open Settings … > CMD Tools` looks for a newer version and can download it for this app only
 - **FFmpeg** / **FFprobe** — video transcode & probing
 - **NConvert** (XnConvert‑compatible CLI) — image conversion & JPG Fix
 
@@ -314,7 +323,7 @@ New manifests omit the Mapy API key. Check older exports before sharing them and
 
 ## Performance
 
-All files appear in the table right away, and the rows fill as their metadata arrives. The table only renders visible rows, so folders with more than 10,000 files stay responsive. The toolbar Scan button rescans all open folders.
+All files appear in the table right away, and the rows fill as their metadata arrives. The table only renders visible rows, so folders with more than 10,000 files stay responsive. Previews are decoded only for the rows on the screen and pause while files are being written. The toolbar Scan button rescans all open folders.
 
 Apply runs use a two‑phase schedule: image plans first with bounded thread parallelism (`images.parallel_workers`), then videos strictly serial (stable ETA/progress). ExifTool reads run in configurable batches: `Settings > Misc` sets the files per batch and the number of parallel ExifTool processes (default 4; the reads are limited by the CPU, so more cores allow more). Also, image conversion, preview decoding, and Lasso thumbnails each have their own worker‑count setting. FFprobe results are cached per file, and workflow‑setting changes refresh only the affected table columns.
 

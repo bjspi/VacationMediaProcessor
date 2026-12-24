@@ -12,18 +12,18 @@ from functools import partial
 from pathlib import Path
 
 from PyQt6.QtCore import QPoint, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QFontMetrics, QKeyEvent, QResizeEvent
+from PyQt6.QtGui import QKeyEvent, QResizeEvent
 from PyQt6.QtWidgets import QMenu, QTableView
 
 from ....core.i18n import tr
 from ....core.models import AppSettings, MediaPlan
+from ..file_groups import FileGroup, groups_of
 from .columns import COLUMNS, Column, fit_widths
+from .delegate import MediaDelegate
 from .filter import ColumnFilter, FilterHeader, FilterPopup
 from .model import MediaTableModel
+from .previews import RowPreviews
 
-_MIN_ROW_HEIGHT = 24
-_ROW_PADDING = 10
-_CELL_PADDING = 24
 # Enough rows to know how wide the contents are, few enough for huge folders.
 _MEASURED_ROWS = 400
 # During a scan every file changes its row; adapting to each of them would be too slow.
@@ -41,6 +41,7 @@ class MediaTable(QTableView):
         self._settings = settings
         self._is_fitting = False
         self._filters: dict[Column, ColumnFilter] = {}
+        self._group = FileGroup.ALL
         self._wanted_widths: dict[Column, int] = {}
         self._adapt_timer = QTimer(self)
         self._adapt_timer.setSingleShot(True)
@@ -48,6 +49,11 @@ class MediaTable(QTableView):
         self._adapt_timer.timeout.connect(self._adapt_to_contents)
         self._model = MediaTableModel(settings, self)
         self.setModel(self._model)
+        self.previews = RowPreviews(settings, self)
+        self.previews.changed.connect(self.viewport().update)
+        self.verticalScrollBar().valueChanged.connect(self.previews.skip_waiting)
+        self._delegate = MediaDelegate(self._model, self.previews, settings)
+        self.setItemDelegate(self._delegate)
         self.selectionModel().selectionChanged.connect(self.rowsSelected)
         self._header = FilterHeader(self)
         self._header.sectionClicked.connect(self._open_filter)
@@ -57,9 +63,9 @@ class MediaTable(QTableView):
         self._header.sectionResized.connect(self._column_resized)
         self._header.sectionHandleDoubleClicked.connect(self._fit_automatically)
         self.verticalHeader().hide()
+        self.setShowGrid(False)
         self.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
-        self.setAlternatingRowColors(True)
-        self.setWordWrap(False)
+        self.setVerticalScrollMode(QTableView.ScrollMode.ScrollPerPixel)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.apply_font_size(settings.table_font_size)
 
@@ -79,12 +85,12 @@ class MediaTable(QTableView):
     def _adapt_to_contents(self) -> None:
         """Fit columns and filters to texts that have changed."""
         self._measure_contents()
-        if self._filters:
+        if self._filters or self._group != FileGroup.ALL:
             self._apply_filters()
 
     def text(self, row: int, column: Column) -> str:
-        """Return the text of a cell."""
-        return self._model.text(row, column)
+        """Return the text of a cell without its less important part."""
+        return self._model.text(row, column).main
 
     def selected_rows(self) -> list[int]:
         """Return the selected rows; those hidden by a filter do not count."""
@@ -95,11 +101,12 @@ class MediaTable(QTableView):
     # -- size of text and columns -------------------------------------------- #
 
     def apply_font_size(self, size: int) -> None:
-        """Change the size of all texts and the height of the rows."""
+        """Change the size of all texts and fit the height of the rows, which also depends on the previews."""
         # The style sheet of the window sets a font size too, which setFont cannot override.
         self.setStyleSheet(f"QTableView, QHeaderView::section {{ font-size: {size}pt; }}")
         self.ensurePolished()
-        self.verticalHeader().setDefaultSectionSize(max(_MIN_ROW_HEIGHT, self.fontMetrics().height() + _ROW_PADDING))
+        self._delegate.set_font(self.font())
+        self.verticalHeader().setDefaultSectionSize(self._delegate.row_height())
         self._measure_contents()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
@@ -109,15 +116,14 @@ class MediaTable(QTableView):
 
     def _measure_contents(self) -> None:
         """Find out how much space each column wants."""
-        metrics = self.fontMetrics()
-        self._wanted_widths = {column: self._content_width(column, metrics) for column in Column}
+        self._wanted_widths = {column: self._wanted_width(column) for column in Column}
         self._fit_columns()
 
-    def _content_width(self, column: Column, metrics: QFontMetrics) -> int:
-        """Return the width of the longest text among the title and the first rows."""
+    def _wanted_width(self, column: Column) -> int:
+        """Return the width of the title or of the widest cell among the first rows."""
         rows = range(min(self._model.rowCount(), _MEASURED_ROWS))
-        texts = [tr(COLUMNS[column].title), *(self.text(row, column) for row in rows)]
-        return max(metrics.horizontalAdvance(text) for text in texts) + _CELL_PADDING
+        cells = [self._delegate.content_width(row, column) for row in rows]
+        return max([self._header.sectionSizeFromContents(column).width(), *cells])
 
     def _fit_columns(self) -> None:
         """Hide what the user hid and distribute the remaining width over the automatic columns."""
@@ -178,20 +184,39 @@ class MediaTable(QTableView):
             action.setEnabled(shown != [column])
             action.toggled.connect(partial(self._show_column, column))
         menu.addSeparator()
+        previews_action = menu.addAction(tr("Vorschaubilder"))
+        previews_action.setCheckable(True)
+        previews_action.setChecked(self._settings.table_previews)
+        previews_action.toggled.connect(self._show_previews)
         reset_action = menu.addAction(tr("Alle Breiten automatisch anpassen"))
         reset_action.setEnabled(bool(self._settings.table_column_widths))
         reset_action.triggered.connect(self._fit_all_automatically)
         menu.exec(self._header.mapToGlobal(position))
         menu.deleteLater()
 
+    def _show_previews(self, are_shown: bool) -> None:
+        """Switch between high rows with previews and rows with one line."""
+        self._settings.table_previews = are_shown
+        self.apply_font_size(self._settings.table_font_size)
+
     # -- filters ------------------------------------------------------------- #
 
+    def show_group(self, group: FileGroup) -> None:
+        """Show only the files of a group, as far as the column filters let them through."""
+        self._group = group
+        self._apply_filters()
+
     def _apply_filters(self) -> None:
-        """Hide the rows that do not match all filters."""
+        """Hide the rows that do not match the group and all column filters."""
         for row in range(self._model.rowCount()):
-            is_shown = all(chosen.accepts(self.text(row, column)) for column, chosen in self._filters.items())
-            self.setRowHidden(row, not is_shown)
+            self.setRowHidden(row, not self._is_accepted(row))
         self._header.mark_filtered(frozenset(self._filters))
+
+    def _is_accepted(self, row: int) -> bool:
+        """Return whether a row matches the group and all column filters."""
+        return self._group in groups_of(self._model.plan(row)) and all(
+            chosen.accepts(self.text(row, column)) for column, chosen in self._filters.items()
+        )
 
     def _open_filter(self, section: int) -> None:
         """Let the user filter the clicked column."""

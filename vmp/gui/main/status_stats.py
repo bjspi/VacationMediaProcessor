@@ -11,10 +11,11 @@ from ..common.plan_display import human_size
 
 
 class StatusStatsMixin:
-    """Counts for the status bar and for the badges of the header buttons."""
+    """Counts for the overview, the status bar and the badges of the header buttons."""
 
     def _update_stats(self) -> None:
         """Show the number and the total size of images, videos and all files."""
+        self.overview.count(self.plans)
         items = [plan.analysis.item for plan in self.plans]
         images = [item for item in items if item.kind == MediaKind.IMAGE]
         videos = [item for item in items if item.kind == MediaKind.VIDEO]
@@ -44,3 +45,4 @@ class StatusStatsMixin:
         self.missing_button.set_count(sum(map(lacks_capture_date, self.results)))
         self.pairs_button.set_count(len(find_pairs(self.results)))
         self.gps_repair_button.set_count(sum(not has_gps(result.metadata.tags) for result in self.results))
+        self._stats_timer.start()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from PyQt6.QtWidgets import QApplication, QCheckBox, QMessageBox, QPushButton
+from PyQt6.QtWidgets import QApplication, QCheckBox, QMessageBox
 
 from ...core.i18n import tr
 from ...core.logging_config import get_logger
@@ -59,9 +59,7 @@ class UpdateReminderMixin:
         never_again = QCheckBox(tr("Nicht mehr automatisch suchen"))
         question.setCheckBox(never_again)
         download = question.addButton(tr("Herunterladen"), QMessageBox.ButtonRole.AcceptRole)
-        later = QPushButton(tr("Später"))
-        later.setObjectName("ghostButton")
-        question.addButton(later, QMessageBox.ButtonRole.RejectRole)
+        question.addButton(tr("Später"), QMessageBox.ButtonRole.RejectRole)
         question.exec()
         self.settings_model.exiftool_update_check = not never_again.isChecked()
         return question.clickedButton() is download

@@ -14,7 +14,7 @@ from ...core.i18n import tr
 from ...core.logging_config import get_logger
 from ...core.models import MediaKind, MediaPlan, PlanStatus
 from ...metadata import gps_coordinates
-from ..common.plan_display import details_markdown, video_bucket_label_text
+from ..common.plan_display import details_markdown
 from ..common.tool_launcher import open_in_default_app
 from .table import Column
 
@@ -78,8 +78,7 @@ class TableActionsMixin:
             return
         plan = self.plans[rows[0]]
         # Show the action/details immediately; the image decodes in the background.
-        bucket = video_bucket_label_text(plan.analysis, self.settings_model)
-        self.details.setMarkdown(details_markdown(plan, bucket))
+        self.details.setMarkdown(details_markdown(plan, self.settings_model))
         self._preview_controller.request(plan.analysis.item.path)
 
     def _open_file_location(self, path: Path) -> None:
@@ -117,11 +116,12 @@ class TableActionsMixin:
         """Enable exactly the buttons that have something to work on."""
         kinds = {plan.analysis.item.kind for plan in self._active_actionable_plans()}
         has_results = bool(self.results)
-        for button, useful in (
+        for control, is_useful in (
             (self.run_button, bool(kinds)),
-            (self.run_selected_button, bool(kinds)),
-            (self.run_images_button, MediaKind.IMAGE in kinds),
-            (self.run_videos_button, MediaKind.VIDEO in kinds),
+            (self.run_menu_button, bool(kinds)),
+            (self.run_selected_action, bool(kinds)),
+            (self.run_images_action, MediaKind.IMAGE in kinds),
+            (self.run_videos_action, MediaKind.VIDEO in kinds),
             (self.export_button, has_results),
             (self.missing_button, has_results),
             (self.lasso_button, has_results),
@@ -129,7 +129,7 @@ class TableActionsMixin:
             (self.gps_repair_button, has_results),
             (self.jpeg_fix_button, self.root is not None),
         ):
-            button.setEnabled(useful and not busy)
+            control.setEnabled(is_useful and not busy)
 
     def _remove_active_paths(self, paths: list[Path], reason: str = "") -> int:
         """Remove paths from the active table-backed pipeline without deleting files."""

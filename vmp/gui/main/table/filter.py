@@ -57,7 +57,7 @@ class FilterHeader(QHeaderView):
         super().__init__(Qt.Orientation.Horizontal, parent)
         self._filtered_columns: frozenset[Column] = frozenset()
         self.setSectionsClickable(True)
-        self.setHighlightSections(True)
+        self.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.setToolTip(
             tr(
                 "Klick: Spalte filtern\n"
@@ -74,11 +74,13 @@ class FilterHeader(QHeaderView):
 
     def paintSection(self, painter: QPainter, rect: QRect, section: int) -> None:
         """Paint the title and the triangle next to it."""
+        painter.save()
         super().paintSection(painter, rect, section)
+        painter.restore()  # The style leaves a clipping behind that would hide the triangle.
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(Color.ACCENT if section in self._filtered_columns else Color.TEXT_FAINT))
+        painter.setBrush(QColor((Color.ACCENT if section in self._filtered_columns else Color.BORDER_STRONG).css))
         painter.drawPolygon(_MARK.translated(rect.right() - _MARK_WIDTH + _MARK_INDENT, rect.center().y()))
         painter.restore()
 
@@ -136,6 +138,7 @@ class FilterPopup(QMenu):
         reset_button = QPushButton(tr("Zurücksetzen"))
         reset_button.clicked.connect(lambda: self._finish(ColumnFilter()))
         apply_button = QPushButton(tr("Anwenden"))
+        apply_button.setObjectName("primaryButton")
         apply_button.clicked.connect(lambda: self._finish(self._chosen_filter()))
         row = QHBoxLayout()
         row.addWidget(reset_button)

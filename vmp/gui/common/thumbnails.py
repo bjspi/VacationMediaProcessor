@@ -142,6 +142,11 @@ class ThumbnailService:
         for _thread in self._threads:
             self._requests.put((Path(), 0))
 
+    def wait(self) -> None:
+        """Wait until the stopped threads have closed their files."""
+        for thread in self._threads:
+            thread.join()
+
     def _run(self) -> None:
         """Handle requests until the service is stopped."""
         while True:

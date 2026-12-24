@@ -205,6 +205,7 @@ class ApplyFlowMixin:
         if final_path == old_path:
             return
         LOGGER.info("Apply item update path: %s -> %s", old_path, final_path)
+        self.table.previews.move(old_path, final_path)
         plan.analysis.item.path = final_path
         plan.analysis.metadata.source_file = str(final_path)
         for action in plan.actions:

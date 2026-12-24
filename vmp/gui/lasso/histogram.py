@@ -64,16 +64,16 @@ class DayHistogramWidget(QWidget):
         super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QColor(Color.SURFACE_SOFT))
+        painter.fillRect(self.rect(), QColor(Color.SURFACE_SOFT.css))
         if not self._buckets:
-            painter.setPen(QColor(Color.TEXT_FAINT))
+            painter.setPen(QColor(Color.TEXT_FAINT.css))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, tr("Keine datierten Medien"))
             return
 
         rect, bar_width, gap = self._bar_geometry()
         max_total = max(bucket.total for bucket in self._buckets)
         label_stride = max(1, int(34 / max(1, bar_width + gap)))
-        painter.setPen(QPen(QColor(Color.BORDER), 1))
+        painter.setPen(QPen(QColor(Color.BORDER.css), 1))
         painter.drawLine(rect.left(), rect.bottom(), rect.right(), rect.bottom())
 
         small_font = painter.font()
@@ -82,21 +82,21 @@ class DayHistogramWidget(QWidget):
             x = rect.left() + int(index * (bar_width + gap))
             height = max(4, int(rect.height() * bucket.total / max_total))
             y = rect.bottom() - height
-            color = QColor(Color.ACCENT if bucket.day in self._selected else Color.BORDER_STRONG)
+            color = QColor((Color.ACCENT if bucket.day in self._selected else Color.BORDER_STRONG).css)
             painter.fillRect(x, y, int(bar_width), height, color)
             if bucket.gps_count:
-                painter.fillRect(x, y, int(bar_width), 3, QColor(Color.SUCCESS))
+                painter.fillRect(x, y, int(bar_width), 3, QColor(Color.SUCCESS.css))
             if bucket.day in self._selected or index % label_stride == 0:
                 painter.save()
                 painter.setFont(small_font)
-                painter.setPen(QColor(Color.TEXT))
+                painter.setPen(QColor(Color.TEXT.css))
                 label = self.day_label(bucket.day)
                 label_width = painter.fontMetrics().horizontalAdvance(label)
                 label_x = int(x + bar_width / 2 - label_width / 2)
                 painter.drawText(label_x, max(10, y - 4), label)
                 painter.restore()
 
-        painter.setPen(QColor(Color.TEXT_MUTED))
+        painter.setPen(QColor(Color.TEXT_MUTED.css))
         first = self._buckets[0].day.isoformat()
         last = self._buckets[-1].day.isoformat()
         painter.drawText(8, self.height() - 8, first)

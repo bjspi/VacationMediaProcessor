@@ -40,18 +40,18 @@ class ColumnSpec:
 
 
 COLUMNS: Mapping[Column, ColumnSpec] = {
-    Column.STATUS: ColumnSpec("Status", minimum=54),
-    Column.TYPE: ColumnSpec("Typ", minimum=46),
-    Column.FILE: ColumnSpec("Datei", minimum=58, shrink_priority=3, maximum=320),
-    Column.DATE: ColumnSpec("Datum", minimum=96, shrink_priority=1, maximum=200),
-    Column.GPS: ColumnSpec("GPS", minimum=38),
-    Column.SOURCE: ColumnSpec("Quelle", minimum=62, shrink_priority=5, maximum=200),
-    Column.CONFIDENCE: ColumnSpec("Conf", minimum=50),
-    Column.ACTION: ColumnSpec("Aktion", minimum=72, shrink_priority=6, maximum=800),
-    Column.TARGET: ColumnSpec("Ziel", minimum=60, shrink_priority=4, maximum=300),
-    Column.BUCKET: ColumnSpec("Bucket", minimum=48, shrink_priority=2, maximum=160),
+    Column.STATUS: ColumnSpec("Status", minimum=110),
+    Column.TYPE: ColumnSpec("Typ", minimum=60),
+    Column.FILE: ColumnSpec("Datei", minimum=130, shrink_priority=3, maximum=380),
+    Column.DATE: ColumnSpec("Datum", minimum=92, shrink_priority=1, maximum=200),
+    Column.GPS: ColumnSpec("GPS", minimum=56),
+    Column.SOURCE: ColumnSpec("Quelle", minimum=70, shrink_priority=5, maximum=200),
+    Column.CONFIDENCE: ColumnSpec("Conf", minimum=60),
+    Column.ACTION: ColumnSpec("Aktion", minimum=114, shrink_priority=6, maximum=800),
+    Column.TARGET: ColumnSpec("Ziel", minimum=80, shrink_priority=4, maximum=300),
+    Column.BUCKET: ColumnSpec("Bucket", minimum=66, shrink_priority=2, maximum=160),
     Column.CODEC: ColumnSpec("Codec", minimum=78),
-    Column.SIZE: ColumnSpec("Größe", minimum=94),
+    Column.SIZE: ColumnSpec("Größe", minimum=76),
 }
 
 

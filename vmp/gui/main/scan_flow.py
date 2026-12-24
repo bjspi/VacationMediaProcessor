@@ -29,6 +29,8 @@ from ..workers import ScanWorker
 
 LOGGER = get_logger(__name__)
 
+_MAX_RECENT_FOLDERS = 5
+
 
 @dataclass(frozen=True, slots=True)
 class FolderRequest:
@@ -162,8 +164,21 @@ class ScanFlowMixin:
             QMessageBox.information(self, tr("Ordner"), tr("Dieser Ordner ist bereits geöffnet."))
             return
         self.roots.extend(new_folders)
-        self.folder_label.setText(" + ".join(map(str, self.roots)))
+        self._show_folders()
+        self._remember_folders(new_folders)
         self._start_scan(new_folders)
+
+    def _show_folders(self) -> None:
+        """Show the names of the open folders and the table instead of the start page."""
+        self.folder_label.setText(" + ".join(folder.name or str(folder) for folder in self.roots))
+        self.folder_label.setToolTip("\n".join(map(str, self.roots)))
+        self.pages.setCurrentIndex(self.pages.count() - 1)
+
+    def _remember_folders(self, folders: list[Path]) -> None:
+        """Offer these folders first on the start page next time."""
+        newest = [str(folder) for folder in folders]
+        older = [folder for folder in self.settings_model.recent_folders if folder not in newest]
+        self.settings_model.recent_folders = [*newest, *older][:_MAX_RECENT_FOLDERS]
 
     def _clear_files(self) -> None:
         """Empty the table and everything that belongs to the selected file."""
@@ -172,13 +187,13 @@ class ScanFlowMixin:
         self.populate_table()
         self.details.clear()
         self._preview_controller.clear()
+        self.table.previews.forget_all()
 
     def _start_scan(self, folders: list[Path]) -> None:
         """Search the folders for files and read their metadata in the background."""
         LOGGER.info("Scanning %s", folders)
         self._sync_settings_from_ui()
         self._set_busy(True)
-        self.progress.setValue(0)
         self.status_label.setText(tr("Ordner geöffnet. Dateiliste wird aufgebaut..."))
         known_paths = {plan.analysis.item.path for plan in self.plans}
         worker = ScanWorker(folders, known_paths, self.settings_model)
@@ -199,6 +214,8 @@ class ScanFlowMixin:
         self.results.append(plan.analysis)
         self.plans[row] = plan
         self.table.update_row(row, plan)
+        if not self._stats_timer.isActive():
+            self._stats_timer.start()
 
     def on_scan_finished(self, plans: list[MediaPlan]) -> None:
         """Show the final plan."""

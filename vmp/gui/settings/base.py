@@ -13,13 +13,13 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
-    QStyle,
     QVBoxLayout,
     QWidget,
 )
 
 from ...core.i18n import tr
 from ...core.models import AppSettings
+from ..common.icons import Icon, themed_icon
 
 SMALL_BUTTON_WIDTH = 34
 _SMALL_ICON_SIZE = QSize(16, 16)
@@ -76,7 +76,7 @@ class SettingsTab(QWidget):
         browse_button = QPushButton()
         browse_button.setObjectName("miniButton")
         browse_button.setFixedWidth(SMALL_BUTTON_WIDTH)
-        browse_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DirOpenIcon))
+        browse_button.setIcon(themed_icon(Icon.FOLDER))
         browse_button.setIconSize(_SMALL_ICON_SIZE)
         browse_button.clicked.connect(lambda: self._browse(edit, label))
         row = QWidget()

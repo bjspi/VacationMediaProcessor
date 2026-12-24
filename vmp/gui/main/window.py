@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PyQt6.QtCore import QSize, Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QCloseEvent, QIcon, QShowEvent
+from PyQt6.QtGui import QCloseEvent, QIcon
 from PyQt6.QtWidgets import (
     QFileDialog,
     QMainWindow,
@@ -47,11 +47,8 @@ from .worker_lifecycle import WorkerLifecycleMixin
 
 LOGGER = get_logger(__name__)
 
-_FIRST_WINDOW_SIZE = QSize(1080, 680)
+_FIRST_WINDOW_SIZE = QSize(1280, 720)
 _MIN_WINDOW_SIZE = QSize(640, 480)
-_MIN_SIDE_WIDTH = 320
-_MIN_WORK_WIDTH = 400
-_SIDE_MARGIN = 8
 # Both collect many quick changes into one update.
 _WORKFLOW_REFRESH_DELAY_MS = 250
 _STATS_DELAY_MS = 300
@@ -87,7 +84,7 @@ class MainWindow(
 ):
     """Main window for the Vacation Media Processor GUI."""
 
-    # The window that takes over after a language switch; somebody has to keep a reference to it.
+    # The window that takes over after another language or design was chosen; somebody has to keep a reference to it.
     replaced = pyqtSignal(object)
 
     def __init__(self) -> None:
@@ -112,7 +109,6 @@ class MainWindow(
         self._stats_timer.setInterval(_STATS_DELAY_MS)
         self._stats_timer.timeout.connect(self._update_stats)
         self._gps_repair_dialog: GpsRepairDialog | None = None
-        self._is_side_panel_fitted = False
         self.worker_thread: QThread | None = None
         self.worker: object | None = None
         self.log_file = configure_logging()
@@ -125,14 +121,14 @@ class MainWindow(
         self.setAcceptDrops(True)
         build_ui(self)
         self._refresh_active_buttons()
-        self.setStyleSheet(stylesheet("main.qss"))
+        self.setStyleSheet(stylesheet())
         self.log_dock = LogDock(self)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.log_dock)
         self.log_dock.hide()
         self.log_action.toggled.connect(self.log_dock.setVisible)
         self.log_dock.visibilityChanged.connect(self.log_action.setChecked)
         setup_gui_logging(self.log_dock.message.emit)
-        self._check_tool_status()
+        self._show_tool_status()
 
     @property
     def root(self) -> Path | None:
@@ -166,33 +162,24 @@ class MainWindow(
         self._update_stats()
         self._update_badges()
 
-    def _fit_side_panel(self) -> None:
-        """Size the sidebar exactly wide enough that no control is clipped.
-
-        Only works after the first show: the stylesheet widens spin boxes and combo boxes.
-        """
-        content = self.side_scroll.widget()
-        content.adjustSize()
-        scrollbar = self.side_scroll.verticalScrollBar().sizeHint().width()
-        frame = self.side_scroll.frameWidth() * 2
-        width = max(_MIN_SIDE_WIDTH, content.sizeHint().width() + scrollbar + frame + _SIDE_MARGIN)
-        self.side_scroll.setMinimumWidth(width)
-        self.splitter.setSizes([max(_MIN_WORK_WIDTH, self.splitter.width() - width), width])
-
-    def showEvent(self, event: QShowEvent) -> None:
-        """Fit the sidebar once the window is shown for the first time."""
-        super().showEvent(event)
-        if not self._is_side_panel_fitted:
-            self._is_side_panel_fitted = True
-            QTimer.singleShot(0, self._fit_side_panel)
-
-    def _check_tool_status(self) -> None:
-        """Check required external tools and warn if missing."""
+    def _show_tool_status(self) -> None:
+        """Say above the table whether all required external tools were found."""
         missing = _missing_pipeline_tools(self.settings_model)
         if not missing:
             self.status_label.setText(tr("Bereit. Pipeline-Tools gefunden – Ordner öffnen und loslegen."))
             return
+        missing_names = ", ".join(display_name for display_name, _configured in missing)
+        self.status_label.setText(tr("⚠️ Pipeline-Tools fehlen: {missing_names}.").format(missing_names=missing_names))
+        LOGGER.warning(
+            "Missing pipeline tools: %s",
+            "; ".join(f"{display_name}={configured}" for display_name, configured in missing),
+        )
 
+    def warn_about_missing_tools(self) -> None:
+        """Explain which required external tools are missing and what to do about it."""
+        missing = _missing_pipeline_tools(self.settings_model)
+        if not missing:
+            return
         body_lines = [tr("Diese Pipeline-Tools wurden nicht gefunden:"), ""]
         body_lines.extend(f"- {display_name}: {configured}" for display_name, configured in missing)
         body_lines.extend(
@@ -201,18 +188,7 @@ class MainWindow(
                 tr("Bitte installieren, in PATH legen oder unter Settings > Settings öffnen ... konfigurieren."),
             ]
         )
-        message = "\n".join(body_lines)
-        missing_names = ", ".join(display_name for display_name, _configured in missing)
-        self.status_label.setText(tr("⚠️ Pipeline-Tools fehlen: {missing_names}.").format(missing_names=missing_names))
-        LOGGER.warning(
-            "Missing pipeline tools at startup: %s",
-            "; ".join(f"{display_name}={configured}" for display_name, configured in missing),
-        )
-        QMessageBox.warning(
-            self,
-            tr("Pipeline Tools fehlen"),
-            message,
-        )
+        QMessageBox.warning(self, tr("Pipeline Tools fehlen"), "\n".join(body_lines))
 
     def launch_configured_tool(self, executable: str, display_name: str, pass_root: bool) -> None:
         """Launch a configured GUI tool without blocking the app."""

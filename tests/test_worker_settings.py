@@ -64,7 +64,7 @@ class WorkerSettingsTests(unittest.TestCase):
             window = MainWindow()
             try:
                 window._set_busy(True)
-                self.assertFalse(window.workflow.run.skip_backup_check.isEnabled())
+                self.assertFalse(window.workflow.run.backup_check.isEnabled())
                 self.assertFalse(window.workflow.images.quality_spin.isEnabled())
                 with (
                     patch.object(window, "_has_running_work", return_value=True),
@@ -75,6 +75,6 @@ class WorkerSettingsTests(unittest.TestCase):
                 sync.assert_not_called()
                 refresh.assert_not_called()
                 window._set_busy(False)
-                self.assertTrue(window.workflow.run.skip_backup_check.isEnabled())
+                self.assertTrue(window.workflow.run.backup_check.isEnabled())
             finally:
                 window.close()

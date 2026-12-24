@@ -1,17 +1,19 @@
-"""Settings dialog, saving and the live language switch (main window mixin)."""
+"""Settings dialog, saving, and the live switch of language and design (main window mixin)."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QLocale
-from PyQt6.QtWidgets import QMessageBox
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
-from ...core.i18n import current_language, init_language, resolve_language, tr
+from ...core.i18n import init_language, tr
 from ...core.logging_config import get_logger
 from ...core.settings import save_settings
 from ...tools.exiftool_release import ExifToolRelease
+from ..common.colors import are_colors_dark
 from ..common.dialog_geometry import window_geometry
+from ..common.theme import apply_design
 from ..settings import SettingsDialog
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -40,11 +42,17 @@ class SettingsFlowMixin:
     def _edit_settings(self, dialog: SettingsDialog) -> None:
         """Show the dialog and apply what the user saved."""
         LOGGER.info("Opening settings dialog")
+        settings = self.settings_model
+        look_before = (settings.language, settings.theme)
         dialog.exec()
-        self.table.apply_font_size(self.settings_model.table_font_size)
-        new_language = resolve_language(self.settings_model.language, QLocale.system().name())
-        if new_language != current_language():
-            self._switch_language(new_language)
+        self.table.apply_font_size(settings.table_font_size)
+        if (settings.language, settings.theme) != look_before:
+            self._renew_window()
+
+    def toggle_design(self) -> None:
+        """Switch between the light and the dark design."""
+        self.settings_model.theme = "light" if are_colors_dark() else "dark"
+        self._renew_window()
 
     def save_current_settings(self) -> None:
         """Persist current UI settings."""
@@ -57,25 +65,25 @@ class SettingsFlowMixin:
         self.settings_model.main_window_geometry = window_geometry(self)
         save_settings(self.settings_model)
 
-    def _switch_language(self, new_language: str) -> None:
-        """Apply a language change live by rebuilding the window with the session state.
+    def _renew_window(self) -> None:
+        """Apply another language or design at once by building the window again.
 
-        Every user-visible string goes through ``tr()`` at widget-build time, so
-        a fresh window in the new language is equivalent to full retranslation —
-        without retranslate plumbing in every module. The scan session (folders,
-        results, plans, backup maps) is carried over.
+        Texts, colors and icons are all chosen while widgets are built, so a fresh window
+        needs no code for changing them later. The scan session (folders, results, plans,
+        backup maps) is carried over.
         """
         if self._has_running_work():
             QMessageBox.information(
                 self,
-                tr("Sprache"),
-                tr(
-                    "Der Sprachwechsel wird übernommen, sobald die laufende Verarbeitung abgeschlossen und die Anwendung neu gestartet ist."
-                ),
+                tr("Oberfläche"),
+                tr("Das wird übernommen, sobald die laufende Verarbeitung fertig und das Programm neu gestartet ist."),
             )
             return
-        LOGGER.info("Switching UI language live to %s (window rebuild)", new_language)
-        init_language(new_language)
+        settings = self.settings_model
+        LOGGER.info("Building the window again: language=%s design=%s", settings.language, settings.theme)
+        self._save_settings()
+        init_language(settings.language, QLocale.system().name())
+        apply_design(QApplication.instance(), settings.theme)
         replacement = type(self)()
         replacement.take_over_session(self)
         replacement.restoreGeometry(self.saveGeometry())
@@ -92,13 +100,12 @@ class SettingsFlowMixin:
         self._original_sizes = previous._original_sizes
         self._backup_paths = previous._backup_paths
         if self.roots:
-            self.folder_label.setText(" + ".join(str(root) for root in self.roots))
+            self._show_folders()
         self._set_readback_diff_paths(previous._readback_diff_paths)
         if self.results:
             # Rebuild plans from the existing scan results (pure CPU, no rescan)
             # so the planner-generated action texts translate immediately too.
             self._refresh_plans_from_results()
             self.status_label.setText(tr("Plan bereit: {count} Dateien.").format(count=len(self.results)))
-        else:
-            self.populate_table()
+        self.populate_table()
         self._set_busy(False)

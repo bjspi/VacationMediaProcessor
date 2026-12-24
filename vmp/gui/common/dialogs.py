@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QDialog,
     QHeaderView,
@@ -31,9 +32,10 @@ def show_missing_exif_dialog(parent: QWidget | None, rows: list[list[str]]) -> N
     table = QTableWidget(len(rows), len(headers))
     table.setHorizontalHeaderLabels(headers)
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-    table.setAlternatingRowColors(True)
+    table.setShowGrid(False)
     table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
     table.verticalHeader().setVisible(False)
+    table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
     table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
     table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
     table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
@@ -44,7 +46,6 @@ def show_missing_exif_dialog(parent: QWidget | None, rows: list[list[str]]) -> N
             table.setItem(row_index, col_index, QTableWidgetItem(value))
     layout.addWidget(table, 1)
     close_button = QPushButton(tr("Schließen"))
-    close_button.setObjectName("secondaryButton")
     close_button.clicked.connect(dialog.accept)
-    layout.addWidget(close_button)
+    layout.addWidget(close_button, 0, Qt.AlignmentFlag.AlignRight)
     dialog.exec()

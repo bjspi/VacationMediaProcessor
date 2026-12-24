@@ -91,7 +91,6 @@ class PairRow(QFrame):
         is_crop = self.pair.is_crop
         badge = QLabel(tr("CROP (Ausschnitt)") if is_crop else "PORTRAIT / BLUR")
         badge.setObjectName("cropBadge" if is_crop else "lookBadge")
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._status_label = QLabel(tr("prüfe…") if is_crop else tr("anderer Look – kein Ausschnitt"))
         self._status_label.setWordWrap(True)
         self._delete_crop = QCheckBox(tr("kleinere Version löschen"))
@@ -99,7 +98,7 @@ class PairRow(QFrame):
         self._keep_smaller = QCheckBox(tr("Bearbeitetes (Blur) behalten"))
         self.keep_all()
         column = QVBoxLayout()
-        column.addWidget(badge)
+        column.addWidget(badge, 0, Qt.AlignmentFlag.AlignLeft)
         column.addWidget(QLabel(_facts(self.pair)))
         column.addWidget(self._status_label)
         column.addStretch(1)
@@ -147,7 +146,7 @@ class PairRow(QFrame):
         else:
             text, color = tr("⚠ nicht sicher enthalten (NCC {ncc:.2f}) – manuell prüfen"), Color.WARNING
         self._status_label.setText(text.format(ncc=score))
-        self._status_label.setStyleSheet(f"color: {color};")
+        self._status_label.setStyleSheet(f"color: {color.css};")
         self._delete_crop.setChecked(is_contained)
 
     def select_crop(self) -> None:

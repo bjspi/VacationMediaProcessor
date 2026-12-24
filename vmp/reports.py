@@ -25,9 +25,9 @@ _RESOLUTION_CLASSES = ((3200, "4K"), (2200, "QHD"), (1600, "FHD"), (1120, "HD"))
 
 def plan_action_summary(plan: MediaPlan) -> str:
     """Return a concise human-readable summary of planned work."""
-    if not plan.actions:
-        return tr("Scan ausstehend")
     result = plan.analysis
+    if not plan.actions:
+        return tr("Scan ausstehend") if result.status == PlanStatus.SKIP else tr("Nichts zu tun")
     parts = [action.description for action in plan.actions]
     if result.item.suffix in JPEG_EXTENSIONS and not _reencodes(plan):
         renames = [action.description for action in plan.actions if action.kind == ActionKind.RENAME]

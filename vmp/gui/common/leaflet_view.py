@@ -16,7 +16,7 @@ from PyQt6.QtWebEngineWidgets import QWebEngineView
 from ...core.logging_config import get_logger
 from ...core.models import MapSettings
 from ...map_providers import tile_layer_config
-from .colors import COLOR_VALUES
+from .colors import color_values
 from .theme import asset_path
 
 LOGGER = get_logger(__name__)
@@ -61,7 +61,7 @@ class LeafletView(QWebEngineView):
         web_channel_script.setSourceUrl(_WEB_CHANNEL_URL)
         constants_script = _startup_script()
         constants_script.setSourceCode(
-            f"const COLORS = {json.dumps(COLOR_VALUES)};\n"
+            f"const COLORS = {json.dumps(color_values())};\n"
             f"const INITIAL_TILES = {json.dumps(tile_layer_config(map_settings))};"
         )
         page.scripts().insert([web_channel_script, constants_script])

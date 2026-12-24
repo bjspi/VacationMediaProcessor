@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 from ..core.i18n import init_language, tr
 from ..core.logging_config import get_logger
 from ..core.settings import load_settings
-from .common.theme import FastTooltipStyle, app_icon_path
+from .common.theme import FastTooltipStyle, app_icon_path, apply_design
 from .main import MainWindow
 
 LOGGER = get_logger(__name__)
@@ -39,19 +39,22 @@ def run_app() -> int:
     app = _application = QApplication(sys.argv or ["vacation-media-processor"])
     sys.excepthook = _report_unexpected_error
     # Resolve the UI language before any window builds its (translated) strings.
-    init_language(load_settings().language, QLocale.system().name())
+    settings = load_settings()
+    init_language(settings.language, QLocale.system().name())
     # Wrap the active style so tooltips appear a bit faster everywhere.
     app.setStyle(FastTooltipStyle(app.style()))
+    apply_design(app, settings.theme)
     app.setWindowIcon(QIcon(str(app_icon_path())))
     window = MainWindow()
 
     def keep(replacement: MainWindow) -> None:
-        """Hold on to the window that took over after a language switch."""
+        """Hold on to the window that took over after another language or design was chosen."""
         nonlocal window
         window = replacement
         window.replaced.connect(keep)
 
     window.replaced.connect(keep)
     window.show()
+    window.warn_about_missing_tools()
     window.check_for_exiftool_update()
     return app.exec()

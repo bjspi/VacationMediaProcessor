@@ -10,11 +10,10 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, QObject, Qt
-from PyQt6.QtGui import QColor
 
 from ....core.i18n import tr
 from ....core.models import AppSettings, MediaPlan
-from .cells import CENTERED_COLUMNS, cell_color, cell_text, cell_tooltip
+from .cells import CellText, cell_text, cell_tooltip
 from .columns import COLUMNS, Column
 
 _ROOT = QModelIndex()
@@ -29,7 +28,7 @@ class MediaTableModel(QAbstractTableModel):
         self._plans: list[MediaPlan] = []
         self._original_sizes: Mapping[Path, int] = {}
         # Filters ask for the texts of all rows again and again.
-        self._texts: dict[tuple[int, Column], str] = {}
+        self._texts: dict[tuple[int, Column], CellText] = {}
 
     def show_plans(self, plans: list[MediaPlan], original_sizes: Mapping[Path, int]) -> None:
         """Show other plans; the selection survives when the number of rows stays the same."""
@@ -48,7 +47,11 @@ class MediaTableModel(QAbstractTableModel):
             self._texts.pop((row, column), None)
         self._report_change(row, row)
 
-    def text(self, row: int, column: Column) -> str:
+    def plan(self, row: int) -> MediaPlan:
+        """Return the plan of a row."""
+        return self._plans[row]
+
+    def text(self, row: int, column: Column) -> CellText:
         """Return the text of a cell."""
         text = self._texts.get((row, column))
         if text is None:
@@ -87,15 +90,10 @@ class MediaTableModel(QAbstractTableModel):
         return None
 
     def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole) -> object:
-        """Return text, alignment, color or tooltip of a cell."""
+        """Return text or tooltip of a cell; how it looks is up to the delegate."""
         row, column = index.row(), Column(index.column())
         if role == Qt.ItemDataRole.DisplayRole:
-            return self.text(row, column)
-        if role == Qt.ItemDataRole.TextAlignmentRole:
-            return Qt.AlignmentFlag.AlignCenter if column in CENTERED_COLUMNS else None
-        if role == Qt.ItemDataRole.ForegroundRole:
-            color = cell_color(self._plans[row], column)
-            return None if color is None else QColor(color)
+            return self.text(row, column).main
         if role == Qt.ItemDataRole.ToolTipRole:
             return cell_tooltip(self._plans[row], column)
         return None

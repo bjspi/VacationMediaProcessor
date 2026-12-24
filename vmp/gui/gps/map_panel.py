@@ -87,9 +87,9 @@ class GpsMapPanel(QFrame):
     def _legend() -> QLabel:
         """Explain the marker colors."""
         legend = QLabel(
-            f'<span style="color:{Color.MARKER_HIGHLIGHT}">●</span> '
+            f'<span style="color:{Color.MARKER_HIGHLIGHT.css}">●</span> '
             + tr("Für Vorschlag verwendeter GPS-Anker")
-            + f' &nbsp;&nbsp; <span style="color:{Color.MARKER}">●</span> '
+            + f' &nbsp;&nbsp; <span style="color:{Color.MARKER.css}">●</span> '
             + tr("Zusätzliches zeitliches Umfeld")
             + " &nbsp;&nbsp; 📍 "
             + tr("Zielposition des ausgewählten Bildes")

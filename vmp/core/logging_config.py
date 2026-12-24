@@ -214,12 +214,15 @@ class GuiLogHandler(logging.Handler):
 
 
 def setup_gui_logging(callback: Callable[[str], None]) -> GuiLogHandler:
-    """Add a GuiLogHandler to the app logger and return it.
+    """Send log messages to the log panel of a window and return the handler.
 
-    The handler is set to the same level as the root app logger.
+    There is only one panel: the window before, if any, is gone or about to close. The
+    handler is set to the same level as the root app logger.
     """
-    handler = GuiLogHandler(callback)
     logger = logging.getLogger(LOG_NAME)
+    for previous in [handler for handler in logger.handlers if isinstance(handler, GuiLogHandler)]:
+        logger.removeHandler(previous)
+    handler = GuiLogHandler(callback)
     handler.setLevel(logger.level)
     logger.addHandler(handler)
     return handler

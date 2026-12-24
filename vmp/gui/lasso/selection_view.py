@@ -6,9 +6,11 @@ from pathlib import Path
 
 from PyQt6.QtCore import QSize, Qt, QTimer
 from PyQt6.QtGui import QIcon, QImage, QPixmap
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QListWidgetItem, QSlider, QStyle, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QListWidgetItem, QSlider, QVBoxLayout, QWidget
 
 from ...core.i18n import tr
+from ..common.colors import Color
+from ..common.icons import Icon, themed_icon
 from ..common.thumbnails import ThumbnailService, ThumbRelay
 from .histogram import DayHistogramWidget
 from .thumb_strip import ThumbStrip
@@ -114,7 +116,7 @@ class SelectionView(QWidget):
         if token != self._token or item is None:
             return
         if image is None:
-            item.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon))
+            item.setIcon(themed_icon(Icon.IMAGE, Color.TEXT_FAINT))
         else:
             item.setIcon(QIcon(QPixmap.fromImage(image)))
 

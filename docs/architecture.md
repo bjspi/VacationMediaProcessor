@@ -23,18 +23,20 @@ vmp/
 ├─ pair_cleanup.py          # IMG_/IMG_E detection · pair_containment.py: pixel containment
 ├─ map_providers.py         # tile providers and their Leaflet configuration
 ├─ manifest.py · reports.py · excel_report.py
-├─ assets/                  # icons, i18n/ (catalogs), styles/ (QSS), maps/ (Leaflet pages + map.js)
+├─ assets/                  # icons/ (line icons), i18n/ (catalogs), styles/ (QSS), maps/ (Leaflet pages + map.js)
 └─ gui/
    ├─ app.py                # QApplication setup and start
    ├─ workers.py            # QThread workers around the pipeline
-   ├─ common/               # colors and theme, widgets, form rows, dialogs and their geometry,
+   ├─ common/               # colors, icons and theme, widgets, switch, form rows, dialogs and their geometry,
    │                        # image decoding, thumbnails (LRU cache), file transfer, plan display,
    │                        # backup discovery, tool launcher, ExifTool update, leaflet_view (map base), map provider
    ├─ main/                 # window (orchestrator) + mixins: scan_flow, apply_flow, plan_refresh,
    │  │                     # settings_flow, diff_actions, overlay_flow, table_actions, status_stats,
-   │  │                     # worker_lifecycle, update_reminder; builders: layout, header; preview_pane, log_dock
-   │  ├─ table/             # columns (widths) · model · cells · filter · view
-   │  └─ workflow/          # the option groups of the right sidebar
+   │  │                     # worker_lifecycle, update_reminder; builders: layout, header, action_bar;
+   │  │                     # start_page, overview (cards), file_groups, preview_pane, log_dock
+   │  ├─ table/             # columns (widths) · model · cells (what a cell says) · delegate (painting) ·
+   │  │                     # previews · filter · view
+   │  └─ workflow/          # right sidebar: section (foldable) · options (rows of a group) · one module per group
    ├─ lasso/                # Trip Lasso: map, histogram, thumbnail strip, destination, transfer
    ├─ gps/                  # missing-GPS review: media list, map, limits, review state
    ├─ pairs/                # Pair Cleanup: rows, comparison, viewer, worker
@@ -69,15 +71,19 @@ vmp/
   started once. An interrupted update therefore never replaces a working version.
 - **Settings:** each option is declared once in `core/models.py` with its default and its
   range or choices. The loader, the spin boxes and the settings dialog read them there.
-- **Colors:** `gui/common/colors.py` is the only place with color values. The QSS files,
-  the map pages and the painted widgets receive them by name.
+- **Design:** `gui/common/colors.py` is the only place with color values, each with a light
+  and a dark shade. The style sheet, the map pages and the painted widgets receive them by
+  name, and `gui/common/icons.py` tints the line icons with them. Texts, colors and icons
+  are chosen while widgets are built, so another language or design builds the main window
+  again and hands the session over; no widget needs code for changing later.
+- **Previews in the table:** decoded on background threads for the painted rows only.
+  Everything that writes files pauses them first and waits, because Windows does not
+  replace a file that is being read.
 - **Threading:** all pipeline work runs on QThread workers communicating via
   signals; previews/thumbnails decode QImages on daemon threads and marshal
   results through relays. Only the GUI thread touches widgets or QPixmaps.
 - **i18n:** German is the source language; `core/i18n.py` translates at
   widget-build time from JSON catalogs in `vmp/assets/i18n/`.
-  A language switch rebuilds the main window and carries the session state over
-  (no rescan).
 
 ## Scan and publication contracts
 

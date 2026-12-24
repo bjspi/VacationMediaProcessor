@@ -44,7 +44,7 @@ def draw_smaller(image: QImage, bigger_image: QImage | None, pair: PairCandidate
     """Return the smaller image in the middle of a box that is as large as that of the bigger one."""
     scaled = image.scaled(_size_in_box(image, bigger_image, pair, box), _KEEP_SHAPE, _SMOOTH)
     canvas = QPixmap(box)
-    canvas.fill(QColor(Color.PHOTO_BACKGROUND))
+    canvas.fill(QColor(Color.PHOTO_BACKGROUND.css))
     painter = QPainter(canvas)
     painter.drawImage(
         QPoint((box.width() - scaled.width()) // 2, (box.height() - scaled.height()) // 2),

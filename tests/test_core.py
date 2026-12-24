@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import tempfile
@@ -42,7 +43,9 @@ from vmp.core.processes import (
     launch_command_template,
 )
 from vmp.core.settings import load_settings, save_settings
-from vmp.gui.common.plan_display import codec_cell_text, details_markdown
+from vmp.gui.common.plan_display import codec_text, details_markdown
+from vmp.gui.common.theme import apply_design
+from vmp.gui.main.file_groups import FileGroup
 from vmp.gui.main.table import Column, MediaTable
 from vmp.gui.main.table.columns import COLUMNS, fit_widths
 from vmp.gui.main.window import MainWindow, _missing_pipeline_tools
@@ -227,7 +230,7 @@ class UtcFilenameSanityTests(unittest.TestCase):
 
         plan = build_plans([result], settings)[0]
         self.assertEqual(plan.final_path.name, "20260815_100854.jpg")
-        details = details_markdown(plan, "")
+        details = details_markdown(plan, AppSettings())
         self.assertIn("### Hinweise", details)
         self.assertIn("ℹ️", details)
         self.assertNotIn("### Warnungen", details)
@@ -379,20 +382,18 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(display_video_codec("av1"), "AV1")
         self.assertEqual(display_video_codec(None), "")
 
-    def test_codec_cell_includes_resolution_and_rounded_fps(self) -> None:
-        """The codec cell should compactly show source resolution and whole FPS."""
+    def test_codec_text_includes_resolution_and_rounded_fps(self) -> None:
         _settings, result = self._video_result(3840, 2160)
         result.codec = "hevc"
         result.fps = 60000 / 1001
 
-        self.assertEqual(codec_cell_text(result), "x265 [4K · 60 fps]")
+        self.assertEqual(codec_text(result), "x265 · 4K · 60 fps")
 
-    def test_codec_cell_keeps_existing_format_when_fps_is_unknown(self) -> None:
-        """Videos without a usable frame rate should retain the old display."""
+    def test_codec_text_leaves_out_an_unknown_frame_rate(self) -> None:
         _settings, result = self._video_result(1920, 1080)
         result.codec = "h264"
 
-        self.assertEqual(codec_cell_text(result), "x264 [FHD]")
+        self.assertEqual(codec_text(result), "x264 · FHD")
 
     def test_ffprobe_enrichment_adds_frame_rate(self) -> None:
         """Video scan enrichment should retain FFprobe's average frame rate."""
@@ -675,6 +676,19 @@ class SettingsPersistenceTests(unittest.TestCase):
         self.assertEqual(settings.exiftool_parallel_batches, 4)
         self.assertEqual(settings.folder_drop_behavior, "ask")
 
+    def test_column_choice_from_before_the_designs_gets_the_new_default(self) -> None:
+        """Back then nothing was hidden; since then an empty list is a choice of the user."""
+        for payload, expected in (
+            ({"table_hidden_columns": []}, AppSettings().table_hidden_columns),
+            ({"table_hidden_columns": ["GPS"]}, ["GPS"]),
+            ({"table_hidden_columns": [], "theme": "dark"}, []),
+        ):
+            with self.subTest(payload=payload), tempfile.TemporaryDirectory() as tmp:
+                settings_file = Path(tmp) / "settings.json"
+                settings_file.write_text(json.dumps(payload), encoding="utf-8")
+                with patch("vmp.core.settings.settings_path", return_value=settings_file):
+                    self.assertEqual(load_settings().table_hidden_columns, expected)
+
     def test_skip_backup_round_trips_through_save_and_load(self) -> None:
         """The skip-backup toggle must persist and restore through the JSON settings file."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -947,10 +961,10 @@ class MainWindowCloseEventTests(WindowTestCase):
         """Closing the main window must persist current right-sidebar state."""
         window = self._window()
         with patch("vmp.gui.main.settings_flow.save_settings") as save_settings:
-            window.workflow.run.skip_backup_check.setChecked(True)
-            window.workflow.recursive_check.setChecked(False)
+            window.workflow.run.backup_check.setChecked(False)
+            window.workflow.run.recursive_check.setChecked(False)
             window.workflow.run.readback_check.setChecked(True)
-            window.workflow.run.filesystem_dates_check.setChecked(False)
+            window.workflow.metadata.filesystem_dates_check.setChecked(False)
             window.workflow.images.quality_spin.setValue(91)
             event = QCloseEvent()
             window.closeEvent(event)
@@ -1117,6 +1131,57 @@ class MainWindowPostApplyTests(WindowTestCase):
         self.assertTrue(window.table.text(1, Column.TARGET).endswith(".heic"))
         self.assertEqual(window.table.selected_rows(), [1])
 
+    def _window_with_two_files(self) -> MainWindow:
+        """Open a window with a picture that is ready and one without a date."""
+        window = self._window()
+        root = Path.cwd()
+        for name, tags in (("a.jpg", {"EXIF:DateTimeOriginal": "2024:01:01 12:00:00"}), ("b.jpg", {})):
+            item = MediaItem(root / name, root, MediaKind.IMAGE)
+            window.results.append(analyze_item(item, RawMetadata(name, tags), window.settings_model.metadata))
+        window._refresh_plans_from_results()
+        window.populate_table()
+        return window
+
+    def test_card_of_the_overview_reduces_the_table_to_its_group(self) -> None:
+        window = self._window_with_two_files()
+        table = window.table
+        for group, hidden in ((FileGroup.REVIEW, [True, False]), (FileGroup.READY, [False, True])):
+            window.overview.groupChosen.emit(group)
+            self.assertEqual([table.isRowHidden(row) for row in range(2)], hidden)
+        window.overview.groupChosen.emit(FileGroup.ALL)
+        self.assertFalse(table.isRowHidden(0) or table.isRowHidden(1))
+
+    def test_choice_of_finished_files_ends_when_there_are_none(self) -> None:
+        window = self._window_with_two_files()
+        window.plans[0].analysis.status = PlanStatus.DONE
+        window.populate_table()
+        window.overview._cards[FileGroup.DONE].click()
+        self.assertTrue(window.table.isRowHidden(1))
+        window.plans[0].analysis.status = PlanStatus.OK
+        window.populate_table()
+        self.assertFalse(window.table.isRowHidden(0) or window.table.isRowHidden(1))
+
+    def test_other_design_keeps_the_open_files(self) -> None:
+        self.addCleanup(apply_design, qt_application(), "light")
+        window = self._window_with_two_files()
+        settings = window.settings_model
+        replacements: list[MainWindow] = []
+        window.replaced.connect(replacements.append)
+        with (
+            patch("vmp.gui.main.window.load_settings", return_value=settings),
+            patch("vmp.gui.main.window.configure_logging", return_value=Path("log.txt")),
+            patch("vmp.gui.main.window.setup_gui_logging"),
+            patch("vmp.gui.main.window.resolve_executable", return_value="tool"),
+            patch("vmp.gui.main.settings_flow.save_settings"),
+        ):
+            settings.theme = "light"
+            window.toggle_design()
+            replacement = replacements[0]
+            self.addCleanup(replacement.close)
+            self.assertEqual(replacement.table.model().rowCount(), 2)
+            self.assertEqual(set(replacement._row_by_path), {result.item.path for result in window.results})
+        self.assertEqual(settings.theme, "dark")
+
     def test_dragged_and_hidden_columns_survive_resizing_and_restart(self) -> None:
         """Only automatic columns follow the window; the user's choices stay as they are."""
         settings = AppSettings()
@@ -1131,7 +1196,7 @@ class MainWindowPostApplyTests(WindowTestCase):
         table = show_table()
         automatic_width = table.columnWidth(Column.ACTION)
         table.setColumnWidth(Column.FILE, 222)  # What dragging the edge does.
-        table._show_column(Column.BUCKET, False)
+        table._show_column(Column.GPS, False)
         table.resize(1300, 400)
         self.assertEqual(table.columnWidth(Column.FILE), 222)
         self.assertLess(table.columnWidth(Column.ACTION), automatic_width)
@@ -1139,7 +1204,7 @@ class MainWindowPostApplyTests(WindowTestCase):
 
         restarted = show_table()
         self.assertEqual(restarted.columnWidth(Column.FILE), 222)
-        self.assertTrue(restarted.isColumnHidden(Column.BUCKET))
+        self.assertTrue(restarted.isColumnHidden(Column.GPS))
         restarted._fit_automatically(Column.FILE)
         self.assertNotEqual(restarted.columnWidth(Column.FILE), 222)
 
@@ -1159,7 +1224,7 @@ class MainWindowPostApplyTests(WindowTestCase):
         self.assertEqual(initial.status, PlanStatus.OK)
         window.results = [initial]
 
-        window.workflow.run.tolerance_spin.setValue(0)
+        window.workflow.metadata.tolerance_spin.setValue(0)
         window._apply_workflow_refresh()
 
         self.assertEqual(window.results[0].status, PlanStatus.WARN)
@@ -1326,7 +1391,7 @@ class MainWindowPostApplyTests(WindowTestCase):
             populate_table.assert_not_called()
             self.assertEqual(plan.analysis.status, PlanStatus.DONE)
             self.assertEqual(plan.analysis.item.path, final)
-            self.assertEqual(window.table.text(0, Column.STATUS), "DONE")
+            self.assertEqual(window.table.text(0, Column.STATUS), "Fertig")
             self.assertEqual(window.table.text(0, Column.FILE), "20260425_191502.jpg")
             self.assertEqual(window._original_of(plan), backup)
 
@@ -2003,23 +2068,23 @@ class VideoTranscodeCommandTests(unittest.TestCase):
 class ColumnWidthTests(unittest.TestCase):
     """Automatic columns share the width; some give way sooner than others."""
 
-    WANTED: ClassVar[dict[Column, int]] = {Column.STATUS: 100, Column.FILE: 100, Column.ACTION: 200}
+    WANTED: ClassVar[dict[Column, int]] = {Column.STATUS: 120, Column.FILE: 180, Column.ACTION: 200}
 
     def test_columns_share_the_available_width(self) -> None:
         minimum = {column: COLUMNS[column].minimum for column in self.WANTED}
         for available, expected in (
-            (500, {**self.WANTED, Column.ACTION: 300}),
-            (400, self.WANTED),
-            (360, {**self.WANTED, Column.ACTION: 160}),
+            (600, {**self.WANTED, Column.ACTION: 300}),
+            (500, self.WANTED),
+            (460, {**self.WANTED, Column.ACTION: 160}),
             # Action is at its minimum, so the file name has to give way as well.
-            (260, {**self.WANTED, Column.ACTION: minimum[Column.ACTION], Column.FILE: 88}),
+            (400, {**self.WANTED, Column.ACTION: minimum[Column.ACTION], Column.FILE: 280 - minimum[Column.ACTION]}),
             (50, minimum),
         ):
             with self.subTest(available=available):
                 self.assertEqual(fit_widths(self.WANTED, available), expected)
 
     def test_other_columns_fill_the_table_when_action_is_missing(self) -> None:
-        self.assertEqual(fit_widths({Column.STATUS: 100, Column.FILE: 100}, 500)[Column.FILE], 400)
+        self.assertEqual(fit_widths({Column.STATUS: 120, Column.FILE: 180}, 500)[Column.FILE], 380)
         self.assertEqual(fit_widths({}, 500), {})
 
 
@@ -2219,7 +2284,7 @@ class FolderDropTests(WindowTestCase):
     def _shown_files(self) -> list[str]:
         table = self.window.table
         rows = range(table.model().rowCount())
-        self.assertEqual({table.text(row, Column.STATUS) for row in rows}, {"OK"})
+        self.assertEqual({table.text(row, Column.STATUS) for row in rows}, {"Bereit"})
         return [table.text(row, Column.FILE) for row in rows]
 
     def test_dropped_folders_are_scanned_together_and_can_be_scanned_again(self) -> None:
@@ -2279,6 +2344,17 @@ class LoggingTests(unittest.TestCase):
         from vmp.core.logging_config import _log_filename
 
         self.assertEqual(_log_filename(), f"vmp.{os.getpid()}.log")
+
+    def test_only_the_newest_window_receives_log_messages(self) -> None:
+        """Switching language or design replaces the window; the old one no longer exists."""
+        from vmp.core.logging_config import LOG_NAME, setup_gui_logging
+
+        old_window, new_window = MagicMock(), MagicMock()
+        setup_gui_logging(old_window)
+        self.addCleanup(logging.getLogger(LOG_NAME).removeHandler, setup_gui_logging(new_window))
+        logging.getLogger(LOG_NAME).warning("message")
+        old_window.assert_not_called()
+        new_window.assert_called_once()
 
     def test_run_ids_include_microseconds_for_same_second_runs(self) -> None:
         """Fast or concurrent runs must not share work, backup, or manifest paths."""
