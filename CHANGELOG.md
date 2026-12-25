@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 · 2026-12-25
+
+Correct wrong capture times, choose the file names in the app, and many fixes found by checking the results for 125 real files from phones and cameras. Settings from 0.4.0 keep working.
 
 ### Correct capture times
 
