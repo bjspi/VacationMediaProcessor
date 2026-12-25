@@ -54,16 +54,18 @@ Converts HEIC/HEIF (and optionally PNG) to JPEG, and transcodes videos to modern
 When GDepth preservation is enabled for a detected depth-bearing HEIC/HEIF, the embedded depth PNG is read back and compared before replacing the original. Extraction, write or verification failures leave the original in place and report an error, even with backups disabled. GDepth stores the primary depth image; it does not preserve every native Portrait editing feature.
 
 ### 🌍 "The timestamps are just wrong"
-A dedicated timestamp resolver cross‑checks every date source, derives the timezone offset, and even corrects Samsung clips that store the *end* of the recording in UTC. A time zone is only written when it is known, never guessed from a lagging GPS clock. Real capture tags always win over guesses, each result carries a **confidence** rating (high/medium/low), and any conflict is flagged for you. It even **warns when your trip spans more weeks than expected**, so a single file with a wrong year stands out instead of scattering your library across the calendar.
+A dedicated timestamp resolver cross‑checks every date source, derives the timezone offset, and even corrects Samsung clips that store the *end* of the recording in UTC — also after someone renamed them. A time zone is only written when it is known, never guessed from a lagging GPS clock. Real capture tags always win over guesses, each result carries a **confidence** rating (high/medium/low), and any conflict is flagged for you. It even **warns when your trip spans more weeks than expected**, so a single file with a wrong year stands out instead of scattering your library across the calendar.
 
 ### ⏱️ "My drone's clock was wrong the whole trip"
-Select the files, right‑click and choose **Capture time**:
+The drone still ran on home time, or the camera forgot the date with an empty battery — and now its shots land in the wrong place between those of your phone. No calculating needed: find **one** pair of pictures taken at the same moment, and the app moves all others along.
 
-- **Align with a reference** — pick a picture that was taken at the same moment and has the right time. The file you clicked gets that time, all others move by the same difference.
-- **Shift** by days, hours, minutes and seconds.
-- **Set** date and time, for one file or for many with their distances kept.
+- **Drag & drop** — select the drone files and drag them onto the phone picture with the right time.
+- **Align with a reference** — choose the matching picture in a dialog, side by side with yours.
+- **Shift** by days, hours, minutes and seconds, or **set** date and time directly.
 
-Even faster: select the files and **drag them onto the picture with the right time**. The correction can cover everything from the same camera, videos included, even if you select a single file. You see old and new times before you apply them, files only change when you process them, and until then you can take the correction back. Files that were already processed get the new time and name without being encoded again.
+The correction can cover **everything from the same camera**, videos included, even if you select a single file. You see old and new times first, nothing is written until you process the files, and until then you can take it back.
+
+→ **[See it in action ↓](#time-correction)** · **[How it works in detail ↓](#capture-times)**
 
 ### 🧹 "There's junk metadata everywhere"
 Removes Samsung motion‑photo trailers, depth‑map cruft, empty `0/0` GPS positions and other unwanted tags — with dedicated **Samsung cleanup** and **Samsung + GPS cleanup** modes when you *only* want a cleanup and nothing else.
@@ -115,6 +117,23 @@ _Click any image to open it full size._
 <a href="docs/images/main-window-dark.jpg"><img src="docs/images/main-window-dark.jpg" width="100%" alt="The main window in the dark design"></a>
 <br><sub><b>The same window at night.</b> The app follows the design of Windows. One click on the sun/moon button switches, and the open folder and its plan stay as they are.</sub>
 </p>
+
+<a id="time-correction"></a>
+
+### ⏱️ Capture times — put a wrong clock right
+
+<table>
+<tr>
+<td width="54%" align="center" valign="top">
+<a href="docs/images/time-reference.jpg"><img src="docs/images/time-reference.jpg" width="100%" alt="Capture time dialog — drone picture next to a phone picture taken at the same moment, old and new times below"></a>
+<br><sub><b>Align with a reference.</b> The drone was 1 h 58 min 2 s behind. Pick the phone picture taken at the same moment: the drone picture gets its time and time zone, all other drone files move along.</sub>
+</td>
+<td width="46%" align="center" valign="top">
+<a href="docs/images/time-shift.jpg"><img src="docs/images/time-shift.jpg" width="100%" alt="Capture time dialog — shift all times by hours, minutes and seconds"></a>
+<br><sub><b>Or shift by a known difference.</b> Every change lists the old and the new time of each file before you apply it. (The pictures are computer‑generated.)</sub>
+</td>
+</tr>
+</table>
 
 <a id="trip-lasso"></a>
 
@@ -258,6 +277,28 @@ For a double-click launcher, create a shortcut with target `pythonw run.py` and 
 
 Double‑click a row to open the file; double‑click the size column to launch your diff tool (when a backup exists). Right‑click a row for Explorer/open actions, correcting the capture time, and backup‑aware image/video/EXIF diffs. To correct times by dragging, select the files first: dragging over rows that are not selected selects them.
 
+<a id="capture-times"></a>
+
+### Correct capture times
+
+Select one or more files, right‑click and choose **Capture time**, or drag the selected files onto a picture with the right time.
+
+| Way | What happens | Good for |
+| --- | --- | --- |
+| **Align with a reference picture** | The file you clicked gets the time of the reference; all others move by the same difference. The time zone of the reference comes along if it is known. | A drone, GoPro or camera with a wrong clock |
+| **Shift by** | All times move by days, hours, minutes and seconds, earlier or later. | A forgotten change to summer time or local time |
+| **Set date and time** | The file you clicked gets the time you enter. The others keep their distance to it, or all get exactly this time. | Scans, pictures from messengers, files without a date |
+
+**Example:** The drone picture says 12:14:03, your phone took the same bay at 14:12:05. Drag the drone files onto the phone picture, and all of them move by 1 h 58 min 2 s. A clip from 12:31:07 becomes 14:29:09.
+
+- **Applies to** — the selection, all files from the same camera, or all files whose names begin alike, such as `DJI…`. Drones often name their model in pictures only, so the last choice brings the videos along.
+- **Time zone of the place** — *Unchanged* keeps what the file states. Choose one if you know it: videos store their time in UTC, and other programs often show the wrong time if the zone is missing.
+- **Before it is written** — the table shows the new time and name at once. **Take back correction** returns to the times of the files, and the app asks before unsaved corrections get lost, for example when you open another folder.
+- **When it is written** — **Full normalize** writes the new time to the date tags of the file, including those of each track of a video, to its name and, if switched on, to the file date. Dates in other places that would contradict it are removed. **Rename only** changes nothing but the name.
+- **Already processed files** can be corrected too. They get the new time and name without being encoded a second time.
+
+Two things keep the old time on purpose: the GPS track of a GoPro, because it comes from the satellites, and private notes of the maker such as `GoPro:CreationDate`, which no usual program shows.
+
 <a id="file-names"></a>
 
 ### File names
@@ -303,6 +344,7 @@ For `{place}`, the app asks [OpenStreetMap](https://nominatim.org/) for the name
 - **External edits.** Apply, JPG Fix and GPS repair compare file identity, size and modification time just before replacement. Avoid editing originals during processing. These checks cannot prevent simultaneous writes.
 - **Interrupted runs.** A cooperative Apply cancellation records completed changes and the remaining source paths in the run manifest. A forced process exit or power loss can still interrupt reporting.
 - **Backups first.** Every run copies originals into `_VacationMediaProcessor_Backup/<run-id>/` before changing or replacing anything — unless you explicitly switch off **Back up originals first**.
+- **Corrected times wait for you.** A corrected capture time is only written when you process the file, and the original is backed up like for any other change. Until then you can take it back.
 - **No fabricated times.** Date‑only files are never renamed or stamped with a fake `00:00:00`; they're held for review, cleanup‑only.
 - **Awake until it is done.** Windows does not go to standby while files are scanned, processed, moved or compared; the screen may still turn off. Closing the lid or choosing standby yourself still works.
 - **One run at a time.** While a scan/apply/JPG‑Fix is running, opening a folder or starting another run is blocked, so a second run can never orphan the first (or its `ffmpeg`/`nconvert` processes).
@@ -376,3 +418,7 @@ python -m tests.acceptance
 This processes copies of all samples in 15 ways: the default settings, a second run, smaller files, HEIC kept, corrected clocks, the cleanup modes, JPG Fix and so on. For each file it compares name, dates, position, look, size, color profile and lost tags with `approved.json` in the folder of the samples, lists every difference and ends with exit code 1 if there is one. `--workflow` and `--sample` choose a part, for example `--workflow "standard*" --sample "gopro/*"`. To add a collection, put an empty `approved.json` next to its files.
 
 If a difference is intended, review `latest.md` and approve it with `python -m tests.acceptance approve --by "name"`.
+
+## Releases
+
+What is new in each version stands in the [changelog](CHANGELOG.md) and on the [releases page](https://github.com/bjspi/VacationMediaProcessor/releases). To publish a version, describe it in a section `## <version> · <date>` of the changelog, set the version in `pyproject.toml` and push the tag `v<version>`. The build tests the app and uses that section as the text of the release; it stops if the section is missing.

@@ -171,3 +171,49 @@ Major rework: smaller modules, a faster scan and media table, and many fixes fou
 - Consolidate repeated Qt setup, marker checks, collision naming, JPEG backup and video progress cases. Exercise actual thread pools and filesystem operations in place of simulated executors.
 - Cover cancellation recovery, concurrent edits, GPS hemisphere handling, failed GPS writes without backups, credential exclusion, scan ordering, multi-folder rescans, mixed audio tracks and failed encode cleanup.
 - Local Windows verification passed 268 tests and 80 subtests with Qt offscreen. Real-tool checks used temporary media with ExifTool, NConvert, FFmpeg and FFprobe. Additional smoke checks covered a southern-hemisphere JPEG, a portrait MOV with AAC and PCM tracks, and an offscreen three-folder scan with real ExifTool batches.
+
+## 0.2.1 · 2026-08-19
+
+Fixes for the GPS repair that came with 0.2.0.
+
+- Positions can be written to HEIC and HEIF files. In 0.2.0, every attempt failed with a confusing message about coordinates that do not match.
+- Videos keep size, codec and frame rate after a repair. They used to lose them, so a following run ignored the Full HD and 30 fps limits and encoded 4K clips with the quality meant for Full HD.
+- A pin placed east of the date line gives a valid position. An invalid position is rejected before the file is touched.
+
+## 0.2.0 · 2026-08-17
+
+Find files without a location and fill the gaps.
+
+- New window for files without a GPS position. It suggests positions from pictures taken shortly before and after, recognizes places where you stayed for a while, and tells safe suggestions from those to review.
+- Move the pin on the map or assign one position to several files.
+- Existing positions are never overwritten. Every position is read back after writing, with an optional backup and a report.
+- Choose between OpenStreetMap and Mapy.com for all maps.
+
+## 0.1.6 · 2026-08-16
+
+Contains 0.1.4, which had a tag but no release.
+
+- Limit videos to 30 fps, in the same pass as the encoding. Slower videos stay as they are.
+- The table shows the frame rate of videos.
+- File names in UTC, as on Google Pixel phones, are a note instead of a warning if the other dates confirm them.
+- Badges in the header disappear when they would show zero.
+
+## 0.1.3 · 2026-07-20
+
+- Drop several folders at once. If a list is open already, the app asks whether to add or replace them; a setting turns one of the two into the rule.
+- Folders dropped during a scan wait until it is their turn.
+- The progress of videos follows their length and no longer jumps.
+
+## 0.1.2 · 2026-07-16
+
+Contains 0.1.1, which had a tag but no release.
+
+- A file that appears under the planned name after the preview is never overwritten.
+- Processing always uses the settings you see, even right after a change.
+- Closing the window during a run waits until the current file is safe.
+- A changed time tolerance updates the open list without a new scan.
+- Backups are found again if Windows spells the path in another way, and backups of files with similar names are no longer mixed up.
+
+## 0.1.0 · 2026-07-12
+
+First public release: capture times from EXIF, QuickTime, GPS and file names, HEIC to JPEG, HEVC for videos, cleanup of junk metadata, Trip Lasso, Pair Cleanup, lossless JPG Fix, a preview of every step and automatic backups, in German and English.
