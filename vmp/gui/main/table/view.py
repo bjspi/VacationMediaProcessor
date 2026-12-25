@@ -11,23 +11,44 @@ from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 
-from PyQt6.QtCore import QPoint, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QKeyEvent, QResizeEvent
+from PyQt6.QtCore import QMimeData, QPoint, QRect, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import (
+    QColor,
+    QDrag,
+    QDragEnterEvent,
+    QDragLeaveEvent,
+    QDragMoveEvent,
+    QDropEvent,
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QPen,
+    QResizeEvent,
+)
 from PyQt6.QtWidgets import QMenu, QTableView
 
 from ....core.i18n import tr
 from ....core.models import AppSettings, MediaPlan
+from ....timestamps.correction import has_capture_time
+from ...common.colors import Color
+from ...common.icons import Icon, icon_pixmap
+from ...common.row_previews import RowPreviews
 from ..file_groups import FileGroup, groups_of
 from .columns import COLUMNS, Column, fit_widths
 from .delegate import MediaDelegate
 from .filter import ColumnFilter, FilterHeader, FilterPopup
 from .model import MediaTableModel
-from .previews import RowPreviews
 
 # Enough rows to know how wide the contents are, few enough for huge folders.
 _MEASURED_ROWS = 400
 # During a scan every file changes its row; adapting to each of them would be too slow.
 _ADAPT_DELAY_MS = 250
+
+# Only marks a drag as one of the table; what is dragged are the selected rows.
+_FILES_MIME_TYPE = "application/x-vmp-files"
+_DRAG_ICON_SIZE = 28
+_DROP_FRAME_WIDTH = 2
 
 
 class MediaTable(QTableView):
@@ -35,6 +56,7 @@ class MediaTable(QTableView):
 
     removalRequested = pyqtSignal()
     rowsSelected = pyqtSignal()
+    droppedOnFile = pyqtSignal(int, int)  # row that was dragged, row it was dropped on
 
     def __init__(self, settings: AppSettings) -> None:
         super().__init__()
@@ -43,6 +65,7 @@ class MediaTable(QTableView):
         self._filters: dict[Column, ColumnFilter] = {}
         self._group = FileGroup.ALL
         self._wanted_widths: dict[Column, int] = {}
+        self._drop_row: int | None = None
         self._adapt_timer = QTimer(self)
         self._adapt_timer.setSingleShot(True)
         self._adapt_timer.setInterval(_ADAPT_DELAY_MS)
@@ -67,6 +90,8 @@ class MediaTable(QTableView):
         self.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self.setVerticalScrollMode(QTableView.ScrollMode.ScrollPerPixel)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.setAcceptDrops(True)
+        self.setDropIndicatorShown(False)
         self.apply_font_size(settings.table_font_size)
 
     # -- contents ------------------------------------------------------------ #
@@ -236,6 +261,78 @@ class MediaTable(QTableView):
         else:
             self._filters.pop(column, None)
         self._apply_filters()
+
+    # -- dragging files onto a file with the right time ----------------------- #
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        """Let selected files be dragged; over all others, dragging the mouse still selects."""
+        index = self.indexAt(event.position().toPoint())
+        self.setDragEnabled(index.isValid() and self.selectionModel().isSelected(index))
+        super().mousePressEvent(event)
+
+    def startDrag(self, _actions: Qt.DropAction) -> None:
+        """Drag the selected files, with a clock at the mouse pointer."""
+        data = QMimeData()
+        data.setData(_FILES_MIME_TYPE, b"")
+        drag = QDrag(self)
+        drag.setMimeData(data)
+        drag.setPixmap(icon_pixmap(Icon.WAITING, Color.ACCENT, _DRAG_ICON_SIZE, self.devicePixelRatioF()))
+        drag.exec(Qt.DropAction.LinkAction)
+        self._mark_drop_row(None)
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        """Accept files of this table; the window takes care of folders."""
+        if event.mimeData().hasFormat(_FILES_MIME_TYPE):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event: QDragMoveEvent) -> None:
+        """Mark the file below the mouse if it can be the reference."""
+        # Scrolls at the edges.
+        super().dragMoveEvent(event)
+        row = self._reference_row(event.position().toPoint())
+        self._mark_drop_row(row)
+        event.setAccepted(row is not None)
+
+    def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:
+        """Remove the mark."""
+        super().dragLeaveEvent(event)
+        self._mark_drop_row(None)
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        """Report which file is the reference for the dragged ones."""
+        row = self._reference_row(event.position().toPoint())
+        # Ends the scrolling; the model itself accepts no data.
+        super().dropEvent(event)
+        self._mark_drop_row(None)
+        if row is not None:
+            event.acceptProposedAction()
+            self.droppedOnFile.emit(self.currentIndex().row(), row)
+
+    def _reference_row(self, position: QPoint) -> int | None:
+        """Return the row at a position if its file has a time and is not dragged itself."""
+        index = self.indexAt(position)
+        if not index.isValid() or self.selectionModel().isSelected(index):
+            return None
+        return index.row() if has_capture_time(self._model.plan(index.row()).analysis) else None
+
+    def _mark_drop_row(self, row: int | None) -> None:
+        """Show which file would become the reference."""
+        if row != self._drop_row:
+            self._drop_row = row
+            self.viewport().update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        """Paint the table and a frame around the file below a drag."""
+        super().paintEvent(event)
+        if self._drop_row is None:
+            return
+        top = self.rowViewportPosition(self._drop_row)
+        area = QRect(0, top, self.viewport().width(), self.rowHeight(self._drop_row))
+        painter = QPainter(self.viewport())
+        painter.setPen(QPen(QColor(Color.ACCENT.css), _DROP_FRAME_WIDTH))
+        painter.drawRect(area.adjusted(1, 1, -2, -2))
 
     # -- keyboard ------------------------------------------------------------ #
 

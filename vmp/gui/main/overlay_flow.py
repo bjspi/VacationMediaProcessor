@@ -15,6 +15,7 @@ from ...core.settings import save_settings
 from ...gps.records import GpsAssignment, GpsRepairReport, record_from_result
 from ...metadata import analyze_item, carry_over_probe_fields, gps_coordinates
 from ...pair_cleanup import find_pairs
+from ...timestamps.correction import correct_capture_time
 from ..common.map_provider import webengine_available
 from ..gps.dialog import GpsRepairDialog
 from ..lasso.dialog import LassoDialog
@@ -32,7 +33,12 @@ class OverlayFlowMixin:
     def _build_trip_records(self) -> list[TripRecord]:
         """Build lightweight selection records from the scanned results."""
         return [
-            TripRecord(result.item.path, gps_coordinates(result.metadata.tags), result.resolved.local_dt)
+            TripRecord(
+                result.item.path,
+                gps_coordinates(result.metadata.tags),
+                result.resolved.local_dt,
+                result.has_corrected_time,
+            )
             for result in self.results
         ]
 
@@ -78,7 +84,7 @@ class OverlayFlowMixin:
         folder = dialog.folder_to_load
         # Parented dialogs live until the main window dies; this one keeps a whole browser alive.
         dialog.deleteLater()
-        if folder is not None:
+        if folder is not None and self._may_open(replaces_current=True):
             self._load_folders(FolderRequest([normalize_root(folder)], replaces_current=True))
 
     def _remove_moved_media(self, moved: list[Path]) -> None:
@@ -193,5 +199,9 @@ class OverlayFlowMixin:
         row = self._row_by_path[path]
         previous = self.results[row]
         analysis = analyze_item(previous.item, metadata, self.settings_model.metadata)
-        self.results[row] = self.plans[row].analysis = carry_over_probe_fields(analysis, previous)
+        analysis = carry_over_probe_fields(analysis, previous)
+        if previous.has_corrected_time:
+            resolved, tolerance = previous.resolved, self.settings_model.metadata.sanity_tolerance_seconds
+            analysis = correct_capture_time(analysis, resolved.local_dt, resolved.offset, tolerance)
+        self.results[row] = self.plans[row].analysis = analysis
         self.table.update_row(row, self.plans[row])

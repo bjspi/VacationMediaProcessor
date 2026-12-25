@@ -252,6 +252,7 @@ def _write_gdepth(depth_png: Path, target_jpg: Path, settings: AppSettings) -> N
         [
             settings.tools.exiftool,
             "-m",
+            "-P",  # the file already has the capture time as its date
             "-overwrite_original_in_place",
             f"-XMP-GDepth:DepthImage<={depth_png}",
             "-XMP-GDepth:Format=RangeInverse",

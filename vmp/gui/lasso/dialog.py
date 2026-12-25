@@ -243,13 +243,16 @@ class LassoDialog(QDialog):
             QMessageBox.warning(self, tr("Reise-Lasso"), tr("Bitte Zielverzeichnis und Ordnername angeben."))
             return
         copy = self._destination.copy_check.isChecked()
-        answer = QMessageBox.question(
-            self,
-            tr("Reise-Lasso"),
-            tr("{count} Medien nach\n{target}\n{verb}?").format(
-                count=len(sources), target=target, verb=tr("kopieren") if copy else tr("verschieben")
-            ),
+        question = tr("{count} Medien nach\n{target}\n{verb}?").format(
+            count=len(sources), target=target, verb=tr("kopieren") if copy else tr("verschieben")
         )
+        corrected = {record.path for record in self._records if record.has_corrected_time}.intersection(sources)
+        if corrected:
+            question += "\n\n" + tr(
+                "{count} davon haben eine korrigierte Aufnahmezeit, die noch nicht in der Datei steht. "
+                "Im Zielordner fehlt sie."
+            ).format(count=len(corrected))
+        answer = QMessageBox.question(self, tr("Reise-Lasso"), question)
         if answer == QMessageBox.StandardButton.Yes:
             self._start_transfer(TransferWorker(sources, target, copy))
 

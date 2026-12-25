@@ -60,6 +60,9 @@ MP4_COPY_SAFE_AUDIO_CODECS: frozenset[str] = frozenset({"aac", "ac3", "eac3", "m
 
 _TRANSCODED_STREAM_TYPES: frozenset[str] = frozenset({"video", "audio", "subtitle"})
 
+# The GPS track and motion sensors of a GoPro: the only data track FFmpeg can write to MP4.
+_GOPRO_TELEMETRY_TAG = "gpmd"
+
 _PIXEL_FORMAT_8_BIT = "yuv420p"
 _PIXEL_FORMAT_10_BIT = "yuv420p10le"
 _HIGH_BIT_DEPTH_SUFFIXES = ("10le", "12le")
@@ -78,8 +81,15 @@ def is_cover_art(stream: dict) -> bool:
     return isinstance(disposition, dict) and bool(disposition.get("attached_pic"))
 
 
+def _is_carried_over(stream: dict) -> bool:
+    """Return True for the kinds of tracks that belong into the encoded file."""
+    return (
+        stream.get("codec_type") in _TRANSCODED_STREAM_TYPES or stream.get("codec_tag_string") == _GOPRO_TELEMETRY_TAG
+    )
+
+
 def transcodable_streams(probe: dict[str, object]) -> list[dict]:
-    """Return the video, audio and subtitle streams a transcode carries over.
+    """Return the video, audio, subtitle and GoPro telemetry streams a transcode carries over.
 
     Leaves out cover art and audio that FFmpeg has no decoder for (reported without a
     codec name), such as the extra spatial-audio track of recent iPhones. Both would
@@ -92,7 +102,7 @@ def transcodable_streams(probe: dict[str, object]) -> list[dict]:
         stream
         for stream in streams
         if isinstance(stream, dict)
-        and stream.get("codec_type") in _TRANSCODED_STREAM_TYPES
+        and _is_carried_over(stream)
         and not is_cover_art(stream)
         and (stream["codec_type"] != "audio" or stream.get("codec_name"))
     ]
@@ -213,7 +223,9 @@ def transcode_video(
     args.extend(["-c:v", settings.videos.encoder, "-preset", settings.videos.preset, "-crf", str(crf)])
     args.extend(["-tag:v", "hvc1"])
     args.extend(_audio_transcode_args(streams, settings))
-    args.extend(["-c:s", "copy", "-map_metadata", "0", "-movflags", "use_metadata_tags+faststart"])
+    # FFmpeg has no codec name for telemetry and refuses to copy it unless told so.
+    args.extend(["-c:s", "copy", "-c:d", "copy", "-copy_unknown"])
+    args.extend(["-map_metadata", "0", "-movflags", "use_metadata_tags+faststart"])
     args.extend(["-vf", _video_filter_graph(streams, max_dimensions, max_fps)])
     if progress_fn is None:
         run_process([*args, str(target)])

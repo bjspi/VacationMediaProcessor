@@ -41,10 +41,11 @@ MAX_TIMEZONE_OFFSET = timedelta(hours=14)
 
 OFFSET_RE = re.compile(r"^(?P<sign>[+-])(?P<hours>\d{2}):?(?P<minutes>\d{2})$")
 
+# What may stand between the numbers of a date or a time in a file name.
+_GAP = "[-_.]?"
 FILENAME_DT_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"(?<!\d)(\d{4})(\d{2})(\d{2})[_-](\d{2})(\d{2})(\d{2})(?!\d)"),
+    re.compile(rf"(?<!\d)(\d{{4}}){_GAP}(\d{{2}}){_GAP}(\d{{2}})[-_ T](\d{{2}}){_GAP}(\d{{2}}){_GAP}(\d{{2}})(?!\d)"),
     re.compile(r"(?<!\d)(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?!\d)"),
-    re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})[_-](\d{2})-(\d{2})-(\d{2})(?!\d)"),
     re.compile(r"(?:IMG|VID|PXL|WA)[-_]?(\d{4})(\d{2})(\d{2})[-_]?(\d{2})(\d{2})(\d{2})", re.IGNORECASE),
 )
 FILENAME_DATE_ONLY_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -221,6 +222,11 @@ def get_first_str(tags: dict[str, Any], *keys: str) -> str | None:
 def has_any_tag(tags: dict[str, Any], *keys: str) -> bool:
     """Return True if any tag exists."""
     return any(key in tags for key in keys)
+
+
+def has_samsung_tags(tags: dict[str, Any]) -> bool:
+    """Return whether there are tags of Samsung's own; its videos do not name the manufacturer otherwise."""
+    return any("samsung" in key.casefold() for key in tags)
 
 
 def _parse_duration_value(value: str) -> float | None:

@@ -19,7 +19,9 @@ from PIL import ExifTags, Image
 from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import QMessageBox
 
+from tests.main_window import WindowTestCase
 from tests.qt_app import qt_application
+from vmp.core.file_times import set_file_times
 from vmp.core.i18n import DEFAULT_LANGUAGE, init_language
 from vmp.core.models import (
     ActionKind,
@@ -935,24 +937,6 @@ class SettingsDialogTests(unittest.TestCase):
         self.assertEqual(settings.lasso_thumbnail_cache_mode, "disk")
         self.assertEqual(settings.folder_drop_behavior, "replace")
         save_settings_mock.assert_called_once_with(settings)
-
-
-class WindowTestCase(unittest.TestCase):
-    def setUp(self) -> None:
-        qt_application()
-        # A preview still being decoded would keep a file open that the test is about to delete.
-        no_preview = patch("vmp.gui.main.preview_pane.decode_image", return_value=None)
-        no_preview.start()
-        self.addCleanup(no_preview.stop)
-
-    def _window(self, settings: AppSettings | None = None) -> MainWindow:
-        with (
-            patch("vmp.gui.main.window.load_settings", return_value=settings or AppSettings()),
-            patch("vmp.gui.main.window.configure_logging", return_value=Path("log.txt")),
-            patch("vmp.gui.main.window.setup_gui_logging"),
-            patch("vmp.gui.main.window.resolve_executable", return_value="tool"),
-        ):
-            return MainWindow()
 
 
 class MainWindowCloseEventTests(WindowTestCase):
@@ -1886,22 +1870,32 @@ class MetadataFilesystemDateTests(unittest.TestCase):
             status=PlanStatus.OK,
         )
 
-    def test_write_metadata_sets_real_filesystem_dates_from_local_time(self) -> None:
-        """Explorer should show the capture wall time, but only when the user wants it."""
-        captured = datetime(2026, 1, 13, 15, 21, 0).timestamp()
-        for enabled in (True, False):
-            with self.subTest(enabled=enabled), tempfile.TemporaryDirectory() as tmp:
+    def test_result_is_dated_with_the_capture_time_or_like_the_original(self) -> None:
+        """Explorer shows the capture wall time; without it, the old date must not become today's."""
+        captured, before = datetime(2026, 1, 13, 15, 21, 0).timestamp(), datetime(2025, 5, 6, 7, 8, 9).timestamp()
+        for enabled, date_only, expected in ((True, False, captured), (False, False, before), (True, True, before)):
+            with self.subTest(enabled=enabled, date_only=date_only), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "photo.jpg"
                 path.write_bytes(b"data")
-                original = path.stat()
-                settings = AppSettings()
+                set_file_times(path, before)
+                settings = AppSettings(skip_backup=True)
                 settings.metadata.set_filesystem_dates = enabled
-                with patch("vmp.tools.run_exiftool"):
-                    write_metadata(self._analysis(path), path, settings)
+                analysis = self._analysis(path)
+                analysis.resolved.local_date_only = date_only
+                with (
+                    patch("vmp.pipeline.apply_item.encode_media", return_value=False),
+                    patch(
+                        "vmp.pipeline.apply_item.write_metadata",
+                        side_effect=lambda _, working_copy, *__, **___: working_copy.write_bytes(b"edited"),
+                    ),
+                    patch("vmp.pipeline.apply_item.validate_media_output"),
+                ):
+                    outcome = apply_one_plan(MediaPlan(analysis, final_path=path), ApplyRun("run", settings))
+                self.assertEqual(outcome.errors, [])
                 written = path.stat()
-                self.assertEqual(written.st_mtime, captured if enabled else original.st_mtime)
+                self.assertEqual(written.st_mtime, expected)
                 if os.name == "nt":
-                    self.assertEqual(written.st_ctime, captured if enabled else original.st_ctime)
+                    self.assertEqual(written.st_ctime, expected)
 
 
 class MetadataCleanupTests(unittest.TestCase):
@@ -1966,13 +1960,18 @@ class MetadataCleanupTests(unittest.TestCase):
             self.assertEqual("GPS:All" in delete_tags, is_removed, latitude)
 
     def test_iptc_time_never_gets_the_zone_of_this_computer(self) -> None:
-        tags = {"IPTC:DateCreated": "2025:10:11", "IPTC:TimeCreated": "12:06:36"}
-        set_tags, _delete_tags = self._picture_edits(tags, timedelta(hours=2))
-        self.assertEqual(set_tags["IPTC:TimeCreated"], "12:06:36+02:00")
+        for date_tag, time_tag in (
+            ("IPTC:DateCreated", "IPTC:TimeCreated"),
+            ("IPTC:DigitalCreationDate", "IPTC:DigitalCreationTime"),
+        ):
+            with self.subTest(time_tag=time_tag):
+                tags = {date_tag: "2025:10:11", time_tag: "12:06:36"}
+                set_tags, _delete_tags = self._picture_edits(tags, timedelta(hours=2))
+                self.assertEqual(set_tags[time_tag], "12:06:36+02:00")
 
-        set_tags, delete_tags = self._picture_edits(tags, None)
-        self.assertNotIn("IPTC:TimeCreated", set_tags)
-        self.assertIn("IPTC:TimeCreated", delete_tags)
+                set_tags, delete_tags = self._picture_edits(tags, None)
+                self.assertNotIn(time_tag, set_tags)
+                self.assertIn(time_tag, delete_tags)
 
 
 class ImageConversionOrientationTests(unittest.TestCase):
@@ -2016,6 +2015,19 @@ class ImageConversionOrientationTests(unittest.TestCase):
             for expected in ("-IFD0:Orientation=", "-IFD1:All=", "-ICC_Profile", "-EXIF"):
                 self.assertEqual(expected in args, kind == MediaKind.IMAGE)
 
+    def test_encoded_video_keeps_a_camera_that_exiftool_cannot_copy(self) -> None:
+        for tags, expected in (
+            ({"GoPro:Model": "HERO8 Black"}, ["-Keys:Model=HERO8 Black"]),
+            ({"Samsung:SamsungModel": "SM-S918B"}, ["-Keys:Model=SM-S918B"]),
+            ({"Keys:Make": "Apple", "Keys:Model": "iPhone 15 Pro Max"}, []),
+        ):
+            item = MediaItem(Path("a.mp4"), Path(), MediaKind.VIDEO)
+            result = analyze_item(item, RawMetadata("a.mp4", tags), MetadataSettings())
+            with self.subTest(tags=tags), patch("vmp.tools.run_exiftool") as run_exiftool:
+                write_metadata(result, Path("out"), AppSettings(), copy_from=item.path)
+                camera = [arg for arg in run_exiftool.call_args.args[0] if arg.startswith("-Keys:M")]
+                self.assertEqual(camera, expected)
+
 
 class VideoTranscodeCommandTests(unittest.TestCase):
     """FFmpeg arguments for the stream layouts that phones and drones really produce."""
@@ -2053,6 +2065,17 @@ class VideoTranscodeCommandTests(unittest.TestCase):
         spatial_audio = {"index": 2, "codec_type": "audio"}
         args = self._command([self.VIDEO, self.AUDIO, spatial_audio, cover])
         self.assertEqual([args[i + 1] for i, arg in enumerate(args) if arg == "-map"], ["0:0", "0:1"])
+
+    def test_gopro_telemetry_is_copied_but_no_other_data(self) -> None:
+        """The GPS track exists nowhere else; FFmpeg cannot write the other data tracks to MP4."""
+        timecode, telemetry, recovery = (
+            {"index": index, "codec_type": "data", "codec_tag_string": tag}
+            for index, tag in enumerate(("tmcd", "gpmd", "fdsc"), start=2)
+        )
+        args = self._command([self.VIDEO, self.AUDIO, timecode, telemetry, recovery])
+        self.assertEqual([args[i + 1] for i, arg in enumerate(args) if arg == "-map"], ["0:0", "0:1", "0:3"])
+        self.assertEqual(args[args.index("-c:d") + 1], "copy")
+        self.assertIn("-copy_unknown", args)
 
     def test_audio_copy_reencodes_only_tracks_mp4_cannot_hold(self) -> None:
         settings = AppSettings()
@@ -2323,7 +2346,10 @@ class FolderDropTests(WindowTestCase):
     def test_folders_dropped_during_a_scan_wait_for_it(self) -> None:
         self.window._open_dropped_folders(self.folders[:1])
         self.window.settings_model.folder_drop_behavior = "add"
-        with patch.object(self.window, "_is_scanning", return_value=True):
+        with (
+            patch.object(self.window, "_is_scanning", return_value=True),
+            patch.object(self.window, "_has_running_work", return_value=True),
+        ):
             self.window._open_dropped_folders(self.folders[1:])
         self.start_worker.assert_called_once()
 
@@ -2335,6 +2361,15 @@ class FolderDropTests(WindowTestCase):
 
         self.assertTrue(self.window.scan_button.isEnabled())
         self.assertEqual(self._shown_files(), ["one.jpg", "two.jpg", "three.jpg"])
+
+    def test_folders_open_at_once_when_the_scan_ends_before_the_question_is_answered(self) -> None:
+        """Otherwise they would replace the files much later, after the next work of any kind."""
+        self.window._open_dropped_folders(self.folders[:1])
+        self._finish_scan()
+        answer = patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes)
+        with patch.object(self.window, "_is_scanning", return_value=True), answer:
+            self.window._open_dropped_folders(self.folders[1:])
+        self.assertEqual(self.window.roots, self.folders[1:])
 
 
 class LoggingTests(unittest.TestCase):

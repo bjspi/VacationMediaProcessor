@@ -15,6 +15,7 @@ from .candidates import (
     choose_best,
     choose_best_local,
     choose_best_utc,
+    is_utc_biased_key,
 )
 from .evidence import (
     InferredTime,
@@ -25,7 +26,7 @@ from .evidence import (
     maybe_derive_offset,
     seconds_between,
 )
-from .parsing import nearest_timezone_offset, parse_duration_seconds, parse_tag_datetime
+from .parsing import has_samsung_tags, nearest_timezone_offset, parse_duration_seconds, parse_tag_datetime
 
 # A container date counts as "end of recording" when subtracting the clip length lands
 # within the drift of a real timezone and explains at least that much the start could not.
@@ -93,11 +94,14 @@ def resolve_timestamp(
 
     _apply_inference(state, evidence.inferred, best_local)
     _apply_best_candidates(state, best_local, choose_best(candidates, TimeRole.OFFSET), best_utc)
+    _read_filename_as_utc(state, best_local, best_utc, tolerance_seconds)
     _complete_from_known_parts(state, item.kind, tolerance_seconds)
     _complete_from_container_date(state, metadata.tags)
     _apply_spread(state, infer_local_utc_offset_from_spread(candidates, best_utc, tolerance_seconds), best_local)
     _apply_date_only(state, choose_best(candidates, TimeRole.DATE_ONLY))
     is_clip_end = item.kind == MediaKind.VIDEO and _correct_end_of_recording(state, metadata.tags)
+    _correct_end_of_samsung_recording(state, item.kind, metadata.tags)
+    _align_utc_with_local(state)
     return _finish(state, item.kind, best_utc, is_clip_end, tolerance_seconds)
 
 
@@ -150,6 +154,22 @@ def _apply_best_candidates(
     elif best_utc is not None:
         state.utc_dt = best_utc.dt
         state.utc_sources = best_utc.source_tags
+
+
+def _read_filename_as_utc(
+    state: _Resolution,
+    best_local: TimeCandidate | None,
+    best_utc: TimeCandidate | None,
+    tolerance_seconds: int,
+) -> None:
+    """Calculate the local time when the filename repeats UTC although the zone is known not to be UTC."""
+    if best_local is None or best_utc is None or not state.offset:
+        return
+    is_from_filename = best_local.label == FILENAME_DATETIME_LABEL and state.local_dt == best_local.dt
+    if is_from_filename and seconds_between(best_local.dt, best_utc.dt) <= tolerance_seconds:
+        state.local_dt, state.local_sources = best_utc.dt + state.offset, best_utc.source_tags
+        state.utc_dt, state.utc_sources = best_utc.dt, best_utc.source_tags
+        state.notes.append("The filename holds UTC; derived local time from UTC plus offset.")
 
 
 def _complete_from_known_parts(state: _Resolution, kind: MediaKind, tolerance_seconds: int) -> None:
@@ -245,6 +265,27 @@ def _correct_end_of_recording(state: _Resolution, tags: dict[str, Any]) -> bool:
     state.set_offset(offset)
     state.notes.append("Container timestamp is end-of-recording; corrected UTC to capture start using video duration.")
     return True
+
+
+def _correct_end_of_samsung_recording(state: _Resolution, kind: MediaKind, tags: dict[str, Any]) -> None:
+    """Calculate the start of a renamed Samsung clip, whose only date is the end of the recording."""
+    duration = parse_duration_seconds(tags)
+    is_from_container = state.utc_dt is not None and all(map(is_utc_biased_key, state.local_sources))
+    if kind != MediaKind.VIDEO or state.local_dt is None or duration is None or not is_from_container:
+        return
+    if has_samsung_tags(tags):
+        state.local_dt -= timedelta(seconds=round(duration))
+        state.notes.append("Samsung dates a clip with the end of the recording; subtracted the video duration.")
+
+
+def _align_utc_with_local(state: _Resolution) -> None:
+    """Make local time and UTC name the same moment.
+
+    A container or satellite clock that is a few seconds off is good enough to tell the
+    zone. Written as UTC, it would contradict the local time in the same file.
+    """
+    if state.local_dt is not None and state.offset is not None and not state.date_only:
+        state.utc_dt = state.local_dt - state.offset
 
 
 def _finish(

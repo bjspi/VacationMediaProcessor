@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 
 from ..core.file_ops import require_unchanged_source
 from ..core.file_times import restore_file_times
@@ -23,6 +24,7 @@ from ..gps.positions import Position, distance_km
 from ..gps.records import GpsAssignment, GpsRepairEntryResult, GpsRepairReport
 from ..manifest import json_default
 from ..metadata import gps_coordinates, read_metadata_batch
+from ..timestamps.candidates import gps_utc
 from .apply_item import back_up_source
 from .shared import (
     CancelCallback,
@@ -61,6 +63,16 @@ def gps_write_arguments(path: Path, position: Position) -> list[str]:
         f"-EXIF:GPSLongitude={abs(longitude):.8f}",
         f"-EXIF:GPSLongitudeRef={'E' if longitude >= 0 else 'W'}",
     ]
+
+
+def _placeholder_stamp_arguments(tags: dict[str, Any]) -> list[str]:
+    """Return assignments that delete the GPS time a phone without a fix makes up, such as 1970-01-01.
+
+    Next to a real position it would claim that the picture was taken back then.
+    """
+    if gps_utc(tags) is not None:
+        return []
+    return [f"-{tag}=" for tag in ("GPS:GPSDateStamp", "GPS:GPSTimeStamp") if tag in tags]
 
 
 def _require_exiftool_update(stdout: str, path: Path) -> None:
@@ -135,7 +147,8 @@ def _repair_file(
     raise_if_cancelled(cancel_callback)
     if backup_run_id is not None:
         entry.backup_path = back_up_source(target.path, target.root, backup_run_id)
-    entry.readback = _write_verified_copy(assignment, settings, original, cancel_callback)
+    arguments = [*gps_write_arguments(target.path, assignment.position), *_placeholder_stamp_arguments(current.tags)]
+    entry.readback = _write_verified_copy(assignment, arguments, settings, original, cancel_callback)
     entry.success = True
 
 
@@ -146,6 +159,7 @@ def _read_one(item: MediaItem, settings: AppSettings) -> RawMetadata | None:
 
 def _write_verified_copy(
     assignment: GpsAssignment,
+    changes: list[str],
     settings: AppSettings,
     original: os.stat_result,
     cancel_callback: CancelCallback | None,
@@ -157,8 +171,7 @@ def _write_verified_copy(
         staged = Path(folder) / path.name
         shutil.copy2(path, staged)
         raise_if_cancelled(cancel_callback)
-        arguments = [settings.tools.exiftool, "-m", "-P", "-overwrite_original"]
-        arguments += [*gps_write_arguments(path, assignment.position), str(staged)]
+        arguments = [settings.tools.exiftool, "-m", "-P", "-overwrite_original", *changes, str(staged)]
         _require_exiftool_update(run_exiftool(arguments).stdout, path)
         raise_if_cancelled(cancel_callback)
         restore_file_times(staged, original)

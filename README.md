@@ -36,14 +36,14 @@ You get home from a trip with **thousands of photos and videos** from two phones
 ## What it does for you
 
 ### 📅 "Everything is named randomly and out of order"
-Reads the *real* capture time from EXIF / QuickTime / GPS / filename, resolves the right local time (even across devices and timezones), and renames every file to a clean, sortable `YYYYMMDD_HHMMSS` name. Files with only a date (no real time) are held for review — never stamped with a fake `00:00:00`.
+Reads the *real* capture time from EXIF / QuickTime / GPS / filename, resolves the right local time (even across devices and timezones), and renames every file to a clean, sortable `YYYYMMDD_HHMMSS` name — or to a pattern of your own, [with the camera and the place in it](#file-names) if you like. Files with only a date (no real time) are held for review — never stamped with a fake `00:00:00`.
 
 ### 🗜️ "My photos and videos are way too big"
 Converts HEIC/HEIF (and optionally PNG) to JPEG, and transcodes videos to modern **HEVC/x265** with per‑resolution quality (FHD/QHD/4K) — optionally capping oversized clips at Full HD. HEIC/HEIF conversion has its **own separate JPEG quality** slider, independent of the JPEG‑source quality, so you can trade size vs. fidelity differently for each. Phone "x265" clips are re‑encoded properly too, because real‑time phone encoding is far from optimal.
 
 **Because not every random vacation clip needs 60 fps.** If your partner's iPhone is once again set to 60 fps for a perfectly ordinary walk to the beach, switch on **Limit to 30 fps**. VMP caps only clips above 30 fps, leaves 24/25/30‑fps footage alone, and folds the frame‑rate reduction into the same FFmpeg pass as HEVC encoding and optional Full‑HD downscaling — no second quality hit.
 
-**HDR stays HDR.** 10‑bit footage is encoded in 10 bit with its color information. Cover pictures and Apple's spatial‑audio track, which FFmpeg cannot handle, are left out; the regular audio track is kept. This applies to videos: re‑encoding a *picture* drops its HDR gain map (Ultra HDR, Apple HDR). The picture itself looks the same, but it no longer lights up on HDR screens. The same goes for depth maps that Android phones attach to a JPEG; **JPG Fix** and **Rename only** keep all of it.
+**HDR stays HDR.** 10‑bit footage is encoded in 10 bit with its color information. Cover pictures and Apple's spatial‑audio track, which FFmpeg cannot handle, are left out; the regular audio track is kept. This applies to videos: re‑encoding a *picture* drops its HDR gain map (Ultra HDR, Apple HDR). The picture itself looks the same, but it no longer lights up on HDR screens. The same goes for depth maps that Android phones attach to a JPEG, for data only the phone maker's own gallery reads, and for signed origin data (Content Credentials), which cannot vouch for a re‑encoded picture. Encoded GoPro clips keep the camera model and the telemetry (GPS track, gyro), but not the list of camera settings. **JPG Fix** and **Rename only** keep all of it, and so does the backup.
 
 **One pass, per-resolution — something HandBrake and Shutter Encoder can't do.** Neither of them lets you assign a *separate CRF per source resolution*, or downscale 4K → Full HD *with its own quality target*, in a single batch pass — you'd script it or queue each resolution by hand. Here FHD/QHD/4K each carry their own CRF, oversized clips are capped to Full HD on the way through, and every clip is handled in the same run. → **[See the per-resolution buckets ↓](#video-quality)**
 
@@ -55,6 +55,15 @@ When GDepth preservation is enabled for a detected depth-bearing HEIC/HEIF, the 
 
 ### 🌍 "The timestamps are just wrong"
 A dedicated timestamp resolver cross‑checks every date source, derives the timezone offset, and even corrects Samsung clips that store the *end* of the recording in UTC. A time zone is only written when it is known, never guessed from a lagging GPS clock. Real capture tags always win over guesses, each result carries a **confidence** rating (high/medium/low), and any conflict is flagged for you. It even **warns when your trip spans more weeks than expected**, so a single file with a wrong year stands out instead of scattering your library across the calendar.
+
+### ⏱️ "My drone's clock was wrong the whole trip"
+Select the files, right‑click and choose **Capture time**:
+
+- **Align with a reference** — pick a picture that was taken at the same moment and has the right time. The file you clicked gets that time, all others move by the same difference.
+- **Shift** by days, hours, minutes and seconds.
+- **Set** date and time, for one file or for many with their distances kept.
+
+Even faster: select the files and **drag them onto the picture with the right time**. The correction can cover everything from the same camera, videos included, even if you select a single file. You see old and new times before you apply them, files only change when you process them, and until then you can take the correction back. Files that were already processed get the new time and name without being encoded again.
 
 ### 🧹 "There's junk metadata everywhere"
 Removes Samsung motion‑photo trailers, depth‑map cruft, empty `0/0` GPS positions and other unwanted tags — with dedicated **Samsung cleanup** and **Samsung + GPS cleanup** modes when you *only* want a cleanup and nothing else.
@@ -208,6 +217,7 @@ _Click any image to open it full size._
 - 🗺️ **Trip Lasso** — carve trips out of one huge folder via map polygon + date histogram, then move/copy them into subfolders.
 - 👯 **Pair Cleanup** — finds iPhone/burst `IMG_/IMG_E` duplicates by capture time, pixel‑verifies crops as contained in the original, and clears the redundant copy to a backup folder.
 - 📍 **Missing GPS repair** — proposes locations from nearby timed GPS anchors and stationary clusters, with batch review and precise manual pin placement.
+- ⏱️ **Correct wrong clocks** — set, shift or align capture times with a reference picture, by menu or drag & drop.
 - 🔍 **Dry-run first, backups always** — inspect the full plan with previews before anything changes.
 - 🌗 **Light and dark design** — follows Windows or your own choice, switchable with one click while files are open.
 - 🌐 **German & English UI** — system-detected, switchable in Settings, extensible via JSON language files.
@@ -246,7 +256,24 @@ For a double-click launcher, create a shortcut with target `pythonw run.py` and 
 3. Review it in the table — status, resolved date, position, planned action, target name, size — with previews and per‑file details. The cards above the table count what is ready, needs a look or has no GPS position; click one to see only those files.
 4. **Process everything**, or open the menu next to it for images only, videos only, or the selected rows.
 
-Double‑click a row to open the file; double‑click the size column to launch your diff tool (when a backup exists). Right‑click a row for Explorer/open actions and backup‑aware image/video/EXIF diffs.
+Double‑click a row to open the file; double‑click the size column to launch your diff tool (when a backup exists). Right‑click a row for Explorer/open actions, correcting the capture time, and backup‑aware image/video/EXIF diffs. To correct times by dragging, select the files first: dragging over rows that are not selected selects them.
+
+<a id="file-names"></a>
+
+### File names
+
+The pattern lives in the workflow panel under **Metadata and names**. Choose one from the list or type your own; an example shows the result.
+
+| Part | Meaning |
+| --- | --- |
+| `%Y` `%m` `%d` | Year, month, day |
+| `%H` `%M` `%S` | Hour, minute, second |
+| `{camera}` | Camera model, such as `iPhone-15-Pro` |
+| `{place}` | City or island where the file was taken |
+
+A pattern needs year, month, day, hour, minute and second in this order, so that names stay unique and sortable and the app can read them again. What a file does not have is left out together with its separator.
+
+For `{place}`, the app asks [OpenStreetMap](https://nominatim.org/) for the name, once per area of about two kilometres, one request per second, and with coordinates rounded to about 100 metres. The names are kept on your computer. Without `{place}` in the pattern, nothing is looked up. If the service cannot be reached, files are named without the place.
 
 ### Review & control
 
@@ -267,8 +294,8 @@ Double‑click a row to open the file; double‑click the size column to launch 
 | --- | --- |
 | **Full normalize** | Image conversion (HEIC/HEIF & PNG only if their toggles are on), video transcode, metadata normalization, and timestamp rename. |
 | **Rename only** | Only rename when the timestamp is usable; preserve file contents, extension and filesystem times. |
-| **Samsung cleanup only** | Remove Samsung trailer/cleanup metadata; preserve the filename, extension and filesystem times. |
-| **Samsung + GPS cleanup** | Samsung cleanup plus GPS datetime cleanup; preserve the filename, extension and filesystem times. |
+| **Samsung cleanup only** | Remove Samsung trailer/cleanup metadata; preserve the filename, extension and filesystem times. Pictures from other brands stay as they are. |
+| **Samsung + GPS cleanup** | Samsung cleanup plus GPS datetime cleanup for pictures from any brand; preserve the filename, extension and filesystem times. |
 
 ## Safety model
 
@@ -277,6 +304,7 @@ Double‑click a row to open the file; double‑click the size column to launch 
 - **Interrupted runs.** A cooperative Apply cancellation records completed changes and the remaining source paths in the run manifest. A forced process exit or power loss can still interrupt reporting.
 - **Backups first.** Every run copies originals into `_VacationMediaProcessor_Backup/<run-id>/` before changing or replacing anything — unless you explicitly switch off **Back up originals first**.
 - **No fabricated times.** Date‑only files are never renamed or stamped with a fake `00:00:00`; they're held for review, cleanup‑only.
+- **Awake until it is done.** Windows does not go to standby while files are scanned, processed, moved or compared; the screen may still turn off. Closing the lid or choosing standby yourself still works.
 - **One run at a time.** While a scan/apply/JPG‑Fix is running, opening a folder or starting another run is blocked, so a second run can never orphan the first (or its `ffmpeg`/`nconvert` processes).
 - **Fixed run settings.** Each worker uses its own settings snapshot. Workflow controls are disabled during processing, so backup and quality choices cannot change halfway through a run.
 - **No clobbering new targets.** Apply, backups, Trip Lasso and Pair Cleanup reject a destination that becomes occupied after planning. Cross-volume transfers finish a temporary copy before publishing it and removing the source.
@@ -289,7 +317,7 @@ Double‑click a row to open the file; double‑click the size column to launch 
 
 ## Settings
 
-Persisted under `%LOCALAPPDATA%/VacationMediaProcessor/settings.json` (with a local `.vmp_settings/settings.json` fallback). The right panel includes subfolders, backups, JPEG quality, HEIC/HEIF‑to‑JPG and PNG‑to‑JPG toggles, **keep depth‑bearing HEICs / embed depth as GDepth**, JPG rotation/thumbnail rebuild, FHD/QHD/4K CRF and bucket thresholds, audio codec/bitrate (`copy` keeps the source track only when it is MP4‑safe, otherwise re‑encodes to AAC), Full‑HD downscale, an optional **30 fps cap for high‑frame‑rate videos**, apply mode, time tolerance, vacation date‑span warning, **millisecond collision naming** (`…155603.450ms.jpg` instead of `-2` when the shot has sub‑seconds), junk‑tag cleanup, filesystem‑date setting, stop‑on‑conflict, and Before/After EXIF JSON export. Everything else lives in `Settings > Open Settings …`: tool paths, diff‑tool templates, language, design, table font size, parallel workers and the map provider.
+Persisted under `%LOCALAPPDATA%/VacationMediaProcessor/settings.json` (with a local `.vmp_settings/settings.json` fallback). The right panel includes subfolders, backups, JPEG quality, HEIC/HEIF‑to‑JPG and PNG‑to‑JPG toggles, **keep depth‑bearing HEICs / embed depth as GDepth**, JPG rotation/thumbnail rebuild, FHD/QHD/4K CRF and bucket thresholds, audio codec/bitrate (`copy` keeps the source track only when it is MP4‑safe, otherwise re‑encodes to AAC), Full‑HD downscale, an optional **30 fps cap for high‑frame‑rate videos**, apply mode, time tolerance, vacation date‑span warning, the **pattern for file names**, **millisecond collision naming** (`…155603.450ms.jpg` instead of `-2` when the shot has sub‑seconds), junk‑tag cleanup, filesystem‑date setting, stop‑on‑conflict, and Before/After EXIF JSON export. Everything else lives in `Settings > Open Settings …`: tool paths, diff‑tool templates, language, design, table font size, parallel workers and the map provider.
 
 ## External tools
 
@@ -338,3 +366,13 @@ python -m unittest
 ```
 
 To check the app against your own pictures, put them into a folder below `temp_samples/` (ignored by Git) and describe the expected results in an `expected.toml`. `tests/test_real_samples.py` explains the format and compares names, time zones, positions, sizes, color profiles and camera tags.
+
+Before a release, check that every kind of processing still gives the approved result for real files from phones and cameras:
+
+```powershell
+python -m tests.acceptance
+```
+
+This processes copies of all samples in 15 ways: the default settings, a second run, smaller files, HEIC kept, corrected clocks, the cleanup modes, JPG Fix and so on. For each file it compares name, dates, position, look, size, color profile and lost tags with `approved.json` in the folder of the samples, lists every difference and ends with exit code 1 if there is one. `--workflow` and `--sample` choose a part, for example `--workflow "standard*" --sample "gopro/*"`. To add a collection, put an empty `approved.json` next to its files.
+
+If a difference is intended, review `latest.md` and approve it with `python -m tests.acceptance approve --by "name"`.

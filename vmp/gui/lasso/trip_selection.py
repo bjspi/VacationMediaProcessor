@@ -36,6 +36,7 @@ class TripRecord:
     path: Path
     position: Position | None
     local_dt: datetime | None
+    has_corrected_time: bool = False  # not written to the file yet
 
 
 @dataclass(frozen=True, slots=True)

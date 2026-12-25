@@ -9,18 +9,9 @@ from pathlib import Path
 
 from ..core.models import AnalysisResult, Confidence, MediaKind, RawMetadata
 from ..metadata import gps_coordinates
-from ..timestamps.parsing import get_first_str
+from ..metadata.camera import camera_make, camera_model
 from .positions import Position
 
-_MAKE_TAGS = ("EXIF:Make", "IFD0:Make", "QuickTime:Make", "Keys:Make", "MakerNotes:Make")
-MODEL_TAGS = (
-    "EXIF:Model",
-    "IFD0:Model",
-    "QuickTime:Model",
-    "Keys:Model",
-    "MakerNotes:Model",
-    "QuickTime:DeviceModelName",
-)
 _RELIABLE_CONFIDENCE = frozenset({Confidence.MEDIUM, Confidence.HIGH})
 
 
@@ -136,6 +127,6 @@ def record_from_result(result: AnalysisResult) -> GpsRepairRecord:
         confidence=result.resolved.confidence,
         date_only=result.resolved.local_date_only,
         position=gps_coordinates(tags),
-        make=get_first_str(tags, *_MAKE_TAGS) or "",
-        model=get_first_str(tags, *MODEL_TAGS) or "",
+        make=camera_make(tags),
+        model=camera_model(tags),
     )

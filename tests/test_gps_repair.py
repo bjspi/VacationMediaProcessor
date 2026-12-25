@@ -266,6 +266,25 @@ class GpsMetadataTests(unittest.TestCase):
             self.assertEqual(len(report.manifest_paths), 1)
             self.assertTrue(report.manifest_paths[0].is_file())
 
+    def test_made_up_gps_time_does_not_stay_next_to_a_real_position(self) -> None:
+        stamps = ("GPS:GPSDateStamp", "GPS:GPSTimeStamp")
+        after = {"GPS:GPSLatitude": "52.52", "GPS:GPSLongitude": "13.405"}
+        for date, is_removed in (("1970:01:01", True), ("2026:07:01", False)):
+            with self.subTest(date=date), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "photo.jpg"
+                path.write_bytes(b"image")
+                target = GpsRepairRecord(path, path.parent, MediaKind.IMAGE, BASE, Confidence.HIGH, False)
+                assignment = GpsAssignment(target, Position(52.52, 13.405), GpsSuggestionMethod.MANUAL)
+                tags = dict(zip(stamps, (date, "00:00:00"), strict=True))
+                readings = [RawMetadata(str(path), tags), RawMetadata(str(path), after)]
+                with (
+                    patch("vmp.pipeline.gps_repair._read_one", side_effect=readings),
+                    patch("vmp.pipeline.gps_repair.run_exiftool", return_value=exiftool_result()) as writer,
+                ):
+                    apply_gps_assignments([assignment], settings_from_payload({}), create_backups=False)
+                arguments = writer.call_args.args[0]
+                self.assertEqual([f"-{tag}=" in arguments for tag in stamps], [is_removed] * 2)
+
     def test_failed_or_cancelled_gps_write_never_touches_unbacked_original(self) -> None:
         for cancel in (False, True):
             with self.subTest(cancel=cancel), tempfile.TemporaryDirectory() as tmp:

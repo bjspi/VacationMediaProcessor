@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.models import FILENAME_SOURCE, MediaKind, RawMetadata
+from .note import says_zone_is_unknown
 from .parsing import (
     get_first_str,
     parse_filename_date_only,
@@ -192,9 +193,9 @@ def _zoned_candidates(key: str, dt: datetime, offset: timedelta) -> list[TimeCan
     ]
 
 
-def _naive_candidate(key: str, dt: datetime) -> TimeCandidate:
+def _naive_candidate(key: str, dt: datetime, is_zone_unknown: bool) -> TimeCandidate:
     """Classify a datetime without zone by the meaning of its tag."""
-    if is_utc_biased_key(key):
+    if is_utc_biased_key(key) and not is_zone_unknown:
         return TimeCandidate(key, TimeRole.UTC, dt, timedelta(0), (key,), _SCORE_UTC_KEY)
     if "SubSec" in key:
         score = _SCORE_LOCAL_SUBSECOND
@@ -233,9 +234,11 @@ def build_time_candidates(metadata: RawMetadata, kind: MediaKind) -> list[TimeCa
     """Build normalized time candidates from raw metadata."""
     tags = metadata.tags
     candidates: list[TimeCandidate] = []
+    # Without a time zone, this app leaves local time in the headers of a video.
+    is_zone_unknown = kind == MediaKind.VIDEO and says_zone_is_unknown(tags, kind)
     for key, dt, offset in iter_tag_datetimes(tags):
         if offset is None:
-            candidates.append(_naive_candidate(key, dt))
+            candidates.append(_naive_candidate(key, dt, is_zone_unknown))
         else:
             candidates.extend(_zoned_candidates(key, dt, offset))
     candidates.extend(_offset_tag_candidates(tags))

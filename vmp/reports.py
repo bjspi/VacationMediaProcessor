@@ -22,6 +22,9 @@ from .video_rules import crf_for_video, video_bucket_label
 # Smallest long edge of each display class, in descending order.
 _RESOLUTION_CLASSES = ((3200, "4K"), (2200, "QHD"), (1600, "FHD"), (1120, "HD"))
 
+# What a summary names even if nothing but metadata is written.
+_NOTABLE_ACTIONS = (ActionKind.REVIEW, ActionKind.WRITE_CORRECTED_TIME, ActionKind.RENAME)
+
 
 def plan_action_summary(plan: MediaPlan) -> str:
     """Return a concise human-readable summary of planned work."""
@@ -30,9 +33,9 @@ def plan_action_summary(plan: MediaPlan) -> str:
         return tr("Scan ausstehend") if result.status == PlanStatus.SKIP else tr("Nichts zu tun")
     parts = [action.description for action in plan.actions]
     if result.item.suffix in JPEG_EXTENSIONS and not _reencodes(plan):
-        renames = [action.description for action in plan.actions if action.kind == ActionKind.RENAME]
+        notable = [action.description for action in plan.actions if action.kind in _NOTABLE_ACTIONS]
         done = [tr("Bereits verarbeitet")] if result.status == PlanStatus.DONE else []
-        parts = [*done, tr("Nur JPEG-Metadaten"), *renames]
+        parts = [*done, tr("Nur JPEG-Metadaten"), *notable]
     if FILENAME_SOURCE in result.resolved.source and not has_exif_datetime_values(result.metadata):
         parts.append(tr("Datum aus Dateiname geparst"))
     return "; ".join(parts)
@@ -97,7 +100,7 @@ def lacks_capture_date(result: AnalysisResult) -> bool:
 
     Videos never have EXIF dates, so for them any date found counts.
     """
-    if has_exif_datetime_values(result.metadata):
+    if has_exif_datetime_values(result.metadata) or result.has_corrected_time:
         return False
     resolved = result.resolved
     return result.item.kind == MediaKind.IMAGE or (resolved.local_dt is None and resolved.utc_dt is None)

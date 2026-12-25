@@ -6,6 +6,7 @@ from PyQt6.QtCore import pyqtSignal
 
 from ....core.i18n import tr
 from ....core.models import AppSettings
+from .name_pattern import NamePatternField
 from .options import OptionGroup
 
 
@@ -23,8 +24,8 @@ class MetadataOptions(OptionGroup):
             metadata.cleanup_enabled,
             tr(
                 "Entfernt beim Schreiben typische Metadaten-Reste: XMP-xmp:CreateDate, XMP-xmp:ModifyDate, "
-                "XMP-photoshop:DateCreated, GPS:GPSDateStamp, GPS:GPSTimeStamp und GPS-Daten ohne gültige Position; "
-                "bei Videos zusätzlich Trailer."
+                "XMP-xmp:MetadataDate, XMP-photoshop:DateCreated, GPS:GPSDateStamp, GPS:GPSTimeStamp und GPS-Daten "
+                "ohne gültige Position; bei Videos zusätzlich Trailer."
             ),
         )
         self.filesystem_dates_check = self.add_switch(
@@ -37,6 +38,9 @@ class MetadataOptions(OptionGroup):
                 "Modify/Access Time."
             ),
         )
+        self.name_pattern = NamePatternField(metadata.rename_format)
+        self.name_pattern.changed.connect(self.changed)
+        self.add_widget(self.name_pattern)
         self.collision_subsec_check = self.add_switch(
             tr("Gleicher Name: Millisekunden"),
             metadata.rename_collision_use_subsec,
@@ -74,6 +78,7 @@ class MetadataOptions(OptionGroup):
         metadata = settings.metadata
         metadata.cleanup_enabled = self.cleanup_check.isChecked()
         metadata.set_filesystem_dates = self.filesystem_dates_check.isChecked()
+        metadata.rename_format = self.name_pattern.pattern()
         metadata.rename_collision_use_subsec = self.collision_subsec_check.isChecked()
         metadata.sanity_tolerance_seconds = self.tolerance_spin.value()
         metadata.vacation_span_weeks = self.vacation_span_spin.value()

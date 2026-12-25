@@ -10,6 +10,7 @@ from PyQt6.QtGui import QImage
 
 from ...core.logging_config import get_logger
 from ...core.models import AnalysisResult
+from ...core.power import keep_awake
 from ...pair_cleanup import PairCandidate
 from ..common.image_decoding import decode_image
 
@@ -43,7 +44,7 @@ class PairWorker(QObject):
 
     def run(self) -> None:
         """Handle all pairs; decoding and comparing release the GIL, so threads help."""
-        with ThreadPoolExecutor(max_workers=self._workers) as pool:
+        with keep_awake(), ThreadPoolExecutor(max_workers=self._workers) as pool:
             jobs = [pool.submit(self._process, index, pair) for index, pair in enumerate(self._pairs)]
             for done, job in enumerate(as_completed(jobs), start=1):
                 if job.exception() is not None:

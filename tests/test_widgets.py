@@ -13,11 +13,11 @@ from PyQt6.QtWidgets import QWidget
 from tests.qt_app import qt_application
 from vmp.core.models import AppSettings, MediaItem, MediaKind
 from vmp.gui.common.icons import Icon
+from vmp.gui.common.preview_pane import PreviewController, PreviewLabel
+from vmp.gui.common.row_previews import RowPreviews
 from vmp.gui.common.widgets import BadgeButton
 from vmp.gui.lasso.folder_name import FolderNameSuggester
 from vmp.gui.main.action_bar import build_action_bar
-from vmp.gui.main.preview_pane import PreviewController, PreviewLabel
-from vmp.gui.main.table.previews import RowPreviews
 
 
 class BadgeButtonTests(unittest.TestCase):
@@ -67,7 +67,7 @@ class ClosedWindowTests(unittest.TestCase):
         label = PreviewLabel()
         controller = PreviewController(label, AppSettings())
         sip.delete(label)
-        with patch("vmp.gui.main.preview_pane.decode_image", return_value=None):
+        with patch("vmp.gui.common.preview_pane.decode_image", return_value=None):
             controller._decode(controller._latest_request, Path("photo.jpg"))
 
     def test_place_lookup_may_finish_after_its_dialog(self) -> None:
@@ -87,7 +87,7 @@ class RowPreviewTests(unittest.TestCase):
         previews = RowPreviews(AppSettings(), parent)
         previews.set_size(QSize(56, 40))
         item = MediaItem(Path("photo.jpg"), Path.cwd(), MediaKind.IMAGE)
-        with patch("vmp.gui.main.table.previews.ThumbnailService") as service:
+        with patch("vmp.gui.common.row_previews.ThumbnailService") as service:
             previews.pause()
             self.assertFalse(previews.picture(item).isNull())
             service.assert_not_called()

@@ -68,6 +68,8 @@ class TableActionsMixin:
         remove_action = menu.addAction(tr("Aus Tabelle entfernen"))
         remove_action.triggered.connect(self.remove_selected_rows_from_table)
 
+        if row < len(self.results):
+            self._add_time_menu(menu, row)
         self._add_diff_actions(menu, plan)
         menu.exec(self.table.viewport().mapToGlobal(position))
 
@@ -75,6 +77,9 @@ class TableActionsMixin:
         """Update preview and details for the selected row."""
         rows = self.table.selected_rows()
         if not rows:
+            # A filter may have hidden the file after it was changed.
+            self._preview_controller.clear()
+            self.details.clear()
             return
         plan = self.plans[rows[0]]
         # Show the action/details immediately; the image decodes in the background.
@@ -160,7 +165,11 @@ class TableActionsMixin:
         paths = [self.plans[row].analysis.item.path for row in self.table.selected_rows()]
         if not paths:
             return
-        if len(paths) > 1:
+        affected = self._selected_results()
+        if any(result.has_corrected_time for result in affected):
+            if not self._may_discard_corrections(affected):
+                return
+        elif len(paths) > 1:
             confirm = QMessageBox.question(
                 self,
                 tr("Aus Tabelle entfernen"),

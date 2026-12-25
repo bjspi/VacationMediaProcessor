@@ -1,4 +1,4 @@
-"""Preview of the selected file in the side panel of the main window."""
+"""Preview of one file, as large as the space allows."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QLabel, QSizePolicy
 
 from ...core.i18n import tr
 from ...core.models import AppSettings
-from ..common.image_decoding import decode_image
+from .image_decoding import decode_image
 
 # Sharp on a large screen with a wide side panel; full photos would only cost time.
 _DECODE_SIZE = 1280
@@ -90,6 +90,10 @@ class PreviewController(QObject):
         self._latest_request += 1
         self._label.show_text(tr("Vorschau wird geladen …"))
         self._pool.submit(self._decode, self._latest_request, path)
+
+    def wait_until_idle(self) -> None:
+        """Return once no file is open anymore: Windows does not replace a file that somebody is reading."""
+        self._pool.submit(lambda: None).result()
 
     def _decode(self, request: int, path: Path) -> None:
         """Decode a file unless another one was selected in the meantime (background thread)."""

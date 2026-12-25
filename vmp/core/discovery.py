@@ -54,7 +54,8 @@ def discover_media(root: Path, recursive: bool = True) -> list[MediaItem]:
         for path in _walk_files(normalized_root, recursive)
         if (kind := classify_media(path)) is not None
     ]
-    return sorted(items, key=lambda item: str(item.path).lower())
+    # Without the suffix, or "a-2.jpg" would come before "a.jpg" and take over its name.
+    return sorted(items, key=lambda item: (str(item.path.with_suffix("")).lower(), item.suffix))
 
 
 def _file_size(path: Path) -> int:

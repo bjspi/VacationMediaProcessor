@@ -32,7 +32,7 @@ from pathlib import Path
 from PIL import Image
 
 from vmp.core.discovery import discover_media
-from vmp.core.models import AppSettings
+from vmp.core.models import IMAGE_EXTENSIONS, AppSettings
 from vmp.core.processes import run_process
 from vmp.pipeline import apply_plans, scan_files
 from vmp.pipeline.jpeg_maintenance import maintain_jpegs
@@ -90,7 +90,7 @@ class Expected:
 class RealSampleTests(unittest.TestCase):
     def test_every_picture_has_an_expected_result(self) -> None:
         for collection in _COLLECTIONS:
-            pictures = {path.name for path in collection.iterdir()} - {_EXPECTATION_FILE}
+            pictures = {path.name for path in collection.iterdir() if path.suffix.lower() in IMAGE_EXTENSIONS}
             self.assertEqual(pictures, set(_expectations(collection)), collection)
 
     def test_full_normalize(self) -> None:

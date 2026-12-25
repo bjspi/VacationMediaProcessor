@@ -8,12 +8,16 @@ from PyQt6.QtWidgets import QMessageBox
 from ...core.i18n import tr
 from ...core.logging_config import get_logger
 from ...core.models import (
+    ActionKind,
     ApplyItemUpdate,
+    ApplyMode,
     MediaKind,
     MediaPlan,
     PipelineReport,
     PlanStatus,
 )
+from ...metadata import metadata_write_tags
+from ...planner import build_plans
 from ..workers import ApplyWorker, JpegMaintenanceWorker
 
 LOGGER = get_logger(__name__)
@@ -135,6 +139,9 @@ class ApplyFlowMixin:
         # can run with the just-changed settings.
         self._workflow_refresh_timer.stop()
         self._apply_workflow_refresh()
+        if self._block_if_busy():
+            # The names need places that are being looked up now.
+            return
         if self.results:
             current_by_path = {plan.analysis.item.path: plan for plan in self.plans}
             plans = [current_by_path[path] for path in requested_paths if path in current_by_path]
@@ -180,7 +187,8 @@ class ApplyFlowMixin:
         elif update.errors:
             # The original is untouched, so the file stays planned and can be retried.
             analysis = self.plans[row].analysis
-            analysis.status = PlanStatus.WARN
+            if analysis.status != PlanStatus.DONE:
+                analysis.status = PlanStatus.WARN
             analysis.warnings.extend(error for error in update.errors if error not in analysis.warnings)
         else:
             return
@@ -192,24 +200,35 @@ class ApplyFlowMixin:
     def _mark_applied(self, row: int, update: ApplyItemUpdate) -> None:
         """Point a finished row at its published file and remember its backup and old size."""
         plan = self.plans[row]
-        old_path = plan.analysis.item.path
+        analysis = plan.analysis
+        old_path = analysis.item.path
         final_path = update.final_path or old_path
         plan.final_path = final_path
-        plan.analysis.status = PlanStatus.DONE
+        written_tags, _deleted_tags = metadata_write_tags(analysis, self.settings_model.metadata)
+        analysis.metadata.tags.update(written_tags)
+        analysis.was_processed |= self.settings_model.metadata.apply_mode == ApplyMode.FULL_NORMALIZE
+        is_correction_waiting = analysis.has_corrected_time and not any(
+            action.kind == ActionKind.WRITE_CORRECTED_TIME for action in plan.actions
+        )
+        if not is_correction_waiting:
+            analysis.status = PlanStatus.DONE
+            analysis.before_correction = None
         if update.original_size is not None and update.current_size is not None:
             self._original_sizes[final_path] = update.original_size
-            plan.analysis.item.size = update.current_size
+            analysis.item.size = update.current_size
         if update.backup_path is not None:
             self._backup_paths[final_path] = update.backup_path
         self._row_by_path[final_path] = row
-        if final_path == old_path:
-            return
-        LOGGER.info("Apply item update path: %s -> %s", old_path, final_path)
-        self.table.previews.move(old_path, final_path)
-        plan.analysis.item.path = final_path
-        plan.analysis.metadata.source_file = str(final_path)
-        for action in plan.actions:
-            action.source = final_path
+        if final_path != old_path:
+            LOGGER.info("Apply item update path: %s -> %s", old_path, final_path)
+            self.table.previews.move(old_path, final_path)
+            analysis.item.path = final_path
+            analysis.metadata.source_file = str(final_path)
+            for action in plan.actions:
+                action.source = final_path
+        if is_correction_waiting:
+            # The workflow only renamed or cleaned up the file, so there is still something to do.
+            self.plans[row] = build_plans([analysis], self.settings_model)[0]
 
     def on_apply_finished(self, report: PipelineReport) -> None:
         """Show apply report."""
@@ -235,6 +254,7 @@ class ApplyFlowMixin:
         self._set_readback_diff_paths(self._readback_manifest_paths_for_run(report.run_id))
         QMessageBox.information(self, tr("Fertig"), message)
         self._update_stats()
+        self._update_badges()
         self._set_busy(False)
 
     def on_jpeg_maintenance_finished(self, report: PipelineReport) -> None:

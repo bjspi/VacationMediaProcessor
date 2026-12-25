@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased
+
+### Correct capture times
+
+- Right-click one or more files > **Capture time** to set date and time, shift by days, hours, minutes and seconds, or align them with a reference picture that was taken at the same moment. The file you click gets the time of the reference; all others move by the same difference.
+- Or select the files and drag them onto the picture with the right time.
+- Instead of the selection, the correction can cover all files of the same camera, or with the same beginning of the name, such as `DJI`. The dialog lists old and new times before anything is applied.
+- The time zone can be chosen, stays as it is, or comes from the reference.
+- Files only change when they are processed. Until then, the correction can be taken back. Files that were processed before get the new time and name without being encoded again.
+
+### File names
+
+- Choose the pattern for file names in the workflow panel, with an example of the result. So far this was only possible in the settings file.
+- Names can contain the camera model (`{camera}`) and the place (`{place}`). For places, the app asks OpenStreetMap, once per area of about two kilometres and with coordinates rounded to about 100 metres. It only does so if the pattern contains `{place}`.
+
+### Other changes
+
+- The computer no longer goes to standby while files are scanned, processed, moved by the Trip Lasso or compared by Pair Cleanup. The screen may still turn off.
+- Names such as `2026-05-17_155603` and `2026-05-17 15.56.03` now count as a capture time too.
+- Thousands of files with the same capture time are planned in about a second. This used to block the window for minutes.
+- Videos without a known time zone are no longer read as UTC when they are scanned again.
+- Embedding a depth map keeps the file date.
+- With "set file dates" turned off, and for files of which only the day is known, the result keeps the file date of the original instead of getting today's.
+- Encoded videos of Samsung phones and GoPros keep the name of the camera.
+- Encoded GoPro videos keep the telemetry: the GPS track and the data of the motion sensors, which GoPro Player and Gyroflow use.
+- "Remove junk tags" also removes the date an editor last changed the metadata (`XMP-xmp:MetadataDate`), which used to contradict the capture time.
+- UTC and local time in a video now always name the same moment. They could be some seconds apart, and a second run then changed the file once more.
+- The dates of the single tracks of an encoded video follow the capture time too. So far they kept the date of the original.
+- The two cleanup modes for Samsung only touch files from Samsung phones. So far they also removed the HDR and depth data from pictures of Google, Xiaomi, OnePlus and others.
+- A Samsung clip that was renamed gets the start of the recording. Its only date is the end, which used to be taken for the start.
+- Correcting the time of finished files that share a name, such as `…-2`, keeps which one has the number.
+- Samsung + GPS cleanup keeps the time zone as an EXIF tag if only the GPS time stamps told it.
+- GPS repair removes a made-up GPS time such as 1970-01-01, which some phones store without a fix.
+- The IPTC digitization time no longer gets the time zone of the computer.
+- With a pattern that names a subfolder, such as `%Y/…`, a file that is already in this subfolder no longer moves into a second one.
+- Folders that are dropped while a scan runs open at once if the scan has ended by the time you answer the question.
+
+### For developers
+
+- `python -m tests.acceptance` processes real files from phones and cameras in every way the app offers and compares the results with those approved earlier. See the README.
+
 ## 0.4.0 · 2026-12-24
 
 A new look with a light and a dark design, and updates for ExifTool from within the app. Settings from 0.3.0 keep working; files are processed exactly as before.

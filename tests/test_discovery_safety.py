@@ -42,3 +42,11 @@ class GeneratedFolderTests(unittest.TestCase):
             path = root / "_VacationMediaProcessor_photo.jpg"
             path.write_bytes(b"media")
             self.assertEqual([item.path for item in discover_media(root, recursive=False)], [path])
+
+    def test_numbered_name_comes_after_the_plain_one(self) -> None:
+        """Names are given out in this order; otherwise a correction would swap those of two versions."""
+        names = ["20260531_133543.jpg", "20260531_133543-2.jpg", "20260531_133543-2.mp4", "b.jpg"]
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in reversed(names):
+                (Path(tmp) / name).touch()
+            self.assertEqual([item.path.name for item in discover_media(Path(tmp))], names)

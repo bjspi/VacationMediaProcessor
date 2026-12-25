@@ -87,7 +87,7 @@ def infer_from_all_datetime_values(metadata: RawMetadata, tolerance_seconds: int
     if not pairs:
         return None
     _score, local_dt, utc_dt = max(pairs, key=lambda pair: pair[0])
-    offset = local_dt - utc_dt
+    offset, _drift = nearest_timezone_offset((local_dt - utc_dt).total_seconds())
     local_sources = tuple(sorted(set(sources[local_dt])))
     utc_sources = tuple(sorted(set(sources[utc_dt])))
     offset_sources = zoned.get((local_dt, offset)) or {*local_sources, *utc_sources}
@@ -115,7 +115,7 @@ def infer_local_utc_offset_from_spread(
             return InferredTime(
                 local_dt,
                 utc_dt,
-                local_dt - utc_dt,
+                nearest_timezone_offset((local_dt - utc_dt).total_seconds())[0],
                 tuple(sorted(sources[local_dt])),
                 tuple(sorted(sources[utc_dt])),
                 best_utc.source_tags,

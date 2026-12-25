@@ -67,7 +67,7 @@ class ScanFlowMixin:
             "Nein = Dateien zusätzlich hinzufügen (additiv)"
         ).format(folder=folder)
         replaces_current = self._ask_to_replace(question) if self.roots else True
-        if replaces_current is not None:
+        if self._may_open(replaces_current):
             self._load_folders(FolderRequest([folder], replaces_current))
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
@@ -85,14 +85,14 @@ class ScanFlowMixin:
         if not folders:
             QMessageBox.warning(self, "Drop folder", tr("Bitte einen Ordner droppen."))
             return
-        is_scanning = self._is_scanning()
-        if not is_scanning and self._block_if_busy():
+        if not self._is_scanning() and self._block_if_busy():
             return
         replaces_current = self._should_drop_replace(folders)
-        if replaces_current is None:
+        if not self._may_open(replaces_current):
             return
         request = FolderRequest(folders, replaces_current)
-        if is_scanning:
+        # Asked again, because the scan may have ended while a question was open.
+        if self._has_running_work():
             self._queue_folders(request)
         else:
             self._load_folders(request)
@@ -120,6 +120,12 @@ class ScanFlowMixin:
             self, tr("Ordner hinzufügen"), question, buttons.Yes | buttons.No | buttons.Cancel
         )
         return None if answer == buttons.Cancel else answer == buttons.Yes
+
+    def _may_open(self, replaces_current: bool | None) -> bool:
+        """Return whether the user neither cancelled nor wants to keep corrections that would get lost."""
+        if replaces_current is None:
+            return False
+        return not replaces_current or self._may_discard_corrections()
 
     # -- waiting for a running scan ------------------------------------------ #
 
@@ -149,6 +155,8 @@ class ScanFlowMixin:
             return
         if not self.roots:
             QMessageBox.warning(self, tr("Kein Ordner"), tr("Bitte zuerst einen Ordner öffnen."))
+            return
+        if not self._may_discard_corrections():
             return
         self._clear_files()
         self._start_scan(self.roots)
@@ -193,6 +201,7 @@ class ScanFlowMixin:
         """Search the folders for files and read their metadata in the background."""
         LOGGER.info("Scanning %s", folders)
         self._sync_settings_from_ui()
+        self._are_places_unavailable = False
         self._set_busy(True)
         self.status_label.setText(tr("Ordner geöffnet. Dateiliste wird aufgebaut..."))
         known_paths = {plan.analysis.item.path for plan in self.plans}

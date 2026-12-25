@@ -21,10 +21,9 @@ from vmp.core.models import (
     RawMetadata,
 )
 from vmp.core.processes import run_process
-from vmp.metadata import analyze_item
+from vmp.metadata import analyze_item, metadata_write_tags
 from vmp.pipeline.apply_item import ApplyRun, apply_one_plan
 from vmp.planner import build_plans
-from vmp.tools import write_metadata
 
 
 def make_plan(source, settings, kind=MediaKind.IMAGE):
@@ -49,15 +48,32 @@ class ApplyModeTests(unittest.TestCase):
                         self.assertEqual([a.kind for a in plan.actions], [ActionKind.METADATA_NORMALIZE])
                         self.assertNotIn("normalisieren", plan.actions[0].description)
 
-    def test_restricted_modes_never_set_capture_filesystem_dates(self) -> None:
-        for mode in (ApplyMode.RENAME_ONLY, ApplyMode.SAMSUNG_CLEANUP, ApplyMode.GPS_CLEANUP):
-            with self.subTest(mode=mode):
-                settings = AppSettings()
-                settings.metadata.apply_mode = mode
-                source = Path.cwd() / "photo.jpg"
-                with patch("vmp.tools.run_exiftool"), patch("vmp.tools.set_file_times") as set_dates:
-                    write_metadata(make_plan(source, settings).analysis, source, settings)
-                set_dates.assert_not_called()
+    def test_samsung_cleanup_leaves_hdr_and_depth_data_of_other_brands_alone(self) -> None:
+        for make, is_cleaned in (("samsung", True), ("Google", False)):
+            tags = {"IFD0:Make": make, "XMP-hdrgm:Version": "1.0", "XMP-GDepth:Format": "RangeInverse"}
+            item = MediaItem(Path("a.jpg"), Path(), MediaKind.IMAGE)
+            settings = AppSettings().metadata
+            result = analyze_item(item, RawMetadata("a.jpg", tags), settings)
+            with self.subTest(make=make):
+                settings.apply_mode = ApplyMode.SAMSUNG_CLEANUP
+                self.assertEqual(bool(metadata_write_tags(result, settings)[1]), is_cleaned)
+                settings.apply_mode = ApplyMode.GPS_CLEANUP
+                gps_tags = {"GPS:GPSDateStamp", "GPS:GPSTimeStamp"}
+                self.assertEqual(set(metadata_write_tags(result, settings)[1]) > gps_tags, is_cleaned)
+
+    def test_gps_cleanup_keeps_a_zone_that_only_the_satellites_tell(self) -> None:
+        tags = {
+            "ExifIFD:DateTimeOriginal": "2025:11:17 12:13:04",
+            "GPS:GPSDateStamp": "2025:11:17",
+            "GPS:GPSTimeStamp": "11:12:50",
+        }
+        settings = AppSettings().metadata
+        settings.apply_mode = ApplyMode.GPS_CLEANUP
+        item = MediaItem(Path("a.jpg"), Path(), MediaKind.IMAGE)
+        for stated, expected in (({}, "+01:00"), ({"ExifIFD:OffsetTimeOriginal": "+01:00"}, None)):
+            with self.subTest(stated=stated):
+                result = analyze_item(item, RawMetadata("a.jpg", {**tags, **stated}), settings)
+                self.assertEqual(metadata_write_tags(result, settings)[0].get("EXIF:OffsetTimeOriginal"), expected)
 
     def test_rename_only_preserves_contents_and_times_without_writing_or_decoding(self) -> None:
         for skip_backup in (False, True):

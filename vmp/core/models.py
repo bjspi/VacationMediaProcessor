@@ -41,6 +41,7 @@ class ActionKind(StrEnum):
     VIDEO_TRANSCODE = "video_transcode"
     VIDEO_DOWNSCALE = "video_downscale"
     WRITE_EXIF_FROM_FILENAME = "write_exif_from_filename"
+    WRITE_CORRECTED_TIME = "write_corrected_time"
     METADATA_NORMALIZE = "metadata_normalize"
     RENAME = "rename"
     REVIEW = "review"
@@ -66,6 +67,7 @@ class Phase(StrEnum):
     VIDEO_TRANSCODE = "video_transcode"
     MANIFEST = "manifest"
     GPS_REPAIR = "gps_repair"
+    PLACE_LOOKUP = "place_lookup"
 
 
 JPEG_EXTENSIONS: frozenset[str] = frozenset({".jpg", ".jpeg"})
@@ -160,7 +162,7 @@ class MetadataSettings:
     write_comment: bool = True
     sanity_tolerance_seconds: int = _number(180, 0, 3600)
     vacation_span_weeks: int = _number(6, 0, 104)
-    rename_format: str = "%Y%m%d_%H%M%S"
+    rename_format: str = "%Y%m%d_%H%M%S"  # may also contain the fields of vmp.naming
     rename_collision_use_subsec: bool = False
 
 
@@ -211,6 +213,7 @@ class AppSettings:
     pair_window_geometry: str = ""
     pair_viewer_geometry: str = ""
     gps_repair_window_geometry: str = ""
+    time_window_geometry: str = ""
     lasso_load_target_after_move: bool = False
     lasso_thumbnail_cache_mode: str = _choice("ram", "disk", "off")
     lasso_thumbnail_workers: int = _number(8, 1, 12)
@@ -275,6 +278,16 @@ class ResolvedTimestamp:
     utc_sources: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class TimeBeforeCorrection:
+    """What an analysis said before the user corrected the capture time."""
+
+    resolved: ResolvedTimestamp
+    status: PlanStatus
+    warnings: list[str]
+    notices: list[str]
+
+
 @dataclass(slots=True)
 class AnalysisResult:
     """Complete analysis result for a media item."""
@@ -290,6 +303,14 @@ class AnalysisResult:
     fps: float | None = None
     has_depth: bool = False
     notices: list[str] = field(default_factory=list)
+    place: str | None = None  # name of the place; empty if there is none, None until it was looked up
+    before_correction: TimeBeforeCorrection | None = None
+    was_processed: bool = False  # Full normalize has written the file, so its pictures are finished
+
+    @property
+    def has_corrected_time(self) -> bool:
+        """Return whether the user corrected the capture time and it was not written yet."""
+        return self.before_correction is not None
 
 
 @dataclass(slots=True)

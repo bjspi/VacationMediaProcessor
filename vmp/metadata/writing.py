@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import datetime, timedelta
 from typing import Any
 
 from ..core.models import (
@@ -12,19 +13,23 @@ from ..core.models import (
     MetadataSettings,
     ResolvedTimestamp,
 )
+from ..timestamps.candidates import OFFSET_KEYS
+from ..timestamps.note import build_note, has_note, without_note
 from ..timestamps.parsing import (
     format_exif_datetime,
     format_iso_with_offset,
     format_iso_z,
     format_offset,
+    has_any_tag,
 )
+from .camera import is_from_samsung
 from .gps import has_gps
 
-_IPTC_DATE_TAG = "IPTC:DateCreated"
-_IPTC_TIME_TAG = "IPTC:TimeCreated"
-
-# Identifies files VMP already normalized. Released versions wrote it, so it must stay.
-_NORMALIZER_MARKER = "VacationMediaProcessor"
+# Creation and digitization; a digital camera does both at once.
+_IPTC_DATE_AND_TIME_TAGS = (
+    ("IPTC:DateCreated", "IPTC:TimeCreated"),
+    ("IPTC:DigitalCreationDate", "IPTC:DigitalCreationTime"),
+)
 
 # These announce what is stored behind the main picture: HDR gain map, motion video, depth
 # map. Without that trailer they are wrong, and viewers search for it.
@@ -43,10 +48,28 @@ LOST_BY_CONVERSION_TAGS = (*_TRAILER_INDEX_TAGS, "XMP-HDRGainMap:All", "XMP-apdi
 # Deleted without looking for them in the scan, which lists no groups.
 _UNLISTED_CLEANUP_TAGS = frozenset({"Trailer:All", "XMP-GDepth:All", "XMP-GImage:All", *_TRAILER_INDEX_TAGS})
 
-_EDITOR_DATE_TAGS = ("XMP-xmp:CreateDate", "XMP-xmp:ModifyDate", "XMP-photoshop:DateCreated")
+_EDITOR_DATE_TAGS = (
+    "XMP-xmp:CreateDate",
+    "XMP-xmp:ModifyDate",
+    "XMP-xmp:MetadataDate",
+    "XMP-photoshop:DateCreated",
+)
 _GPS_STAMP_TAGS = ("GPS:GPSDateStamp", "GPS:GPSTimeStamp")
 _IMAGE_CLEANUP_TAGS = (*_EDITOR_DATE_TAGS, *_GPS_STAMP_TAGS)
 _VIDEO_CLEANUP_TAGS = (*_IMAGE_CLEANUP_TAGS, "Trailer:All")
+# Further places for the capture time, which would contradict a time the user corrected.
+_OTHER_CAPTURE_TIME_TAGS = (
+    *_EDITOR_DATE_TAGS,
+    "XMP-exif:DateTimeOriginal",
+    "XMP-exif:DateTimeDigitized",
+    "PNG:CreationTime",
+    "IFD1:ModifyDate",
+    "Keys:CreationDate",
+    "ItemList:ContentCreateDate",
+    "UserData:ContentCreateDate",
+    "UserData:DateTimeOriginal",
+)
+_SUBSECOND_TAGS = ("ExifIFD:SubSecTime", "ExifIFD:SubSecTimeOriginal", "ExifIFD:SubSecTimeDigitized")
 _SAMSUNG_CLEANUP_TAGS = (
     "Trailer:All",
     "Samsung:EmbeddedVideoType",
@@ -63,32 +86,24 @@ _SAMSUNG_CLEANUP_TAGS = (
 )
 
 
-def build_normalizer_note(resolved: ResolvedTimestamp) -> str:
-    """Build a small audit comment describing normalized timestamp evidence."""
-    local = resolved.local_dt.isoformat(sep=" ") if resolved.local_dt else "-"
-    utc = resolved.utc_dt.isoformat(sep=" ") if resolved.utc_dt else "-"
-    offset = format_offset(resolved.offset) if resolved.offset is not None else "-"
-    return (
-        f"{_NORMALIZER_MARKER} normalized timestamps; local={local}; utc={utc}; "
-        f"offset={offset}; confidence={resolved.confidence.value}"
-    )
-
-
-def has_existing_normalizer_comment(tags: dict[str, Any], kind: MediaKind) -> bool:
-    """Return True when a normalizer comment already exists."""
-    # Scans use -G1: EXIF comments are grouped under ExifIFD and the
-    # QuickTime comment written to MP4 normally comes back under ItemList.
-    keys = (
-        ("EXIF:UserComment", "ExifIFD:UserComment", "File:Comment")
-        if kind == MediaKind.IMAGE
-        else ("QuickTime:Comment", "Keys:Comment", "ItemList:Comment", "UserData:Comment")
-    )
-    return any(_NORMALIZER_MARKER in str(tags.get(key, "")) for key in keys)
-
-
 def _present_cleanup_tags(tags: dict[str, Any], candidates: Iterable[str]) -> list[str]:
     """Keep the cleanup tags that exist on the file, plus those a scan does not list."""
     return [tag for tag in candidates if tag in _UNLISTED_CLEANUP_TAGS or tag in tags]
+
+
+def _samsung_cleanup_tags(result: AnalysisResult) -> list[str]:
+    """Return the leftovers of a Samsung phone; other brands keep their HDR and depth data in the same places."""
+    tags = result.metadata.tags
+    return _present_cleanup_tags(tags, _SAMSUNG_CLEANUP_TAGS) if is_from_samsung(tags) else []
+
+
+def _zone_known_from_gps(result: AnalysisResult) -> dict[str, str]:
+    """Return the time zone as tags when it is about to disappear together with the GPS time stamps."""
+    resolved = result.resolved
+    is_from_gps = set(resolved.utc_sources) == set(_GPS_STAMP_TAGS) and not has_any_tag(
+        result.metadata.tags, *OFFSET_KEYS
+    )
+    return _offset_tags(resolved.offset) if resolved.offset is not None and is_from_gps else {}
 
 
 def _full_cleanup_tags(result: AnalysisResult) -> list[str]:
@@ -108,26 +123,32 @@ def metadata_write_tags(result: AnalysisResult, settings: MetadataSettings) -> t
     if mode == ApplyMode.RENAME_ONLY:
         return {}, []
     if mode == ApplyMode.SAMSUNG_CLEANUP:
-        return {}, _present_cleanup_tags(result.metadata.tags, _SAMSUNG_CLEANUP_TAGS)
+        return {}, _samsung_cleanup_tags(result)
     if mode == ApplyMode.GPS_CLEANUP:
-        return {}, [*_present_cleanup_tags(result.metadata.tags, _SAMSUNG_CLEANUP_TAGS), *_GPS_STAMP_TAGS]
+        return _zone_known_from_gps(result), [*_samsung_cleanup_tags(result), *_GPS_STAMP_TAGS]
     delete_tags = _full_cleanup_tags(result) if settings.cleanup_enabled else []
     if result.resolved.local_dt is None or result.resolved.local_date_only:
         return {}, delete_tags
+    tags = result.metadata.tags
     is_image = result.item.kind == MediaKind.IMAGE
-    set_tags = _image_date_tags(result.resolved) if is_image else _video_date_tags(result.resolved)
+    set_tags = _image_date_tags(result.resolved) if is_image else _video_date_tags(result)
     if not is_image and result.resolved.utc_dt is None:
         # FFmpeg repeats the header date here and calls it UTC, although nobody knows its zone.
         delete_tags.append("Keys:CreationTime")
-    if is_image and _IPTC_TIME_TAG in result.metadata.tags:
-        set_tags.update(_iptc_date_tags(result.resolved))
-        if result.resolved.offset is None:
-            delete_tags.append(_IPTC_TIME_TAG)
-    if settings.write_comment and not has_existing_normalizer_comment(result.metadata.tags, result.item.kind):
-        note = build_normalizer_note(result.resolved)
+    if is_image:
+        iptc_set_tags, iptc_delete_tags = _iptc_date_tags(result)
+        set_tags.update(iptc_set_tags)
+        delete_tags.extend(iptc_delete_tags)
+    if result.has_corrected_time:
+        if is_image:
+            set_tags.update(_subsecond_tags(result.resolved.local_dt))
+        other_tags = _present_cleanup_tags(tags, (*_OTHER_CAPTURE_TIME_TAGS, *_SUBSECOND_TAGS))
+        delete_tags.extend(tag for tag in other_tags if tag not in (*set_tags, *delete_tags))
+    if settings.write_comment and (result.has_corrected_time or not has_note(tags, result.item.kind)):
+        note = build_note(result.resolved)
         if is_image:
             # The comment may hold something worth keeping: iPhones mark a "Screenshot" here.
-            comment = _single_line(str(result.metadata.tags.get("ExifIFD:UserComment", "")))
+            comment = without_note(_single_line(str(tags.get("ExifIFD:UserComment", ""))))
             set_tags["EXIF:UserComment"] = f"{comment}; {note}" if comment else note
         else:
             set_tags["QuickTime:Comment"] = note
@@ -145,25 +166,54 @@ def _image_date_tags(resolved: ResolvedTimestamp) -> dict[str, str]:
     local = format_exif_datetime(resolved.local_dt)
     tags = dict.fromkeys(("EXIF:DateTimeOriginal", "EXIF:CreateDate", "IFD0:ModifyDate"), local)
     if resolved.offset is not None:
-        offset_keys = ("EXIF:OffsetTimeOriginal", "EXIF:OffsetTime", "EXIF:OffsetTimeDigitized")
-        tags.update(dict.fromkeys(offset_keys, format_offset(resolved.offset)))
+        tags.update(_offset_tags(resolved.offset))
     return tags
 
 
-def _iptc_date_tags(resolved: ResolvedTimestamp) -> dict[str, str]:
-    """Return the IPTC capture date; the time only with its zone, or ExifTool adds the one of this computer."""
+def _offset_tags(offset: timedelta) -> dict[str, str]:
+    """Return the EXIF tags for the time zone of a picture."""
+    return dict.fromkeys(
+        ("EXIF:OffsetTimeOriginal", "EXIF:OffsetTime", "EXIF:OffsetTimeDigitized"), format_offset(offset)
+    )
+
+
+def _subsecond_tags(local_dt: datetime) -> dict[str, str]:
+    """Return the fraction of a corrected second; the old one would put the pictures of a burst out of order."""
+    fraction = f"{local_dt.microsecond:06d}".rstrip("0")
+    return dict.fromkeys(_SUBSECOND_TAGS, fraction) if fraction else {}
+
+
+def _iptc_date_tags(result: AnalysisResult) -> tuple[dict[str, str], list[str]]:
+    """Return the IPTC capture dates to set and to delete, for a picture that has any.
+
+    A time is only written with its zone, or ExifTool adds the one of this computer.
+    """
+    resolved = result.resolved
     assert resolved.local_dt is not None
-    tags = {_IPTC_DATE_TAG: f"{resolved.local_dt:%Y:%m:%d}"}
-    if resolved.offset is not None:
-        tags[_IPTC_TIME_TAG] = f"{resolved.local_dt:%H:%M:%S}{format_offset(resolved.offset)}"
-    return tags
+    set_tags: dict[str, str] = {}
+    delete_tags: list[str] = []
+    for date_tag, time_tag in _IPTC_DATE_AND_TIME_TAGS:
+        has_time = time_tag in result.metadata.tags
+        if not has_time and not (result.has_corrected_time and date_tag in result.metadata.tags):
+            continue
+        set_tags[date_tag] = f"{resolved.local_dt:%Y:%m:%d}"
+        if resolved.offset is not None:
+            set_tags[time_tag] = f"{resolved.local_dt:%H:%M:%S}{format_offset(resolved.offset)}"
+        elif has_time:
+            delete_tags.append(time_tag)
+    return set_tags, delete_tags
 
 
-def _video_date_tags(resolved: ResolvedTimestamp) -> dict[str, str]:
+def _video_date_tags(result: AnalysisResult) -> dict[str, str]:
     """Return container dates in UTC plus the one field that keeps local time and offset."""
+    resolved = result.resolved
     assert resolved.local_dt is not None
     tags: dict[str, str] = {}
-    if resolved.utc_dt is not None:
+    header_dt = resolved.utc_dt
+    if header_dt is None and result.has_corrected_time:
+        # The old date is wrong. Without a time zone, action cameras store local time here too.
+        header_dt = resolved.local_dt
+    if header_dt is not None:
         header_keys = (
             "QuickTime:CreateDate",
             "QuickTime:ModifyDate",
@@ -172,7 +222,8 @@ def _video_date_tags(resolved: ResolvedTimestamp) -> dict[str, str]:
             "QuickTime:MediaCreateDate",
             "QuickTime:MediaModifyDate",
         )
-        tags.update(dict.fromkeys(header_keys, format_exif_datetime(resolved.utc_dt)))
+        tags.update(dict.fromkeys(header_keys, format_exif_datetime(header_dt)))
+    if resolved.utc_dt is not None:
         tags["Keys:CreationTime"] = format_iso_z(resolved.utc_dt)
     if resolved.offset is not None:
         # Also for Samsung clips: ExifTool reads SamsungAndroidUtcOffset but cannot write it.

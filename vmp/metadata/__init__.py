@@ -16,11 +16,12 @@ from ..core.logging_config import get_logger
 from ..core.models import AnalysisResult, MediaItem, MediaKind, MetadataSettings, PlanStatus, RawMetadata
 from ..core.processes import run_exiftool
 from ..timestamps.evidence import gather_evidence
+from ..timestamps.note import has_note
 from ..timestamps.parsing import format_exif_datetime, format_offset, has_any_tag, parse_filename_datetime
 from ..timestamps.resolution import resolve_timestamp
 from ..timestamps.sanity import evaluate_sanity, filename_matches_resolved_utc
 from .gps import gps_coordinates, has_gps
-from .writing import has_existing_normalizer_comment, metadata_write_tags
+from .writing import metadata_write_tags
 
 __all__ = [
     "analyze_item",
@@ -104,7 +105,8 @@ def analyze_item(item: MediaItem, raw: RawMetadata, settings: MetadataSettings) 
     resolved = resolve_timestamp(item, raw, tolerance, evidence)
     status, sanity_warnings = evaluate_sanity(resolved, raw, item.kind, tolerance, evidence)
     warnings = [*resolved.warnings, *sanity_warnings]
-    if has_existing_normalizer_comment(raw.tags, item.kind):
+    was_processed = has_note(raw.tags, item.kind)
+    if was_processed:
         status = PlanStatus.DONE
     notices: list[str] = []
     if resolved.offset is not None and filename_matches_resolved_utc(resolved, raw, tolerance):
@@ -121,6 +123,7 @@ def analyze_item(item: MediaItem, raw: RawMetadata, settings: MetadataSettings) 
         warnings=warnings,
         notices=notices,
         has_depth=_detect_depth(raw.tags),
+        was_processed=was_processed,
     )
     _read_picture_format(result)
     return result
@@ -172,6 +175,7 @@ def carry_over_probe_fields(refreshed: AnalysisResult, previous: AnalysisResult)
     refreshed.codec = refreshed.codec if refreshed.codec is not None else previous.codec
     refreshed.fps = refreshed.fps if refreshed.fps is not None else previous.fps
     refreshed.has_depth = refreshed.has_depth or previous.has_depth
+    refreshed.place = refreshed.place if refreshed.place is not None else previous.place
     return refreshed
 
 
@@ -207,7 +211,7 @@ def missing_exif_suggestion(result: AnalysisResult) -> str:
     """Return a human-readable suggestion for a file without EXIF dates."""
     filename_dt = parse_filename_datetime(result.item.path)
     if filename_dt is None:
-        return "No filename datetime detected; keep unchanged or repair manually."
+        return tr("Kein Datum im Dateinamen. Rechtsklick auf die Datei > Aufnahmezeit setzt eines.")
     value = format_exif_datetime(filename_dt)
     if result.item.kind == MediaKind.IMAGE:
         return f"Could write EXIF:DateTimeOriginal/EXIF:CreateDate/IFD0:ModifyDate={value}."

@@ -22,7 +22,7 @@ from ..core.models import (
     ResolvedTimestamp,
 )
 from ..metadata import analyze_item, read_metadata_batch
-from ..planner import build_plans, finish_optional_renames
+from ..planner import ReservedNames, build_plans, finish_optional_renames
 from ..tools.video import probe_video, transcodable_streams
 from .shared import (
     CancelCallback,
@@ -58,7 +58,7 @@ def scan_files(
 
     plans: list[MediaPlan] = []
     # Targets are reserved once for all files, so previews and the final plan agree.
-    reserved: set[Path] = set()
+    reserved = ReservedNames()
     for batch, records in _read_batches(batches, settings, cancel_callback):
         for item in batch:
             raise_if_cancelled(cancel_callback)

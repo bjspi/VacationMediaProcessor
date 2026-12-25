@@ -1,4 +1,4 @@
-"""Small rounded previews for the rows of the media table."""
+"""Small rounded previews for the rows of tables and lists."""
 
 from __future__ import annotations
 
@@ -7,10 +7,10 @@ from pathlib import Path
 from PyQt6.QtCore import QObject, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QImage, QPainter, QPainterPath, QPixmap
 
-from ....core.models import AppSettings, MediaItem, MediaKind
-from ...common.colors import Color
-from ...common.icons import Icon, icon_pixmap
-from ...common.thumbnails import ThumbnailService, ThumbRelay
+from ...core.models import AppSettings, MediaItem, MediaKind
+from .colors import Color
+from .icons import Icon, icon_pixmap
+from .thumbnails import ThumbnailService, ThumbRelay
 
 _CORNER_RADIUS = 7
 # More pixels than the row has, so that previews stay sharp on high-resolution screens.

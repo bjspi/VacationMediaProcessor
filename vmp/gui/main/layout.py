@@ -24,10 +24,10 @@ from PyQt6.QtWidgets import (
 
 from ...core.i18n import tr
 from ..common.icons import Icon, themed_icon
+from ..common.preview_pane import PreviewController, PreviewLabel
 from ..common.widgets import ElidedLabel
 from .header import build_header
 from .overview import Overview
-from .preview_pane import PreviewController, PreviewLabel
 from .start_page import StartPage
 from .table import MediaTable
 from .workflow import WorkflowPanel
@@ -166,6 +166,8 @@ def _table_panel(window: MainWindow) -> QWidget:
     """Build the media table and connect what the user does with it."""
     window.table = MediaTable(window.settings_model)
     window.table.removalRequested.connect(window.remove_selected_rows_from_table)
+    # The dialog must not open before Windows has finished the drag.
+    window.table.droppedOnFile.connect(window.align_times_with, Qt.ConnectionType.QueuedConnection)
     window.table.rowsSelected.connect(window.update_selection)
     window.table.doubleClicked.connect(window._on_table_double_clicked)
     window.table.customContextMenuRequested.connect(window._show_table_context_menu)

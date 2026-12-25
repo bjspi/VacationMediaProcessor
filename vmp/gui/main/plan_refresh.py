@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from PyQt6.QtWidgets import QApplication
+
 from ...core.models import AnalysisResult, PlanStatus
 from ...metadata import analyze_item, carry_over_probe_fields
 from ...planner import build_plans
@@ -23,6 +25,13 @@ class PlanRefreshMixin:
         """Debounce workflow changes before rebuilding all plans."""
         self._workflow_refresh_timer.start()
 
+    def _refresh_when_idle(self) -> None:
+        """Apply the latest settings, but neither behind an open question nor during a run."""
+        if QApplication.activeModalWidget() is not None or self._has_running_work():
+            self._workflow_refresh_timer.start()
+            return
+        self._apply_workflow_refresh()
+
     def _apply_workflow_refresh(self) -> None:
         """Apply the latest workflow settings to the current plan list."""
         if self._has_running_work():
@@ -32,6 +41,7 @@ class PlanRefreshMixin:
             self._reanalyze_results_for_current_settings()
             self._analysis_refresh_pending = False
         self._refresh_plans_from_results()
+        self._look_up_missing_places()
 
     def _sync_settings_from_ui(self) -> None:
         """Copy the workflow panel into the settings model."""
@@ -52,8 +62,8 @@ class PlanRefreshMixin:
         self.results = [self._reanalyzed(result) for result in self.results]
 
     def _reanalyzed(self, previous: AnalysisResult) -> AnalysisResult:
-        """Return the analysis for the current settings; finished or unread files stay as they are."""
-        if previous.status == PlanStatus.DONE or not previous.metadata.tags:
+        """Return the analysis for the current settings; finished, unread or corrected files stay as they are."""
+        if previous.status == PlanStatus.DONE or not previous.metadata.tags or previous.has_corrected_time:
             return previous
         refreshed = analyze_item(previous.item, previous.metadata, self.settings_model.metadata)
         # FFprobe may have enriched these fields after the ExifTool analysis;

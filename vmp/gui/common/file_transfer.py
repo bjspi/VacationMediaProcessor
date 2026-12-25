@@ -2,27 +2,12 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from ...core.file_ops import copy_no_replace, move_no_replace
 from ...core.logging_config import get_logger
 
 LOGGER = get_logger(__name__)
-
-_ILLEGAL_NAME_CHARS = re.compile(r'[\\/:*?"<>|]')
-
-
-def sanitize_folder_name(name: str) -> str:
-    """Make a user- or geocoder-supplied folder name safe as a single path segment.
-
-    Real place names such as "Biel/Bienne" contain path separators, which would
-    silently create nested directories (or fail on ``:``/``?``). Illegal
-    characters collapse to a hyphen; surrounding whitespace/dots are trimmed.
-    """
-    cleaned = _ILLEGAL_NAME_CHARS.sub("-", name)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
-    return cleaned
 
 
 def unique_target(dest_dir: Path, name: str) -> Path:

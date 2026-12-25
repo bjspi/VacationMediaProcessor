@@ -8,7 +8,8 @@ from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QWidget
 
 from ...core.i18n import tr
-from ..common.file_transfer import parent_directory, sanitize_folder_name
+from ...naming import sanitize_name
+from ..common.file_transfer import parent_directory
 
 _SMALL_BUTTON_WIDTH = 34
 
@@ -60,7 +61,7 @@ class DestinationBar(QWidget):
     def target_folder(self) -> Path | None:
         """Return the complete destination, or None while folder or name is missing."""
         folder = self._folder_edit.text().strip()
-        name = sanitize_folder_name(self._name_edit.text().strip())
+        name = sanitize_name(self._name_edit.text().strip())
         return Path(folder) / name if folder and name else None
 
     def suggest_name(self, name: str) -> None:

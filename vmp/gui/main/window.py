@@ -37,11 +37,13 @@ from .diff_actions import DiffActionsMixin
 from .layout import build_ui
 from .log_dock import LogDock
 from .overlay_flow import OverlayFlowMixin
+from .place_flow import PlaceFlowMixin
 from .plan_refresh import PlanRefreshMixin
 from .scan_flow import FolderRequest, ScanFlowMixin
 from .settings_flow import SettingsFlowMixin
 from .status_stats import StatusStatsMixin
 from .table_actions import TableActionsMixin
+from .time_flow import TimeFlowMixin
 from .update_reminder import UpdateReminderMixin
 from .worker_lifecycle import WorkerLifecycleMixin
 
@@ -75,6 +77,8 @@ class MainWindow(
     DiffActionsMixin,
     OverlayFlowMixin,
     TableActionsMixin,
+    TimeFlowMixin,
+    PlaceFlowMixin,
     StatusStatsMixin,
     WorkerLifecycleMixin,
     PlanRefreshMixin,
@@ -99,10 +103,12 @@ class MainWindow(
         self.results: list[AnalysisResult] = []
         self.plans: list[MediaPlan] = []
         self._analysis_refresh_pending = False
+        self._are_places_unavailable = False
+        self._is_replaced = False  # another window took over all files, so closing this one loses nothing
         self._workflow_refresh_timer = QTimer(self)
         self._workflow_refresh_timer.setSingleShot(True)
         self._workflow_refresh_timer.setInterval(_WORKFLOW_REFRESH_DELAY_MS)
-        self._workflow_refresh_timer.timeout.connect(self._apply_workflow_refresh)
+        self._workflow_refresh_timer.timeout.connect(self._refresh_when_idle)
         # Adds up all files, which would be too much work for each one that is finished.
         self._stats_timer = QTimer(self)
         self._stats_timer.setSingleShot(True)
@@ -136,21 +142,15 @@ class MainWindow(
         return self.roots[0] if self.roots else None
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        """Persist window geometry before closing."""
-        if self._has_running_work():
-            answer = QMessageBox.question(
-                self,
-                tr("Laufender Prozess"),
-                tr(
-                    "Es läuft gerade noch eine Verarbeitung.\n\n"
-                    "Soll der laufende Prozess wirklich abgebrochen und das Programm geschlossen werden?"
-                ),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                event.ignore()
-                return
+        """Persist window geometry before closing, unless the user still needs the window."""
+        is_working = self._has_running_work()
+        if is_working and not self._may_abort_work():
+            event.ignore()
+            return
+        if not self._is_replaced and not self._may_discard_corrections():
+            event.ignore()
+            return
+        if is_working:
             self._abort_running_work()
         self._save_settings()
         super().closeEvent(event)

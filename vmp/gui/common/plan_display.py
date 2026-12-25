@@ -42,6 +42,8 @@ def action_label(action: PlannedAction, result: AnalysisResult, settings: AppSet
             return "Full HD"
         case ActionKind.WRITE_EXIF_FROM_FILENAME:
             return tr("Datum aus Name")
+        case ActionKind.WRITE_CORRECTED_TIME:
+            return tr("Neue Zeit")
         case ActionKind.METADATA_NORMALIZE:
             return tr("Metadaten")
         case ActionKind.RENAME:

@@ -131,8 +131,8 @@ QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSp
 }
 #stepperButton:hover { background: $accent_soft; color: $accent_dark; }
 #stepperButton:disabled { color: $text_disabled; }
-QComboBox::drop-down, QDateEdit::drop-down { border: 0; width: 24px; }
-QComboBox::down-arrow, QDateEdit::down-arrow { image: url("$chevron_icon"); width: 14px; height: 14px; }
+QComboBox::drop-down, QDateTimeEdit::drop-down { border: 0; width: 24px; }
+QComboBox::down-arrow, QDateTimeEdit::down-arrow { image: url("$chevron_icon"); width: 14px; height: 14px; }
 QComboBox QAbstractItemView {
     background: $surface; border: 1px solid $border; outline: 0;
     selection-background-color: $selection; selection-color: $text_strong;
@@ -165,6 +165,7 @@ QAbstractItemView {
 }
 QTableWidget::item { padding: 0 10px; }
 QTreeWidget::item { border: 0; padding: 4px 0; }
+#timeList::item { padding: 4px 10px; }
 QTreeWidget::item:selected, QTreeWidget::branch:selected { background: $selection; color: $text_strong; }
 #tablePanel QTableView { border: 0; border-radius: 14px; }
 QHeaderView { background: transparent; border: 0; }

@@ -46,6 +46,10 @@ class OptionBlock(QWidget):
         combo.setFixedWidth(_COMBO_WIDTH)
         self._layout.addWidget(option_row(text, combo, info))
 
+    def add_widget(self, widget: QWidget) -> None:
+        """Add something that needs the full width."""
+        self._layout.addWidget(widget)
+
     def add_heading(self, text: str) -> None:
         """Add a small title above the options that follow."""
         heading = QLabel(text)

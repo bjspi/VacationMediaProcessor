@@ -9,7 +9,7 @@ from ...core.i18n import tr
 from ...core.logging_config import get_logger
 from ...core.models import PipelineProgress
 from ...core.processes import active_process_count, kill_active_processes
-from ..workers import ScanWorker
+from ..workers import PlaceWorker, ScanWorker
 
 LOGGER = get_logger(__name__)
 
@@ -19,8 +19,9 @@ class WorkerLifecycleMixin:
 
     def _start_worker(self, worker, finished_slot) -> None:
         """Move a worker onto a fresh QThread with the standard signal wiring."""
-        if not isinstance(worker, ScanWorker):
+        if not isinstance(worker, ScanWorker | PlaceWorker):
             self.table.previews.pause()
+            self._preview_controller.wait_until_idle()
         thread = QThread(self)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
@@ -40,12 +41,13 @@ class WorkerLifecycleMixin:
         thread.start()
 
     def _clear_worker_refs(self) -> None:
-        """Release finished worker references and continue queued folder drops."""
+        """Release finished worker references and continue with what had to wait."""
         LOGGER.info("Worker thread finished, clearing refs")
         self.worker_thread = None
         self.worker = None
         self.table.previews.resume()
         self._load_waiting_folders()
+        self._look_up_missing_places()
 
     def _has_running_work(self) -> bool:
         """Return whether a worker thread or child process is still active."""
@@ -72,6 +74,20 @@ class WorkerLifecycleMixin:
             )
             return True
         return False
+
+    def _may_abort_work(self) -> bool:
+        """Ask before closing the window interrupts a run."""
+        answer = QMessageBox.question(
+            self,
+            tr("Laufender Prozess"),
+            tr(
+                "Es läuft gerade noch eine Verarbeitung.\n\n"
+                "Soll der laufende Prozess wirklich abgebrochen und das Programm geschlossen werden?"
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     def _abort_running_work(self) -> None:
         """Cancel cooperatively, kill child tools, and wait for safe unwind."""

@@ -11,7 +11,7 @@ from pathlib import Path
 from threading import Lock
 
 from ..core.file_ops import copy_no_replace, move_no_replace, require_unchanged_source
-from ..core.file_times import restore_file_times
+from ..core.file_times import restore_file_times, set_file_times
 from ..core.logging_config import get_logger
 from ..core.models import (
     HEIF_EXTENSIONS,
@@ -128,7 +128,7 @@ def _process(outcome: ApplyOutcome, run: ApplyRun, progress: TranscodeProgress |
         require_unchanged_source(source, original)
         move_no_replace(source, final_path)
     else:
-        _rewrite(outcome, final_path, original, run, progress)
+        final_path = _rewrite_or_keep_encoding(outcome, final_path, original, run, progress)
     outcome.final_path = final_path
     outcome.changed = True
     outcome.current_size = final_path.stat().st_size
@@ -148,12 +148,41 @@ def _check_destination(source: Path, final_path: Path, mode: ApplyMode) -> None:
         raise PipelineError(f"Final path already exists, refusing to overwrite: {final_path}")
 
 
+def _rewrite_or_keep_encoding(
+    outcome: ApplyOutcome,
+    final_path: Path,
+    original: os.stat_result,
+    run: ApplyRun,
+    progress: TranscodeProgress | None,
+) -> Path:
+    """Process one file; returns where the result is.
+
+    A video that would only get larger stays as it is. A time the user corrected still
+    has to get into it, so such a file is written once more without encoding it.
+    """
+    try:
+        _rewrite(outcome, final_path, original, run, progress)
+    except VideoNotSmallerError as exc:
+        if not outcome.plan.analysis.has_corrected_time:
+            raise
+        LOGGER.info("Apply item keeps its encoding: %s (%s)", outcome.source, exc)
+        outcome.warnings.append(f"{outcome.source}: {exc}")
+    else:
+        return final_path
+    final_path = final_path.with_suffix(outcome.plan.analysis.item.suffix)
+    _check_destination(outcome.source, final_path, run.mode)
+    _rewrite(outcome, final_path, original, run, progress, may_encode=False)
+    return final_path
+
+
 def _rewrite(
     outcome: ApplyOutcome,
     final_path: Path,
     original: os.stat_result,
     run: ApplyRun,
     progress: TranscodeProgress | None,
+    *,
+    may_encode: bool = True,
 ) -> None:
     """Build the result as a working copy and publish it once it is validated."""
     plan = outcome.plan
@@ -165,7 +194,11 @@ def _rewrite(
         raise PipelineError(f"Working file already exists: {working_copy}")
     published = False
     try:
-        encoded = run.mode == ApplyMode.FULL_NORMALIZE and encode_media(plan, working_copy, run.settings, progress)
+        encoded = (
+            may_encode
+            and run.mode == ApplyMode.FULL_NORMALIZE
+            and encode_media(plan, working_copy, run.settings, progress)
+        )
         run.raise_if_cancelled()
         _back_up(outcome, run)
         run.raise_if_cancelled()
@@ -175,8 +208,7 @@ def _rewrite(
         run.raise_if_cancelled()
         _preserve_depth(plan, working_copy, run.settings)
         validate_media_output(outcome.source, working_copy, run.settings, plan.analysis.item.kind)
-        if run.mode in _CLEANUP_MODES:
-            restore_file_times(working_copy, original)
+        _set_file_dates(plan, working_copy, original, run.settings)
         run.raise_if_cancelled()
         _publish(outcome, working_copy, final_path, original)
         published = True
@@ -193,6 +225,18 @@ def _preserve_depth(plan: MediaPlan, output: Path, settings: AppSettings) -> Non
         return
     if not embed_gdepth(source, output, settings):
         raise PipelineError(f"Could not preserve the depth map; original kept: {source}")
+
+
+def _set_file_dates(plan: MediaPlan, output: Path, original: os.stat_result, settings: AppSettings) -> None:
+    """Date the result with its capture time, or like the original when that is unknown or not wanted."""
+    resolved = plan.analysis.resolved
+    has_capture_time = resolved.local_dt is not None and not resolved.local_date_only
+    is_wanted = settings.metadata.apply_mode == ApplyMode.FULL_NORMALIZE and settings.metadata.set_filesystem_dates
+    if has_capture_time and is_wanted:
+        # Naive on purpose: the file manager should show the capture wall-clock time.
+        set_file_times(output, resolved.local_dt.timestamp())
+    else:
+        restore_file_times(output, original)
 
 
 def _back_up(outcome: ApplyOutcome, run: ApplyRun) -> None:

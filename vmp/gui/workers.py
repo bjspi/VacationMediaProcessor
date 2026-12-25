@@ -8,8 +8,12 @@ from pathlib import Path
 from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
 
 from ..core.discovery import discover_media
+from ..core.i18n import tr
 from ..core.logging_config import get_logger
-from ..core.models import AppSettings, MediaItem, MediaPlan, PipelineReport
+from ..core.models import AppSettings, MediaItem, MediaPlan, Phase, PipelineProgress, PipelineReport
+from ..core.power import keep_awake
+from ..gps.places import name_places
+from ..gps.positions import Position
 from ..gps.records import GpsAssignment, GpsRepairReport
 from ..pipeline import apply_plans, maintain_jpegs, scan_files
 from ..pipeline.gps_repair import apply_gps_assignments
@@ -38,7 +42,8 @@ class Worker(QObject):
         name = type(self).__name__
         LOGGER.info("%s started", name)
         try:
-            result = self._work()
+            with keep_awake():
+                result = self._work()
         except PipelineCancelled as exc:
             LOGGER.info("%s was cancelled", name)
             self.failed.emit(str(exc))
@@ -139,3 +144,25 @@ class GpsRepairWorker(Worker):
             progress_callback=self.progress.emit,
             cancel_callback=self._is_cancelled,
         )
+
+
+class PlaceWorker(Worker):
+    """Finds the names of the places where files were taken."""
+
+    unavailable = pyqtSignal()
+
+    def __init__(self, positions: dict[Path, Position], settings: AppSettings) -> None:
+        super().__init__(settings)
+        self._positions = positions
+
+    def _work(self) -> dict[Path, str]:
+        """Return the name for each file, as far as the service knows it."""
+        places = name_places(self._positions.values(), self._report, self._is_cancelled)
+        if len(places) < len(set(self._positions.values())):
+            self.unavailable.emit()
+        return {path: places[position] for path, position in self._positions.items() if position in places}
+
+    def _report(self, current: int, total: int) -> None:
+        """Show which request is running."""
+        message = tr("Ortsnamen werden abgefragt ({current}/{total}) …").format(current=current, total=total)
+        self.progress.emit(PipelineProgress(Phase.PLACE_LOOKUP, current, total, message))

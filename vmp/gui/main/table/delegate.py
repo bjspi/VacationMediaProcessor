@@ -10,10 +10,10 @@ from ....core.models import AppSettings, MediaKind, MediaPlan
 from ....metadata import has_gps
 from ...common.colors import Color
 from ...common.icons import Icon, icon_pixmap
+from ...common.row_previews import RowPreviews
 from .cells import CONFIDENCE_DOTS, CellText, Pill, action_pills, status_pill
 from .columns import Column
 from .model import MediaTableModel
-from .previews import RowPreviews
 
 CELL_MARGIN = 10
 _ROW_MARGIN = 8

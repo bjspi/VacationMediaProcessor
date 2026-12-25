@@ -107,7 +107,7 @@ def _read_number(value: object, default: float, minimum: float, maximum: float) 
     return type(default)(min(max(value, minimum), maximum))
 
 
-def _write_atomic(path: Path, payload: str) -> None:
+def write_atomic(path: Path, payload: str) -> None:
     """Write text via a temp file + rename so a crash cannot truncate the target."""
     temp_path = path.with_suffix(".json.tmp")
     temp_path.write_text(payload, encoding="utf-8")
@@ -120,8 +120,8 @@ def save_settings(settings: AppSettings) -> None:
     try:
         directory = settings_dir()
         directory.mkdir(parents=True, exist_ok=True)
-        _write_atomic(settings_path(), payload)
+        write_atomic(settings_path(), payload)
     except OSError:
         path = fallback_settings_path()
         path.parent.mkdir(parents=True, exist_ok=True)
-        _write_atomic(path, payload)
+        write_atomic(path, payload)

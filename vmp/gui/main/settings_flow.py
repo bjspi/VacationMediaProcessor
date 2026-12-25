@@ -89,6 +89,7 @@ class SettingsFlowMixin:
         replacement.restoreGeometry(self.saveGeometry())
         self.replaced.emit(replacement)
         replacement.show()
+        self._is_replaced = True
         self.close()
         self.deleteLater()
 
@@ -99,6 +100,7 @@ class SettingsFlowMixin:
         self.plans = previous.plans
         self._original_sizes = previous._original_sizes
         self._backup_paths = previous._backup_paths
+        self._are_places_unavailable = previous._are_places_unavailable
         if self.roots:
             self._show_folders()
         self._set_readback_diff_paths(previous._readback_diff_paths)

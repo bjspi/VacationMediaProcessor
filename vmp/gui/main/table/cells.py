@@ -6,10 +6,9 @@ from typing import NamedTuple
 
 from ....core.i18n import tr
 from ....core.models import FILENAME_SOURCE, ActionKind, AppSettings, Confidence, MediaPlan, PlanStatus
-from ....gps.records import MODEL_TAGS
 from ....metadata import gps_coordinates, has_exif_datetime_values, has_gps
+from ....metadata.camera import camera_model
 from ....reports import plan_action_summary
-from ....timestamps.parsing import get_first_str
 from ...common.colors import Color
 from ...common.form_rows import rich_tooltip
 from ...common.icons import Icon
@@ -138,7 +137,7 @@ def cell_tooltip(plan: MediaPlan, column: Column) -> str | None:
 def _origin(plan: MediaPlan) -> str:
     """Return the camera of a file, or the format of a video that does not name one."""
     result = plan.analysis
-    return codec_text(result) or get_first_str(result.metadata.tags, *MODEL_TAGS) or ""
+    return codec_text(result) or camera_model(result.metadata.tags)
 
 
 def _size_change(size: int, original_size: int | None) -> str:

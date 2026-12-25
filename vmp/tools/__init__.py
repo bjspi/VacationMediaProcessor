@@ -10,11 +10,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..core.file_times import set_file_times
 from ..core.logging_config import get_logger
-from ..core.models import AnalysisResult, ApplyMode, AppSettings, MediaKind
+from ..core.models import AnalysisResult, AppSettings, MediaKind
 from ..core.processes import run_exiftool
 from ..metadata import metadata_write_tags
+from ..metadata.camera import camera_make, camera_model
 from ..metadata.writing import LOST_BY_CONVERSION_TAGS
 from .image import convert_image, embed_gdepth, maintain_jpeg
 from .video import transcode_video
@@ -43,7 +43,9 @@ def write_metadata(
     edits = [*(f"-{tag}={value}" for tag, value in set_tags.items()), *(f"-{tag}=" for tag in delete_tags)]
     commands = [edits] if edits else []
     if copy_from is not None:
-        commands = [[*_tag_copy_args(result, copy_from), *edits]]
+        # A copied date of a single video track would win over the one for all tracks.
+        replaced = [f"--{tag}" for tag in set_tags]
+        commands = [[*_tag_copy_args(result, copy_from), *replaced, *edits]]
         if result.item.kind == MediaKind.IMAGE:
             commands.insert(0, _exif_block_copy_args(copy_from))
     if commands:
@@ -56,19 +58,6 @@ def write_metadata(
         )
         first, *others = (["-m", "-overwrite_original", *command, str(path)] for command in commands)
         run_exiftool([settings.tools.exiftool, *first], *others)
-    local_dt = result.resolved.local_dt
-    if local_dt is not None and _should_set_filesystem_dates(result, settings):
-        # Naive on purpose: the file manager should show the capture wall-clock time.
-        set_file_times(path, local_dt.timestamp())
-
-
-def _should_set_filesystem_dates(result: AnalysisResult, settings: AppSettings) -> bool:
-    """Return whether filesystem timestamps should be applied from local capture time."""
-    return (
-        settings.metadata.apply_mode == ApplyMode.FULL_NORMALIZE
-        and settings.metadata.set_filesystem_dates
-        and not result.resolved.local_date_only
-    )
 
 
 def _exif_block_copy_args(source: Path) -> list[str]:
@@ -92,10 +81,21 @@ def _tag_copy_args(result: AnalysisResult, source: Path) -> list[str]:
     """
     args = ["-n", "-TagsFromFile", str(source), "-all:all", "-unsafe"]
     if result.item.kind != MediaKind.IMAGE:
-        return args
+        return [*args, *_video_camera_args(result)]
     args.extend(["--EXIF:all", "--MakerNotes:all"])
     args.extend(["-ICC_Profile", "-IFD0:Orientation=", "-XMP-tiff:Orientation="])
     args.extend(f"-{tag}=" for tag in LOST_BY_CONVERSION_TAGS)
     if str(result.metadata.tags.get("IFD0:Orientation")).startswith(_TURNED_ORIENTATIONS):
         args.append("-IFD1:All=")
     return args
+
+
+def _video_camera_args(result: AnalysisResult) -> list[str]:
+    """Return ExifTool arguments that keep the camera of an encoded video.
+
+    Samsung and GoPro name it in blocks that ExifTool can only read, so they are gone
+    after encoding. Where iPhones keep the camera, there is room for every other one.
+    """
+    tags = result.metadata.tags
+    camera = {"Keys:Make": camera_make(tags), "Keys:Model": camera_model(tags)}
+    return [f"-{tag}={value}" for tag, value in camera.items() if value and tag not in tags]

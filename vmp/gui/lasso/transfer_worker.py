@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
+from ...core.power import keep_awake
 from ..common.file_transfer import transfer_file
 
 
@@ -25,11 +26,16 @@ class TransferWorker(QObject):
 
     def run(self) -> None:
         """Transfer every file and keep going after a failure."""
-        for done, source in enumerate(self._sources, start=1):
-            error = transfer_file(source, self.target, self.copy)
-            if error is None:
-                self.transferred.append(source)
-            else:
-                self.errors.append((source, error))
-            self.progressed.emit(done, len(self._sources))
+        with keep_awake():
+            for done, source in enumerate(self._sources, start=1):
+                self._transfer(source)
+                self.progressed.emit(done, len(self._sources))
         self.finished.emit()
+
+    def _transfer(self, source: Path) -> None:
+        """Transfer one file and remember the outcome."""
+        error = transfer_file(source, self.target, self.copy)
+        if error is None:
+            self.transferred.append(source)
+        else:
+            self.errors.append((source, error))
