@@ -140,7 +140,7 @@ class MediaToolRoundtripTests(unittest.TestCase):
             phone_tags = [
                 "-Keys:AndroidCaptureFPS=25",
                 "-Keys:AndroidVersion=14",
-                "-UserData:GPSCoordinates=47.36, 10.85",
+                "-UserData:GPSCoordinates=43.77, 11.26",
             ]
             run_process(["exiftool", "-overwrite_original", *phone_tags, str(clip)])
             settings = AppSettings()

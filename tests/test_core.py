@@ -1287,7 +1287,7 @@ class MainWindowPostApplyTests(WindowTestCase):
         )
         cards[FileGroup.WITHOUT_GPS].click()
         for result in window.results:
-            result.metadata.tags["Composite:GPSPosition"] = "47.02, 8.3"
+            result.metadata.tags["Composite:GPSPosition"] = "43.77, 11.26"
         window.populate_table()
         self.assertFalse(cards[FileGroup.WITHOUT_GPS].isEnabled())
         self.assertEqual(window.overview.chosen, FileGroup.ALL)
@@ -1298,7 +1298,7 @@ class MainWindowPostApplyTests(WindowTestCase):
         [_picture, video] = window.plans
         video.analysis.status = window.plans[0].analysis.status = PlanStatus.DONE
         video.analysis.item = MediaItem(Path("a.mp4").resolve(), Path.cwd(), MediaKind.VIDEO)
-        video.analysis.metadata.tags.update({"Keys:GPSCoordinates": "47.02 8.3", "UserData:GPSCoordinates": "0 0"})
+        video.analysis.metadata.tags.update({"Keys:GPSCoordinates": "43.77 11.26", "UserData:GPSCoordinates": "0 0"})
         self.assertEqual(window._open_plans(), [video])
         mode = window.workflow.run.apply_mode_combo
         mode.setCurrentIndex(mode.findData(ApplyMode.RENAME_ONLY.value))
@@ -2182,8 +2182,8 @@ class MetadataCleanupTests(unittest.TestCase):
         )
         real_positions = (
             {},
-            {"XMP:GPSLatitude": "47 deg 1' 25.34\" N", "XMP:GPSLongitude": "8 deg 17' 58.93\" E"},
-            {"QuickTime:GPSCoordinates": "47 deg 1' 25.34\" N, 8 deg 17' 58.93\" E, 430 m Above Sea Level"},
+            {"XMP:GPSLatitude": "43 deg 46' 23.16\" N", "XMP:GPSLongitude": "11 deg 15' 21.60\" E"},
+            {"QuickTime:GPSCoordinates": "43 deg 46' 23.16\" N, 11 deg 15' 21.60\" E, 50 m Above Sea Level"},
         )
         for placeholder, real in itertools.product(placeholders, real_positions):
             is_picture = any(tag.endswith("GPSLatitude") for tag in placeholder)
@@ -2199,10 +2199,10 @@ class MetadataCleanupTests(unittest.TestCase):
                 position = gps_coordinates({tag: value for tag, value in stored.items() if tag not in real})
                 self.assertEqual(position is not None, bool(real))
                 if position is not None:
-                    self.assertLess(distance_km(position, Position(47.023706, 8.299703)), 0.001)
+                    self.assertLess(distance_km(position, Position(43.7731, 11.256)), 0.001)
 
     def test_two_real_positions_stay_as_they_are(self) -> None:
-        real = {"Keys:GPSCoordinates": "47.0237 8.2997 430", "UserData:GPSCoordinates": "-33.4489 -70.6693 570"}
+        real = {"Keys:GPSCoordinates": "43.7731 11.256 50", "UserData:GPSCoordinates": "-33.4489 -70.6693 570"}
         set_tags, delete_tags = position_edits(
             MediaKind.VIDEO, real | {"ItemList:GPSCoordinates": "0 0"}, gps_coordinates(real)
         )
@@ -2218,7 +2218,7 @@ class MetadataCleanupTests(unittest.TestCase):
     def test_position_is_only_written_against_a_placeholder(self) -> None:
         path = Path("20261227_112808.mp4").resolve()
         item = MediaItem(path, path.parent, MediaKind.VIDEO)
-        real, empty = {"Keys:GPSCoordinates": "47.0237 8.2997"}, {"UserData:GPSCoordinates": "0 0"}
+        real, empty = {"Keys:GPSCoordinates": "43.7731 11.256"}, {"UserData:GPSCoordinates": "0 0"}
         settings = MetadataSettings(cleanup_enabled=False)
         for tags, is_written in ((real, False), (empty, False), (empty | real, True)):
             result = analyze_item(item, RawMetadata(str(path), tags), settings)
@@ -2233,7 +2233,7 @@ class MetadataCleanupTests(unittest.TestCase):
         other = {
             "UserData:LocationInformation": "(none) Role=shooting Lat=-33.44890 Lon=-70.66930 Alt=570.00 Body=earth"
         }
-        empty, real = {"ItemList:GPSCoordinates": "0 0"}, {"Keys:GPSCoordinates": "47.0237 8.2997"}
+        empty, real = {"ItemList:GPSCoordinates": "0 0"}, {"Keys:GPSCoordinates": "43.7731 11.256"}
         self.assertEqual(position_edits(MediaKind.VIDEO, empty | real | other, None)[1], ["ItemList:GPSCoordinates"])
 
     def test_encoding_does_not_leave_a_copy_of_the_placeholder(self) -> None:

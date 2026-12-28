@@ -21,7 +21,7 @@ from vmp.planner import build_plans
 
 ROOT = Path("C:/trip")
 TAKEN = {"EXIF:DateTimeOriginal": "2026:12:24 18:00:00"}
-PLACE = {"Composite:GPSLatitude": 47.05, "Composite:GPSLongitude": 8.3}
+PLACE = {"Composite:GPSLatitude": 43.77, "Composite:GPSLongitude": 11.26}
 
 
 def analysis(name: str, tags: dict[str, object]) -> AnalysisResult:

@@ -122,12 +122,12 @@ class GpsSuggestionTests(unittest.TestCase):
 
     def test_a_later_picture_does_not_cast_doubt_on_a_very_close_one(self) -> None:
         """More evidence must never lead to a worse rating."""
-        close = record("a.jpg", 0, position=(46.99688, 8.38566))
+        close = record("a.jpg", 0, position=(43.7696, 11.2558))
         target = record("target.jpg", 1)
         alone = build_gps_suggestions([close, target], GpsRepairSettings())[0]
         for minutes in (10, 35, 200, 600):
             with self.subTest(minutes=minutes):
-                later = record("b.jpg", minutes, position=(46.99960, 8.39741))
+                later = record("b.jpg", minutes, position=(43.7723, 11.2669))
                 suggestion = build_gps_suggestions([close, target, later], GpsRepairSettings())[0]
                 self.assertEqual((alone.status, suggestion.status), (GpsSuggestionStatus.SAFE,) * 2)
                 self.assertLess(distance_km(suggestion.position, close.position), 0.1)
@@ -222,7 +222,7 @@ class GpsMetadataTests(unittest.TestCase):
             "UserData:GPSCoordinates": empty,
         }
         self.assertIsNone(gps_coordinates(tags))
-        self.assertEqual(gps_coordinates(tags | {"Keys:GPSCoordinates": "47.0237 8.2997"}), (47.0237, 8.2997))
+        self.assertEqual(gps_coordinates(tags | {"Keys:GPSCoordinates": "43.7731 11.256"}), (43.7731, 11.256))
 
     def test_writer_uses_exif_for_png_and_iso6709_for_mp4(self) -> None:
         png = gps_write_arguments(MediaKind.IMAGE, {}, Position(-33.5, -70.6))
