@@ -7,13 +7,16 @@ QWidget:disabled { color: $text_disabled; }
 QMenuBar { background: $surface; border-bottom: 1px solid $border_soft; padding: 2px 6px; }
 QMenuBar::item { background: transparent; color: $text; padding: 5px 10px; border-radius: 6px; }
 QMenuBar::item:selected { background: $control; color: $text_strong; }
-QMenu { background: $surface; color: $text; border: 1px solid $border; padding: 5px; }
-QMenu::item { padding: 7px 24px 7px 30px; background: transparent; border-radius: 6px; }
+QMenu { background: $surface; color: $text; border: 2px solid $border_strong; padding: 5px; }
+QMenu::item { padding: 7px 26px 7px 14px; background: transparent; border-radius: 6px; }
+/* Room for the check marks; Qt itself only makes room for icons. */
+OptionsMenu::item { padding-left: 30px; }
+QMenu::right-arrow { image: url("$submenu_icon"); width: 14px; height: 14px; right: 7px; }
 QMenu::icon { left: 9px; }
 QMenu::indicator { left: 9px; }
-QMenu::item:selected { background: $accent_soft; color: $text_strong; }
+QMenu::item:selected { background: $selection; color: $text_strong; }
 QMenu::item:disabled { color: $text_disabled; }
-QMenu::separator { height: 1px; background: $border_soft; margin: 5px 8px; }
+QMenu::separator { height: 1px; background: $border; margin: 5px 8px; }
 QStatusBar { background: $window; }
 QStatusBar::item { border: 0; }
 /* AppStyle adds the space around the text, as Qt drops a padding when it reuses a tooltip. */

@@ -11,6 +11,7 @@ from ...core.i18n import tr
 from ...core.logging_config import get_logger
 from ...core.models import AnalysisResult
 from ...timestamps.correction import take_back_correction
+from ..common.icons import Icon, themed_icon
 from ..times import ChangeKind, TimeCorrectionDialog
 
 LOGGER = get_logger(__name__)
@@ -21,7 +22,7 @@ class TimeFlowMixin:
 
     def _add_time_menu(self, menu: QMenu, row: int) -> None:
         """Offer all ways to correct the times of the selected files; ``row`` is the one that was clicked."""
-        submenu = menu.addMenu(tr("Aufnahmezeit"))
+        submenu = menu.addMenu(themed_icon(Icon.CLOCK), tr("Aufnahmezeit"))
         for text, kind in (
             (tr("Datum und Uhrzeit setzen ..."), ChangeKind.SET),
             (tr("Verschieben um ..."), ChangeKind.SHIFT),

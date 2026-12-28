@@ -18,6 +18,7 @@ from ...core.processes import (
     run_exiftool,
 )
 from ..common.backup_discovery import discover_backup_path_for_plan
+from ..common.icons import Icon, themed_icon
 
 LOGGER = get_logger(__name__)
 
@@ -105,11 +106,13 @@ class DiffActionsMixin:
         if media_template:
             is_image = plan.analysis.item.kind == MediaKind.IMAGE
             label = tr("Difftool 1 (Bilder): {tool}") if is_image else tr("Difftool 2 (Videos): {tool}")
-            action = menu.addAction(label.format(tool=_tool_name(media_template)))
+            icon = themed_icon(Icon.PAIRS if is_image else Icon.VIDEO_PROGRAM)
+            action = menu.addAction(icon, label.format(tool=_tool_name(media_template)))
             action.triggered.connect(lambda: self._open_media_diff(plan))
         text_template = self.settings_model.diff_tools.text.strip()
         if text_template:
-            action = menu.addAction(tr("Exiftool -> Textdiff: {tool}").format(tool=_tool_name(text_template)))
+            label = tr("Exiftool -> Textdiff: {tool}").format(tool=_tool_name(text_template))
+            action = menu.addAction(themed_icon(Icon.TEXT_DIFF), label)
             action.triggered.connect(lambda: self._open_exif_diff(plan))
 
     def _open_media_diff(self, plan: MediaPlan) -> bool:

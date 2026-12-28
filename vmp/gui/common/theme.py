@@ -116,6 +116,7 @@ def stylesheet() -> str:
         color_values(),
         check_icon=asset_path("check.svg").as_posix(),
         chevron_icon=asset_path("chevron.svg").as_posix(),
+        submenu_icon=asset_path("chevron_right.svg").as_posix(),
     )
 
 

@@ -14,6 +14,7 @@ from ...core.i18n import tr
 from ...core.logging_config import get_logger
 from ...core.models import MediaKind, MediaPlan, PlanStatus
 from ...metadata import gps_coordinates
+from ..common.icons import Icon, themed_icon
 from ..common.tool_launcher import open_in_default_app
 from .plan_details import details_html
 from .table import Column
@@ -61,11 +62,11 @@ class TableActionsMixin:
         path = plan.analysis.item.path
         menu = QMenu(self)
 
-        explorer_action = menu.addAction(tr("Datei im Explorer anzeigen"))
+        explorer_action = menu.addAction(themed_icon(Icon.EXPLORER), tr("Datei im Explorer anzeigen"))
         explorer_action.triggered.connect(lambda: self._open_file_location(path))
-        open_action = menu.addAction(tr("Datei öffnen"))
+        open_action = menu.addAction(themed_icon(Icon.PROGRAM), tr("Datei öffnen"))
         open_action.triggered.connect(lambda: open_in_default_app(self, path))
-        remove_action = menu.addAction(tr("Aus Tabelle entfernen"))
+        remove_action = menu.addAction(themed_icon(Icon.REMOVE), tr("Aus Tabelle entfernen"))
         remove_action.triggered.connect(self.remove_selected_rows_from_table)
 
         if row < len(self.results):

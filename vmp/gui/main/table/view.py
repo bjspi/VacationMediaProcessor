@@ -311,7 +311,7 @@ class MediaTable(QTableView):
         data.setData(_FILES_MIME_TYPE, b"")
         drag = QDrag(self)
         drag.setMimeData(data)
-        drag.setPixmap(icon_pixmap(Icon.WAITING, Color.ACCENT, _DRAG_ICON_SIZE, self.devicePixelRatioF()))
+        drag.setPixmap(icon_pixmap(Icon.CLOCK, Color.ACCENT, _DRAG_ICON_SIZE, self.devicePixelRatioF()))
         drag.exec(Qt.DropAction.LinkAction)
         self._mark_drop_row(None)
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Menus stand out from the table: they have a stronger frame, and the entries of the right-click menu have icons, such as the clock for the capture time.
+
 ## 0.6.1 · 2026-12-28
 
 The app can write city and country into your pictures and videos, cropped Samsung pictures no longer fail, and a rare freeze is gone. Settings from 0.6.0 keep working.

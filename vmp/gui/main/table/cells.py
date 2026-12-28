@@ -75,7 +75,7 @@ _ENCODING_STEPS = frozenset({ActionKind.IMAGE_CONVERT, ActionKind.VIDEO_TRANSCOD
 def status_pill(plan: MediaPlan) -> Pill:
     """Return the state of a file."""
     if is_waiting(plan):
-        return Pill(status_label(plan), Color.TEXT_MUTED, Icon.WAITING)
+        return Pill(status_label(plan), Color.TEXT_MUTED, Icon.CLOCK)
     return Pill(status_label(plan), *_STATUS_LOOK[plan.analysis.status])
 
 

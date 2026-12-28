@@ -24,6 +24,7 @@ class Icon(StrEnum):
     """File names in ``assets/icons`` by what the icons stand for."""
 
     ADJUST = "sliders-horizontal"
+    CLOCK = "clock"
     CLOSED = "chevron-right"
     COLUMNS = "columns-3"
     DATE_MISSING = "calendar-x"
@@ -42,6 +43,7 @@ class Icon(StrEnum):
     PROGRAM = "app-window"
     READY = "check"
     RECENT = "history"
+    REMOVE = "list-x"
     REPORT = "file-spreadsheet"
     REVIEW = "triangle-alert"
     ROTATE = "rotate-cw"
@@ -55,7 +57,6 @@ class Icon(StrEnum):
     TEXT_DIFF = "file-diff"
     VIDEO = "video"
     VIDEO_PROGRAM = "clapperboard"
-    WAITING = "clock"
 
 
 def icon_pixmap(icon: Icon, color: Color, size: int, device_ratio: float = 1.0) -> QPixmap:

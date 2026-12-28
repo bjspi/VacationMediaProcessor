@@ -13,7 +13,7 @@ from vmp.gui.common.colors import use_dark_colors
 from vmp.gui.common.icons import Icon
 from vmp.gui.common.theme import app_icon_path, asset_path, stylesheet
 
-REFERENCED_ASSETS = ("check.svg", "chevron.svg", *(f"icons/{icon}.svg" for icon in Icon))
+REFERENCED_ASSETS = ("check.svg", "chevron.svg", "chevron_right.svg", *(f"icons/{icon}.svg" for icon in Icon))
 
 
 class AssetPathTests(unittest.TestCase):
