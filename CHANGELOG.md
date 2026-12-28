@@ -13,7 +13,7 @@
 - A double click on the large preview opens the file with its default program, like a double click on its row.
 - The large preview of a file appears at once when you select it again. So far, videos in particular were read anew every time. The last hundred or more previews stay in memory while the app runs.
 - JPEGs that are only saved again with the chosen quality say "Compress" instead of "Convert". "Convert" now always means another format, such as HEIC to JPG.
-- A new name that differs only by up to five seconds no longer appears as a step in the table, unless it is the only one. The details and the tooltip still name it and say why the table does not. The file is renamed as before.
+- A new name that differs only by up to five seconds or by its extension, such as `.jpeg` and `.jpg`, no longer appears as a step in the table, unless it is the only one. The details and the tooltip still name it and say why the table does not. The file is renamed as before.
 - The buttons for pairs, missing GPS and missing dates look faded when there are no such files.
 - The image options are divided into groups with a title: general, HEIC / HEIF and the "JPG Fix" button.
 - For videos that only store when the recording ended, as Samsung phones do, the app now explains why the start counts and where it is from: in the details of the file and in the tooltip of its steps. The step is called "Start time" instead of "Date from name".

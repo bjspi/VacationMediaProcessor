@@ -564,7 +564,7 @@ class PlannerTests(unittest.TestCase):
             action_kinds.index(ActionKind.METADATA_NORMALIZE),
         )
 
-    def test_new_name_only_seconds_away_is_left_out_of_the_table_but_explained(self) -> None:
+    def test_new_name_with_minor_differences_is_left_out_of_the_table_but_explained(self) -> None:
         root = Path.cwd()
         settings = AppSettings()
         tags = {"EXIF:DateTimeOriginal": "2026:12:22 15:46:27"}
@@ -574,23 +574,25 @@ class PlannerTests(unittest.TestCase):
             item = MediaItem(root / name, root, MediaKind.IMAGE)
             return build_plans([analyze_item(item, RawMetadata(str(item.path), tags), settings.metadata)], settings)[0]
 
-        for name, is_listed in (
-            ("20261222_154628.jpg", False),
-            ("20261222_154632.jpg", False),
-            ("20261222_154633.jpg", True),
-            ("20261222_154628.jpeg", True),
-            ("20261222_154628-2.jpg", True),
-            ("2026-12-22_15-46-28.jpg", True),
-            ("photo.jpg", True),
+        for name, differences in (
+            ("20261222_154628.jpg", "(nur 1 s Unterschied)"),
+            ("20261222_154632.jpg", "(nur 5 s Unterschied)"),
+            ("20261222_154633.jpg", ""),
+            ("20261222_154627.jpeg", "(nur andere Endung)"),
+            ("20261222_154627.heic", "(nur andere Endung)"),
+            ("20261222_154628.jpeg", "(nur andere Endung, 1 s Unterschied)"),
+            ("20261222_154628-2.jpg", ""),
+            ("2026-12-22_15-46-28.jpg", ""),
+            ("photo.jpg", ""),
         ):
             with self.subTest(name):
                 plan = plan_for(name)
                 self.assertEqual(plan.final_path.name, "20261222_154627.jpg", "it is renamed in any case")
                 pills = [pill.text for pill in action_pills(plan, settings)]
-                self.assertEqual("Umbenennen" in pills, is_listed)
+                self.assertEqual("Umbenennen" in pills, not differences)
                 for text in (details_html(plan, settings), cell_tooltip(plan, Column.ACTION)):
-                    self.assertIn("Umbenennen zu 20261222_154627.jpg", text)
-                    self.assertEqual(note in text, not is_listed)
+                    self.assertIn(f"Umbenennen zu 20261222_154627.jpg {differences}".strip(), text)
+                    self.assertEqual(note in text, bool(differences))
 
         settings.metadata.apply_mode = ApplyMode.RENAME_ONLY
         only_step = plan_for("20261222_154628.jpg")

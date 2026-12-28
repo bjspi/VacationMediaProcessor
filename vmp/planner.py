@@ -225,20 +225,39 @@ def _rename_actions(result: AnalysisResult, target: Path | None) -> list[Planned
     """Return the rename action, or nothing when the name already fits."""
     if target is None or target == result.item.path:
         return []
-    seconds = _seconds_between_names(result.item.path, target)
-    if seconds is None or seconds > _MINOR_SECONDS:
+    differences = _minor_differences(result.item.path, target)
+    if not differences:
         return [_action(result, ActionKind.RENAME, tr("Umbenennen zu {name}").format(name=target.name), target)]
-    description = tr("Umbenennen zu {name} (nur {seconds:.0f} s Unterschied)").format(name=target.name, seconds=seconds)
+    description = tr("Umbenennen zu {name} (nur {differences})").format(
+        name=target.name, differences=", ".join(differences)
+    )
     return [replace(_action(result, ActionKind.RENAME, description, target), is_minor=True)]
 
 
-def _seconds_between_names(source: Path, target: Path) -> float | None:
+def _minor_differences(source: Path, target: Path) -> list[str]:
+    """Name what changes in a file name, or return nothing if it is more than a detail.
+
+    Another extension is one, because it follows from the step that encodes the file.
+    """
+    seconds = _seconds_between_stems(source.stem, target.stem)
+    if source.parent != target.parent or seconds is None or seconds > _MINOR_SECONDS:
+        return []
+    has_other_extension = source.suffix.lower() != target.suffix.lower()
+    differences = (
+        (has_other_extension, tr("andere Endung")),
+        (seconds > 0, tr("{seconds:.0f} s Unterschied").format(seconds=seconds)),
+    )
+    return [text for applies, text in differences if applies]
+
+
+def _seconds_between_stems(before: str, after: str) -> float | None:
     """Return by how much the time in a name changes, or None if anything else changes too."""
-    before, after = parse_filename_datetime(source), parse_filename_datetime(target)
-    has_same_form = source.parent == target.parent and _DIGIT.sub("0", source.name) == _DIGIT.sub("0", target.name)
-    if before is None or after is None or before == after or not has_same_form:
+    if before == after:
+        return 0
+    times = parse_filename_datetime(before), parse_filename_datetime(after)
+    if None in times or times[0] == times[1] or _DIGIT.sub("0", before) != _DIGIT.sub("0", after):
         return None
-    return abs(after - before).total_seconds()
+    return abs(times[1] - times[0]).total_seconds()
 
 
 def _plan_rename(result: AnalysisResult, settings: AppSettings, reserved: ReservedNames) -> MediaPlan:
