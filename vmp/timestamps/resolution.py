@@ -30,8 +30,6 @@ from .parsing import has_samsung_tags, nearest_timezone_offset, parse_duration_s
 
 # A container date counts as "end of recording" when subtracting the clip length lands
 # within the drift of a real timezone and explains at least that much the start could not.
-# Shorter clips cannot be told apart from ordinary clock drift.
-_MIN_CLIP_SECONDS = 3
 _CLIP_END_DRIFT_SECONDS = 5.0
 
 _FILE_DATE_TAG = "System:FileModifyDate"
@@ -251,15 +249,18 @@ def _correct_end_of_recording(state: _Resolution, tags: dict[str, Any]) -> bool:
 
     Samsung (and similar) write the container date when the recording is finalized, in
     UTC, while the filename holds the start in local time. The clip length tells: if
-    only the shifted container date lands on a real timezone, it was the end.
+    only the shifted container date lands on a real timezone, it was the end. The end of a
+    clip of a few seconds could also be the start by a clock that is off, unless the phone
+    is known to store the end.
     """
     duration = parse_duration_seconds(tags)
-    if state.local_dt is None or state.utc_dt is None or duration is None or duration < _MIN_CLIP_SECONDS:
+    if state.local_dt is None or state.utc_dt is None or duration is None:
         return False
     offset_from_start = (state.local_dt - state.utc_dt).total_seconds()
     _, drift_as_start = nearest_timezone_offset(offset_from_start)
     offset, drift_as_end = nearest_timezone_offset(offset_from_start + duration)
-    explains_more = drift_as_start - drift_as_end >= _CLIP_END_DRIFT_SECONDS
+    gain = drift_as_start - drift_as_end
+    explains_more = gain > 0 if has_samsung_tags(tags) else gain >= _CLIP_END_DRIFT_SECONDS
     if drift_as_end > _CLIP_END_DRIFT_SECONDS or not explains_more or not is_plausible_timezone_offset(offset):
         return False
     if set(state.local_sources) == {FILENAME_SOURCE}:
@@ -308,11 +309,11 @@ def _finish(
         # either directly or after moving it back by the clip length.
         if is_clip_end:
             confidence = Confidence.HIGH
-            source += tr(" (per Videolänge bestätigt)")
+            source += tr(" (passt zu Ende und Länge des Videos)")
             state.notes.append("Filename start time corroborated by container end minus duration.")
         elif _container_confirms_start(state, best_utc, tolerance_seconds):
             confidence = Confidence.HIGH
-            source += tr(" (Container bestätigt)")
+            source += tr(" (passt zum Datum im Video)")
             state.notes.append("Filename start time corroborated by container timestamp.")
         else:
             confidence = Confidence.HIGH if confidence == Confidence.MEDIUM else Confidence.MEDIUM

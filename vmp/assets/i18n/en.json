@@ -1,6 +1,6 @@
 {
-  " (Container bestätigt)": " (confirmed by container)",
-  " (per Videolänge bestätigt)": " (confirmed via video duration)",
+  " (passt zum Datum im Video)": " (matches the date in the video)",
+  " (passt zu Ende und Länge des Videos)": " (matches end and length of the video)",
   " Wochen": " weeks",
   "Aktionen": "Actions",
   "Hinweise": "Notices",
@@ -55,7 +55,7 @@
   "Before/After-Diff": "Before/After diff",
   "Before/After-JSON mit Textdiff öffnen": "Open Before/After JSON in the text diff tool",
   "Before/After-JSON mit Textdiff öffnen:\nLinks: {before_path}\nRechts: {after_path}": "Open Before/After JSON in the text diff tool:\nLeft: {before_path}\nRight: {after_path}",
-  "<p>Bekommen mehrere Dateien denselben Namen, wird er ergänzt:</p><ul><li>um die Millisekunden, wenn das Bild sie enthält:<br><code>20260505_155603.450ms.jpg</code></li><li>sonst um eine Nummer:<br><code>20260505_155603-2.jpg</code></li></ul>": "<p>If several files would get the same name, it is extended:</p><ul><li>by the milliseconds if the image contains them:<br><code>20260505_155603.450ms.jpg</code></li><li>otherwise by a number:<br><code>20260505_155603-2.jpg</code></li></ul>",
+  "<p>Ist der neue Name schon vergeben, behält die Datei ihren alten, wenn dessen Uhrzeit höchstens 5 Sekunden abweicht. Sonst wird der neue ergänzt:</p><ul><li>um die Millisekunden, wenn das Bild sie enthält:<br><code>20260505_155603.450ms.jpg</code></li><li>sonst um eine Nummer:<br><code>20260505_155603-2.jpg</code></li></ul>": "<p>If the new name is taken, the file keeps its old one, as long as the time in it is at most 5 seconds away. Otherwise the new one is extended:</p><ul><li>by the milliseconds if the image contains them:<br><code>20260505_155603.450ms.jpg</code></li><li>otherwise by a number:<br><code>20260505_155603-2.jpg</code></li></ul>",
   "Bereit": "Ready",
   "Bereit. Pipeline-Tools gefunden – Ordner öffnen und loslegen.": "Ready. Pipeline tools found – open a folder and get started.",
   "Bereit. Settings rechts kannst du schon vorbereiten.": "Ready. You can already prepare the settings on the right.",

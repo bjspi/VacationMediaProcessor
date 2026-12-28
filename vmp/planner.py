@@ -46,8 +46,9 @@ class ReservedNames:
     def reserve(self, wanted: Path, source: Path, microsecond: int = 0) -> Path:
         """Return the wanted path of a file, or the next free one like it.
 
-        A name that is taken gets the milliseconds of the capture time if ``microsecond``
-        is given, and otherwise a number. The present name of the file counts as free.
+        If it is taken, the file keeps its present name as long as that is only seconds
+        away. Otherwise it gets the milliseconds of the capture time if ``microsecond`` is
+        given, and a number if not. The present name of the file counts as free.
         """
         names = self._names_to_try(wanted, source, microsecond)
         target = next(filter(lambda path: self._is_free(path, source), map(wanted.with_name, names)))
@@ -59,8 +60,11 @@ class ReservedNames:
         return candidate == source or (candidate not in self.paths and not os.path.lexists(candidate))
 
     def _names_to_try(self, wanted: Path, source: Path, microsecond: int) -> Iterator[str]:
-        """Yield the plain name, then one with milliseconds if they are known, then numbered ones."""
+        """Yield the names in the order in which :meth:`reserve` prefers them."""
         yield wanted.name
+        seconds = _seconds_between_stems(source.stem, wanted.stem)
+        if seconds is not None and seconds <= _MINOR_SECONDS:
+            yield f"{source.stem}{wanted.suffix}"
         if microsecond:
             yield f"{wanted.stem}.{microsecond // 1000:03d}ms{wanted.suffix}"
         stem, _, number = source.stem.rpartition("-")

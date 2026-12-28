@@ -145,6 +145,24 @@ class TimestampResolutionTests(unittest.TestCase):
         self.assertEqual(knows_its_start.utc_dt, resolved.utc_dt)
         self.assertIsNone(knows_its_start.recording_end)
 
+    def test_end_of_a_short_clip_is_only_recognised_for_phones_that_store_it(self) -> None:
+        """A few seconds could also be a clock that is off, except where the habit of the phone is known."""
+        root = Path.cwd()
+        item = MediaItem(root / "20261227_114930.mp4", root, MediaKind.VIDEO)
+        samsung = {"UserData:Author": "Galaxy S23", "Keys:SamsungAndroidUtcOffset": "+0100"}
+        for case, stored, phone, end in (
+            ("Samsung, end", "10:49:35", samsung, datetime(2026, 12, 27, 11, 49, 35)),
+            ("Samsung, start", "10:49:30", samsung, None),
+            ("unknown phone", "10:49:35", {}, None),
+        ):
+            with self.subTest(case):
+                tags = {"QuickTime:CreateDate": f"2026:12:27 {stored}", "QuickTime:Duration": "4.46 s", **phone}
+                resolved = resolve_timestamp(item, RawMetadata(str(item.path), tags), tolerance_seconds=180)
+                self.assertEqual(resolved.recording_end, end)
+                self.assertEqual(resolved.local_dt, datetime(2026, 12, 27, 11, 49, 30))
+                self.assertEqual(resolved.utc_dt, datetime(2026, 12, 27, 10, 49, 30))
+                self.assertEqual(resolved.confidence, Confidence.HIGH)
+
     def test_container_start_time_is_not_shifted_by_duration(self) -> None:
         """When the container already holds the start, duration must not move UTC."""
         root = Path.cwd()
@@ -162,7 +180,7 @@ class TimestampResolutionTests(unittest.TestCase):
         self.assertIsNone(resolved.recording_end)
         # A real container timestamp that matches the filename start is corroboration.
         self.assertEqual(resolved.confidence, Confidence.HIGH)
-        self.assertIn("Container", resolved.source)
+        self.assertIn("passt zum Datum im Video", resolved.source)
 
     def test_oldest_datetime_is_ignored_as_only_source(self) -> None:
         """Custom OldestDateTime composites must not become capture-time evidence."""
@@ -598,6 +616,36 @@ class PlannerTests(unittest.TestCase):
         only_step = plan_for("20261222_154628.jpg")
         self.assertEqual([pill.text for pill in action_pills(only_step, settings)], ["Umbenennen"])
         self.assertNotIn(note, details_html(only_step, settings))
+
+    def test_close_name_is_kept_when_the_new_one_is_taken(self) -> None:
+        settings = AppSettings()
+        settings.metadata.rename_collision_use_subsec = True
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def names_after(*files: tuple[str, str]) -> list[str]:
+                results = []
+                for name, time in files:
+                    (root / name).touch()
+                    tags = {"EXIF:DateTimeOriginal": f"2026:12:27 {time}", "EXIF:SubSecTimeOriginal": "174"}
+                    tags["Composite:SubSecDateTimeOriginal"] = f"2026:12:27 {time}.174"
+                    item = MediaItem(root / name, root, MediaKind.IMAGE)
+                    results.append(analyze_item(item, RawMetadata(str(item.path), tags), settings.metadata))
+                names = [plan.final_path.name for plan in build_plans(results, settings)]
+                for name, _time in files:
+                    (root / name).unlink()
+                return names
+
+            one_second_off = ("20261227_115439.jpg", "11:54:40")
+            taken = ("20261227_115440.jpg", "11:54:40")
+            self.assertEqual(names_after(one_second_off, taken), [one_second_off[0], taken[0]])
+            self.assertEqual(names_after(taken, one_second_off), [taken[0], one_second_off[0]])
+            self.assertEqual(names_after(one_second_off), [taken[0]], "a free name is still corrected")
+            far_off = ("20261227_115400.jpg", "11:54:40")
+            self.assertEqual(names_after(far_off, taken), ["20261227_115440.174ms.jpg", taken[0]])
+            wants_the_old_name = ("photo.jpg", "11:54:39")
+            names = names_after(wants_the_old_name, one_second_off, taken)
+            self.assertEqual(names, ["20261227_115439.174ms.jpg", one_second_off[0], taken[0]])
 
     def test_only_another_format_is_called_a_conversion(self) -> None:
         root = Path.cwd()

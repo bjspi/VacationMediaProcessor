@@ -51,7 +51,8 @@ class MetadataOptions(OptionGroup):
             tr("Gleicher Name: Millisekunden"),
             metadata.rename_collision_use_subsec,
             tr(
-                "<p>Bekommen mehrere Dateien denselben Namen, wird er ergänzt:</p>"
+                "<p>Ist der neue Name schon vergeben, behält die Datei ihren alten, "
+                "wenn dessen Uhrzeit höchstens 5 Sekunden abweicht. Sonst wird der neue ergänzt:</p>"
                 "<ul><li>um die Millisekunden, wenn das Bild sie enthält:<br><code>20260505_155603.450ms.jpg</code></li>"
                 "<li>sonst um eine Nummer:<br><code>20260505_155603-2.jpg</code></li></ul>"
             ),
