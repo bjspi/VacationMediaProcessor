@@ -11,7 +11,7 @@ from pathlib import Path
 from threading import Lock
 
 from ..core.file_access import replacing
-from ..core.file_ops import copy_no_replace, move_no_replace, require_unchanged_source
+from ..core.file_ops import copy_no_replace, move_no_replace, require_unchanged_since_scan, require_unchanged_source
 from ..core.file_times import restore_file_times, set_file_times
 from ..core.logging_config import get_logger
 from ..core.models import (
@@ -22,6 +22,7 @@ from ..core.models import (
     AppSettings,
     MediaPlan,
 )
+from ..metadata.place import place_to_write
 from ..tools import embed_gdepth, write_metadata
 from ..tools.validation import validate_media_output
 from ..tools.video import TranscodeProgress
@@ -75,6 +76,7 @@ class ApplyOutcome:
     warnings: list[str] = field(default_factory=list)
     original_size: int | None = None
     current_size: int | None = None
+    current_modified_ns: int = 0
 
     def as_item_update(self, run_id: str) -> ApplyItemUpdate:
         """Return a copy that is safe to hand to the GUI thread."""
@@ -87,6 +89,7 @@ class ApplyOutcome:
             errors=self.errors.copy(),
             original_size=self.original_size,
             current_size=self.current_size,
+            current_modified_ns=self.current_modified_ns,
         )
 
 
@@ -123,6 +126,7 @@ def _process(outcome: ApplyOutcome, run: ApplyRun, progress: TranscodeProgress |
     outcome.original_size = original.st_size
     if final_path is None or (run.mode == ApplyMode.RENAME_ONLY and final_path == source):
         return
+    require_unchanged_since_scan(outcome.plan.analysis.item, original)
     _check_destination(source, final_path, run.mode)
     if run.mode == ApplyMode.RENAME_ONLY:
         # A rename keeps contents, metadata and dates, so there is nothing to validate.
@@ -135,7 +139,8 @@ def _process(outcome: ApplyOutcome, run: ApplyRun, progress: TranscodeProgress |
         final_path = _rewrite_or_keep_encoding(outcome, final_path, original, run, progress)
     outcome.final_path = final_path
     outcome.changed = True
-    outcome.current_size = final_path.stat().st_size
+    current = final_path.stat()
+    outcome.current_size, outcome.current_modified_ns = current.st_size, current.st_mtime_ns
     LOGGER.info("Apply item completed: %s", source)
 
 
@@ -161,19 +166,20 @@ def _rewrite_or_keep_encoding(
 ) -> Path:
     """Process one file; returns where the result is.
 
-    A video that would only get larger stays as it is. A time the user corrected still
-    has to get into it, so such a file is written once more without encoding it.
+    A video that would only get larger stays as it is. A corrected time or a place still has
+    to get into it, so such a file is written once more without encoding it.
     """
     try:
         _rewrite(outcome, final_path, original, run, progress)
     except VideoNotSmallerError as exc:
-        if not outcome.plan.analysis.has_corrected_time:
+        analysis = outcome.plan.analysis
+        if not analysis.has_corrected_time and place_to_write(analysis, run.settings.metadata) is None:
             raise
         LOGGER.info("Apply item keeps its encoding: %s (%s)", outcome.source, exc)
-        outcome.warnings.append(f"{outcome.plan.analysis.item.display_path}: {exc}")
+        outcome.warnings.append(f"{analysis.item.display_path}: {exc}")
     else:
         return final_path
-    final_path = final_path.with_suffix(outcome.plan.analysis.item.suffix)
+    final_path = final_path.with_suffix(analysis.item.suffix)
     _check_destination(outcome.source, final_path, run.mode)
     _rewrite(outcome, final_path, original, run, progress, may_encode=False)
     return final_path

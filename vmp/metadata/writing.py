@@ -24,6 +24,7 @@ from ..timestamps.parsing import (
 )
 from .camera import is_from_samsung
 from .gps import contradicts_itself, gps_coordinates, placeholder_tags, position_edits
+from .place import place_tags, place_to_write
 
 # Creation and digitization; a digital camera does both at once.
 _IPTC_DATE_AND_TIME_TAGS = (
@@ -139,6 +140,8 @@ def metadata_write_tags(result: AnalysisResult, settings: MetadataSettings) -> t
     set_tags, delete_tags = _placeholder_edits(result, settings)
     if settings.cleanup_enabled:
         delete_tags.extend(_full_cleanup_tags(result))
+    if place := place_to_write(result, settings):
+        set_tags.update({tag: _single_line(text) for tag, text in place_tags(place).items()})
     if result.resolved.local_dt is None or result.resolved.local_date_only:
         return set_tags, delete_tags
     tags = result.metadata.tags

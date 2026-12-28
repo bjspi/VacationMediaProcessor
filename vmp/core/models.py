@@ -42,6 +42,7 @@ class ActionKind(StrEnum):
     VIDEO_DOWNSCALE = "video_downscale"
     WRITE_EXIF_FROM_FILENAME = "write_exif_from_filename"
     WRITE_CORRECTED_TIME = "write_corrected_time"
+    WRITE_PLACE = "write_place"
     METADATA_NORMALIZE = "metadata_normalize"
     RENAME = "rename"
     REVIEW = "review"
@@ -160,6 +161,7 @@ class MetadataSettings:
     apply_mode: ApplyMode = ApplyMode.FULL_NORMALIZE
     stop_on_conflict: bool = True
     write_comment: bool = True
+    write_place: bool = False  # sends rounded positions to OpenStreetMap, so only if the user wants it
     sanity_tolerance_seconds: int = _number(180, 0, 3600)
     vacation_span_weeks: int = _number(6, 0, 104)
     rename_format: str = "%Y%m%d_%H%M%S"  # may also contain the fields of vmp.naming
@@ -208,7 +210,8 @@ class AppSettings:
     # Only columns the user resized; all others are fitted automatically.
     table_column_widths: dict[str, int] = field(default_factory=dict)
     # Other columns show the same in short, so these are only of interest for filters.
-    table_hidden_columns: list[str] = field(default_factory=lambda: ["TYPE", "SOURCE", "BUCKET", "CODEC"])
+    # The one for places appears when they are written.
+    table_hidden_columns: list[str] = field(default_factory=lambda: ["TYPE", "PLACE", "SOURCE", "BUCKET", "CODEC"])
     main_window_geometry: str = ""
     sidebar_width: int = _number(390, 0, 4000)  # 0: folded away
     lasso_window_geometry: str = ""
@@ -243,6 +246,7 @@ class MediaItem:
     kind: MediaKind
     # Remembered, because asking the disk for thousands of sizes blocks the window.
     size: int = 0
+    modified_ns: int = 0  # 0: unknown
 
     @property
     def suffix(self) -> str:
@@ -258,6 +262,26 @@ class MediaItem:
     def display_path(self) -> Path:
         """Return a short path for messages; it begins with the folder, as several may be open."""
         return Path(self.root.name, self.relative_path)
+
+    def remember_state(self) -> None:
+        """Note size and time of the last change; both stay as they are if the file is gone or locked."""
+        try:
+            state = self.path.stat()
+        except OSError:
+            return
+        self.size, self.modified_ns = state.st_size, state.st_mtime_ns
+
+    def remember_size(self) -> None:
+        """Note the size after a change that kept the time of the last change.
+
+        Another time means that another program has written the file since the scan.
+        """
+        try:
+            state = self.path.stat()
+        except OSError:
+            return
+        if state.st_mtime_ns == self.modified_ns:
+            self.size = state.st_size
 
 
 @dataclass(slots=True)
@@ -296,6 +320,25 @@ class TimeBeforeCorrection:
     notices: list[str]
 
 
+@dataclass(frozen=True, slots=True)
+class Place:
+    """Where something is, in words. What is unknown is empty; at sea, that is everything."""
+
+    name: str = ""  # city or island, for the names of files and folders
+    city: str = ""
+    state: str = ""
+    country: str = ""
+    country_code: str = ""  # two letters (ISO 3166-1)
+
+    @property
+    def region(self) -> str:
+        """Return what the city belongs to."""
+        return ", ".join(filter(None, (self.state, self.country)))
+
+    def __str__(self) -> str:
+        return ", ".join(filter(None, (self.city, self.region))) or self.country_code
+
+
 @dataclass(slots=True)
 class AnalysisResult:
     """Complete analysis result for a media item."""
@@ -311,7 +354,7 @@ class AnalysisResult:
     fps: float | None = None
     has_depth: bool = False
     notices: list[str] = field(default_factory=list)
-    place: str | None = None  # name of the place; empty if there is none, None until it was looked up
+    place: Place | None = None  # None until it was looked up
     before_correction: TimeBeforeCorrection | None = None
     was_processed: bool = False  # Full normalize has written the file, so its pictures are finished
 
@@ -364,6 +407,7 @@ class ApplyItemUpdate:
     errors: list[str] = field(default_factory=list)
     original_size: int | None = None
     current_size: int | None = None
+    current_modified_ns: int = 0
 
 
 @dataclass(slots=True)

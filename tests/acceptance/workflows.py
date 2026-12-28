@@ -19,6 +19,7 @@ from vmp.core.models import (
     ApplyItemUpdate,
     ApplyMode,
     AppSettings,
+    Place,
 )
 from vmp.gps.positions import Position
 from vmp.gps.records import GpsAssignment, GpsSuggestionMethod, record_from_result
@@ -28,7 +29,7 @@ from vmp.pipeline.gps_repair import apply_gps_assignments
 from vmp.planner import build_plans
 from vmp.timestamps.correction import correct_capture_time, has_capture_time
 
-PLACE = "Testort"
+PLACE = Place(name="Testort")
 ADDED_POSITION = Position(48.137154, 11.576124)
 CLOCK_ERROR = timedelta(hours=1, seconds=30)
 # For files that have no capture time at all.
@@ -155,7 +156,7 @@ def _rename(folder: SampleFolder) -> None:
     results = folder.scan(settings)
     for result in results:
         # As in the app, only a position leads to a place.
-        result.place = PLACE if has_gps(result.metadata.tags) else ""
+        result.place = PLACE if has_gps(result.metadata.tags) else Place()
     folder.process(settings, results)
 
 

@@ -86,6 +86,10 @@ class SettingsFlowMixin:
         self._save_settings()
         init_language(settings.language, QLocale.system().name())
         apply_design(QApplication.instance(), settings.theme)
+        if current_language() != language_before:
+            self._are_places_unavailable = False
+            for result in self.results:
+                result.place = None  # Its name is another one now.
         replacement = type(self)()
         replacement.take_over_session(self)
         replacement.take_over_view(self, has_same_texts=current_language() == language_before)
@@ -93,6 +97,7 @@ class SettingsFlowMixin:
         self.replaced.emit(replacement)
         replacement.show()
         replacement.scroll_like(self)
+        replacement._look_up_missing_places()
         self._is_replaced = True
         self.close()
         self.deleteLater()

@@ -31,6 +31,7 @@ from ..timestamps.parsing import format_exif_datetime, format_offset, has_any_ta
 from ..timestamps.resolution import resolve_timestamp
 from ..timestamps.sanity import evaluate_sanity, filename_matches_resolved_utc
 from .gps import gps_coordinates, has_gps
+from .place import OLD_PLACE_TAGS
 from .writing import metadata_write_tags
 
 __all__ = [
@@ -63,6 +64,7 @@ READ_ARGS: tuple[str, ...] = (
     "-MakerNotes:all",
     "-GPS:all",
     "-Samsung:all",
+    *(f"-{tag}" for tag in OLD_PLACE_TAGS),
 )
 
 _LOGGED_STDERR_CHARS = 2000

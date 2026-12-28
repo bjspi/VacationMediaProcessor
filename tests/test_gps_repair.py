@@ -283,6 +283,21 @@ class GpsMetadataTests(unittest.TestCase):
         self.assertEqual(report.failed, 1)
         self.assertIn("nicht verändert", report.entries[0].error)
 
+    def test_file_changed_since_the_scan_gets_no_position(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "photo.jpg"
+            path.write_bytes(b"image")
+            target = GpsRepairRecord(path, root, MediaKind.IMAGE, BASE, Confidence.HIGH, False, size=5, modified_ns=1)
+            assignment = GpsAssignment(target, Position(52.52, 13.405), GpsSuggestionMethod.INTERPOLATED)
+            with (
+                patch("vmp.pipeline.gps_repair._read_one", return_value=RawMetadata(str(path), {})),
+                patch("vmp.tools.tag_writing.run_exiftool") as process,
+            ):
+                report = apply_gps_assignments([assignment], settings_from_payload({}), create_backups=False)
+        self.assertIn("neu scannen", report.entries[0].error)
+        process.assert_not_called()
+
     def test_unwrapped_map_longitude_is_folded_back_into_range(self) -> None:
         # Leaflet reports 200.0 for a click on the world copy east of the
         # dateline; -160.0 is the same meridian.

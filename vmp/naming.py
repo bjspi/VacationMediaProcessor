@@ -62,7 +62,10 @@ def sanitize_name(name: str) -> str:
 
 def file_stem(pattern: str, result: AnalysisResult, local_dt: datetime) -> str:
     """Return the name for a file, without number and suffix."""
-    values = {NameField.CAMERA: camera_model(result.metadata.tags), NameField.PLACE: result.place or ""}
+    values = {
+        NameField.CAMERA: camera_model(result.metadata.tags),
+        NameField.PLACE: result.place.name if result.place else "",
+    }
     return _fill(pattern, local_dt, values)
 
 

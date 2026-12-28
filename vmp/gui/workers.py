@@ -11,9 +11,9 @@ from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
 from ..core.discovery import discover_media
 from ..core.i18n import tr
 from ..core.logging_config import get_logger
-from ..core.models import AppSettings, MediaItem, MediaPlan, Phase, PipelineProgress, PipelineReport
+from ..core.models import AppSettings, MediaItem, MediaPlan, Phase, PipelineProgress, PipelineReport, Place
 from ..core.power import keep_awake
-from ..gps.places import name_places
+from ..gps.places import look_up_places
 from ..gps.positions import Position
 from ..gps.records import GpsAssignment, GpsRepairReport
 from ..pipeline import apply_plans, maintain_jpegs, scan_files
@@ -152,7 +152,7 @@ class GpsRepairWorker(Worker):
 
 
 class PlaceWorker(Worker):
-    """Finds the names of the places where files were taken."""
+    """Finds out in which city and country files were taken."""
 
     unavailable = pyqtSignal()
 
@@ -160,9 +160,9 @@ class PlaceWorker(Worker):
         super().__init__(settings)
         self._positions = positions
 
-    def _work(self) -> dict[Path, str]:
-        """Return the name for each file, as far as the service knows it."""
-        places = name_places(self._positions.values(), self._report, self._is_cancelled)
+    def _work(self) -> dict[Path, Place]:
+        """Return the place of each file, as far as the service was available."""
+        places = look_up_places(self._positions.values(), self._report, self._is_cancelled)
         if len(places) < len(set(self._positions.values())):
             self.unavailable.emit()
         return {path: places[position] for path, position in self._positions.items() if position in places}

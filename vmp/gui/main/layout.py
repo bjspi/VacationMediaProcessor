@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QSize, Qt
@@ -30,7 +31,7 @@ from ..common.widgets import ElidedLabel
 from .header import build_header
 from .overview import Overview
 from .start_page import StartPage
-from .table import MediaTable
+from .table import Column, MediaTable
 from .workflow import WorkflowPanel
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -193,6 +194,7 @@ def _side_panel(window: MainWindow) -> QWidget:
     window.workflow = WorkflowPanel(window.settings_model)
     window.workflow.plans_outdated.connect(window._on_workflow_settings_changed)
     window.workflow.analysis_outdated.connect(window._on_analysis_settings_changed)
+    window.workflow.metadata.place_check.toggled.connect(partial(window.table.show_column, Column.PLACE))
     window.workflow.run.readback_diff_button.clicked.connect(window.open_readback_diff)
     preview = PreviewLabel()
     preview.doubleClicked.connect(window.open_previewed_file)

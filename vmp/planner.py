@@ -24,6 +24,7 @@ from .core.models import (
     PlannedAction,
     PlanStatus,
 )
+from .metadata.place import place_to_write
 from .naming import file_stem
 from .timestamps.correction import describe_correction
 from .timestamps.parsing import parse_filename_datetime
@@ -306,19 +307,28 @@ def _plan_item(result: AnalysisResult, settings: AppSettings, reserved: Reserved
     if result.resolved.local_date_only:
         description = tr("Nur Cleanup; kein Zeitstempel-Schreiben und kein Rename für Datum-only-Dateien")
         review = _review_action(result, tr("Prüfen: nur ein Datum gefunden; keine echte Aufnahmezeit"))
-        return _plan_cleanup(result, description, review)
+        return _plan_cleanup(result, description, review, *_place_actions(result, settings, result.item.path))
     if mode != ApplyMode.FULL_NORMALIZE:
         return _plan_cleanup(result, _metadata_normalize_description(settings), *_unwritten_time_notes(result))
     if result.status == PlanStatus.DONE:
-        return _plan_cleanup(result, tr("Bereits von VMP verarbeitet; nur Cleanup (idempotent)"))
+        description = tr("Bereits von VMP verarbeitet; nur Cleanup (idempotent)")
+        return _plan_cleanup(result, description, *_place_actions(result, settings, result.item.path))
     return _plan_full_normalize(result, settings, reserved)
 
 
-def _plan_cleanup(result: AnalysisResult, description: str, *notes: PlannedAction) -> MediaPlan:
+def _place_actions(result: AnalysisResult, settings: AppSettings, target: Path | None) -> list[PlannedAction]:
+    """Return the action that writes city and country, or nothing if there is nothing to write."""
+    place = place_to_write(result, settings.metadata)
+    if place is None:
+        return []
+    return [_action(result, ActionKind.WRITE_PLACE, tr("Ort eintragen: {place}").format(place=place), target)]
+
+
+def _plan_cleanup(result: AnalysisResult, description: str, *further_actions: PlannedAction) -> MediaPlan:
     """Plan a metadata cleanup that keeps name and format."""
     path = result.item.path
     cleanup = _action(result, ActionKind.METADATA_NORMALIZE, description, path)
-    return MediaPlan(analysis=result, actions=[*notes, cleanup], final_path=path)
+    return MediaPlan(analysis=result, actions=[*further_actions, cleanup], final_path=path)
 
 
 def _unwritten_time_notes(result: AnalysisResult) -> list[PlannedAction]:
@@ -343,6 +353,7 @@ def _plan_full_normalize(result: AnalysisResult, settings: AppSettings, reserved
     if result.before_correction is not None:
         description = describe_correction(result.before_correction.resolved, result.resolved)
         actions.append(_action(result, ActionKind.WRITE_CORRECTED_TIME, description, target))
+    actions.extend(_place_actions(result, settings, target))
     description = _metadata_normalize_description(settings)
     if keeps_depth_heic(result, settings):
         description = tr("HEIC bleibt HEIC (Tiefendaten erhalten), nur Rename. {rest}").format(rest=description)

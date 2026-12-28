@@ -46,6 +46,8 @@ class GpsRepairRecord:
     position: Position | None = None
     make: str = ""
     model: str = ""
+    size: int = 0
+    modified_ns: int = 0  # 0: unknown
 
     @property
     def device_key(self) -> str:
@@ -136,4 +138,6 @@ def record_from_result(result: AnalysisResult) -> GpsRepairRecord:
         position=gps_coordinates(tags),
         make=camera_make(tags),
         model=camera_model(tags),
+        size=result.item.size,
+        modified_ns=result.item.modified_ns,
     )

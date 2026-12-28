@@ -7,9 +7,9 @@ import unittest
 from datetime import datetime
 from http.client import BadStatusLine
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 
-from vmp.core.models import ApplyMode, AppSettings, MediaItem, MediaKind, RawMetadata
+from vmp.core.models import ApplyMode, AppSettings, MediaItem, MediaKind, Place, RawMetadata
 from vmp.gps import places
 from vmp.gps.positions import Position
 from vmp.metadata import analyze_item
@@ -35,17 +35,18 @@ _UNUSABLE_PATTERNS = (
 _MANY_FILES = 3000
 _PALMA = Position(39.5700, 2.6500)
 _NEAR_PALMA = Position(39.5701, 2.6501)
+_PALMA_CITY = Place("Palma", "Palma", "Balearische Inseln", "Spanien", "ES")
 _BERLIN = Position(52.5200, 13.4000)
 
 
-def picture(name: str = "a.jpg", model: str = "", place: str | None = None):
+def picture(name: str = "a.jpg", model: str = "", place: str = ""):
     """Return the analysis of a picture taken at ``_MOMENT``."""
     path = Path.cwd() / name
     tags = {"ExifIFD:DateTimeOriginal": f"{_MOMENT:%Y:%m:%d %H:%M:%S}", "IFD0:Model": model}
     result = analyze_item(
         MediaItem(path, path.parent, MediaKind.IMAGE), RawMetadata(str(path), tags), AppSettings().metadata
     )
-    result.place = place
+    result.place = Place(name=place)
     return result
 
 
@@ -118,23 +119,21 @@ class PlaceTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         for patcher in (
             patch.object(places, "settings_dir", return_value=Path(folder.name)),
-            patch.object(places, "_GEOCODE_CACHE", {}),
             patch.object(places, "_SECONDS_PER_REQUEST", 0.0),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
 
     @staticmethod
-    def _look_up(*positions: Position) -> dict[Position, str]:
+    def _look_up(*positions: Position) -> dict[Position, Place]:
         """Look up places without anybody watching or cancelling."""
-        return places.name_places(positions, lambda _current, _total: None, lambda: False)
+        return places.look_up_places(positions, lambda _current, _total: None, lambda: False)
 
     def test_neighbors_share_a_request_and_the_disk_saves_the_next_one(self) -> None:
-        with patch.object(places, "_request_place", return_value="Palma") as request:
-            self.assertEqual(self._look_up(_PALMA, _NEAR_PALMA), {_PALMA: "Palma", _NEAR_PALMA: "Palma"})
+        with patch.object(places, "_request_place", return_value=_PALMA_CITY) as request:
+            self.assertEqual(self._look_up(_PALMA, _NEAR_PALMA), {_PALMA: _PALMA_CITY, _NEAR_PALMA: _PALMA_CITY})
             request.assert_called_once()
-            places._GEOCODE_CACHE.clear()
-            self.assertEqual(self._look_up(_PALMA), {_PALMA: "Palma"})
+            self.assertEqual(self._look_up(_PALMA), {_PALMA: _PALMA_CITY})
             request.assert_called_once()
 
     def test_broken_answer_counts_as_unavailable(self) -> None:
@@ -142,16 +141,58 @@ class PlaceTests(unittest.TestCase):
             self.assertEqual(self._look_up(_PALMA), {})
 
     def test_coordinates_are_rounded_before_they_leave_the_computer(self) -> None:
-        with patch.object(places, "_request_place", return_value="Palma") as request:
+        with patch.object(places, "_request_place", return_value=_PALMA_CITY) as request:
             self._look_up(Position(39.5712345, 2.6598765))
-        self.assertEqual(request.call_args.args[:2], (39.571, 2.66))
+        self.assertEqual(request.call_args.args[0], (39.571, 2.66))
+
+    def test_abort_while_waiting_for_the_next_request_sends_nothing_more(self) -> None:
+        is_cancelled = Mock(side_effect=[False, True])
+        with patch.object(places, "_request_place", return_value=_PALMA_CITY) as request:
+            with patch.object(places._request_limit, "wait", side_effect=lambda: is_cancelled.assert_not_called()):
+                places.look_up_places([_PALMA], lambda _current, _total: None, is_cancelled)
+            request.assert_called_once()
+            places.look_up_places([_BERLIN], lambda _current, _total: None, is_cancelled)
+            request.assert_called_once()
+
+    def test_places_found_at_the_same_time_are_all_remembered(self) -> None:
+        def answer(position: Position) -> Place:
+            if position == _PALMA:
+                self._look_up(_BERLIN)  # What the Trip Lasso does while the main window waits.
+            return Place(city=str(position))
+
+        with patch.object(places, "_request_place", side_effect=answer) as request:
+            self._look_up(_PALMA)
+            self._look_up(_PALMA, _BERLIN)
+        self.assertEqual(request.call_count, 2)
+
+    def test_answer_is_split_into_city_state_and_country(self) -> None:
+        fiesole = {"town": "Fiesole", "state": "Toskana", "country": "Italien", "country_code": "it"}
+        for address, expected in (
+            (fiesole, Place("Fiesole", "Fiesole", "Toskana", "Italien", "IT")),
+            ({"island": "Sylt", **fiesole}, Place("Sylt", "Fiesole", "Toskana", "Italien", "IT")),
+            ({"county": "Siena", "country": "Italien"}, Place("Siena", "", "", "Italien", "")),
+        ):
+            with self.subTest(address=address):
+                self.assertEqual(places._place_of({"address": address}), expected)
+        self.assertEqual(places._place_of({"error": "Unable to geocode"}), Place())
+
+    def test_places_are_asked_for_in_the_language_of_the_app(self) -> None:
+        answer = MagicMock()
+        answer.__enter__.return_value.read.return_value = b'{"address": {"city": "Palma"}}'
+        with patch.object(places.urllib.request, "urlopen", return_value=answer) as request:
+            self._look_up(_PALMA)
+            self._look_up(_PALMA)
+            with patch.object(places, "current_language", return_value="en"):
+                self._look_up(_PALMA)
+        addresses = [call.args[0].full_url for call in request.call_args_list]
+        self.assertEqual([address.rpartition("=")[2] for address in addresses], ["de", "en"])
 
     def test_unavailable_service_is_asked_once_and_not_remembered(self) -> None:
         with patch.object(places, "_request_place", return_value=None) as request:
             self.assertEqual(self._look_up(_PALMA, _BERLIN), {})
             request.assert_called_once()
-        with patch.object(places, "_request_place", return_value="Palma"):
-            self.assertEqual(self._look_up(_PALMA), {_PALMA: "Palma"})
+        with patch.object(places, "_request_place", return_value=_PALMA_CITY):
+            self.assertEqual(self._look_up(_PALMA), {_PALMA: _PALMA_CITY})
 
 
 if __name__ == "__main__":

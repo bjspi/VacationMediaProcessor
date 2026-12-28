@@ -14,10 +14,12 @@ from ....core.models import (
     Confidence,
     MediaKind,
     MediaPlan,
+    Place,
     PlanStatus,
 )
 from ....metadata import gps_coordinates, has_exif_datetime_values, has_gps
 from ....metadata.camera import camera_model
+from ....metadata.place import place_tags, stored_place
 from ....reports import plan_action_summary
 from ...common.colors import Color
 from ...common.icons import Icon
@@ -114,6 +116,11 @@ def cell_text(plan: MediaPlan, column: Column, settings: AppSettings, original_s
             return CellText(f"{moment:%Y-%m-%d}", f"{moment:%H:%M:%S}") if moment else CellText("")
         case Column.GPS:
             return CellText(_GPS_MARK if has_gps(result.metadata.tags) else "")
+        case Column.PLACE:
+            place = shown_place(plan)
+            if place is None:
+                return CellText("")
+            return CellText(place.city, place.region) if place.city else CellText(str(place))
         case Column.SOURCE:
             return CellText(result.resolved.source)
         case Column.CONFIDENCE:
@@ -138,6 +145,8 @@ def cell_tooltip(plan: MediaPlan, column: Column) -> str | None:
             return str(plan.analysis.item.path)
         case Column.GPS:
             return _gps_tooltip(plan)
+        case Column.PLACE:
+            return _place_tooltip(plan)
         case Column.CONFIDENCE:
             return _confidence_tooltip(plan)
         case Column.ACTION:
@@ -166,6 +175,23 @@ def _gps_tooltip(plan: MediaPlan) -> str | None:
     return tr("GPS: {latitude:.6f}, {longitude:.6f}\nDoppelklick öffnet Google Maps.").format(
         latitude=latitude, longitude=longitude
     )
+
+
+def shown_place(plan: MediaPlan) -> Place | None:
+    """Return the place in a file, or the one a run would write into it."""
+    is_planned = any(action.kind == ActionKind.WRITE_PLACE for action in plan.actions)
+    return stored_place(plan.analysis.metadata.tags) or (plan.analysis.place if is_planned else None)
+
+
+def _place_tooltip(plan: MediaPlan) -> str | None:
+    """Tell whether the place is in the file already, or list the tags that will be written."""
+    place = shown_place(plan)
+    if place is None:
+        return None
+    if stored_place(plan.analysis.metadata.tags) is not None:
+        return rich_tooltip(tr("Steht in der Datei"), paragraphs([str(place)]))
+    tags = [f"<code>{tag}</code>: {escape(text)}" for tag, text in place_tags(place).items()]
+    return rich_tooltip(tr("Wird eingetragen"), f"<ul>{''.join(f'<li>{tag}</li>' for tag in tags)}</ul>")
 
 
 def _confidence_tooltip(plan: MediaPlan) -> str:

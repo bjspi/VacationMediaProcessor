@@ -318,13 +318,32 @@ The pattern lives in the workflow panel under **Metadata and names**. Choose one
 
 A pattern needs year, month, day, hour, minute and second in this order, so that names stay unique and sortable and the app can read them again. What a file does not have is left out together with its separator.
 
-For `{place}`, the app asks [OpenStreetMap](https://nominatim.org/) for the name, once per area of about two kilometres, one request per second, and with coordinates rounded to about 100 metres. The names are kept on your computer. Without `{place}` in the pattern, nothing is looked up. If the service cannot be reached, files are named without the place.
+For `{place}`, the app [looks up the name](#place-names) of the place.
+
+<a id="place-names"></a>
+
+### City and country
+
+A position is only a pair of numbers. Switch on **Write city and country** in the workflow panel under **Metadata and names**, and **Full normalize** also writes the place as text, so that programs such as Lightroom or digiKam can show it and search for it:
+
+| Tag | Example |
+| --- | --- |
+| `XMP-photoshop:City` | Florence |
+| `XMP-photoshop:State` | Tuscany |
+| `XMP-photoshop:Country` | Italy |
+| `XMP-iptcCore:CountryCode` | IT |
+
+- **See it first** — the column **Place** shows what will be written to each file, and its tooltip lists the tags.
+- **Your entries stay** — a city or country that is already in a file is never replaced.
+- **Finished files too** — **Process everything** adds the place to files that were processed without it, without encoding them again.
+
+The names come from [OpenStreetMap](https://nominatim.org/), in the language of the app. Your coordinates are rounded to about 100 metres and sent there, one request per second; files that close to each other share one. The answers are kept on your computer, so each place is only looked up once. As long as the switch is off and the file name pattern has no `{place}`, processing files sends nothing. The Trip Lasso asks the same service for the name of the new folder. If the service cannot be reached, the files stay without a place.
 
 ### Review & control
 
 - **Built‑in preview & evidence** — image and video preview (HEIC/HEIF via libheif, video frames via FFmpeg) plus a per‑file panel showing the resolved time, its confidence, and exactly which metadata tags produced it.
 - **Excel‑style column filters** — click any column header to filter by text or a value list (e.g. show only videos, only files to review, or one date).
-- **Columns your way** — drag a column edge for a fixed width, which survives a restart; all other columns stay automatic and share the space when the window grows. Double‑click the edge to make a column automatic again, right‑click the header to hide or show columns. Type, source, bucket and codec are hidden at first.
+- **Columns your way** — drag a column edge for a fixed width, which survives a restart; all other columns stay automatic and share the space when the window grows. Double‑click the edge to make a column automatic again, right‑click the header to hide or show columns. Type, source, bucket and codec are hidden at first, and the place appears when you switch on writing it.
 - **Previews in the table** — every row shows its picture or video frame. Switch them off (button beside the cards above the table, right‑click on the header, or `Settings > Misc`) for rows of one line, which fit twice as many files on the screen. In the same place, choose whether they are cropped to one shape or show **portrait and landscape** as they are.
 - **Light or dark** — the design follows Windows when the app starts. The sun/moon button and `Settings > Misc` choose one of them for good.
 - **Live status bar** — the current step with its progress, image and video counts with total sizes, and a **before → after** delta once files are processed, so you can see how much space you saved.

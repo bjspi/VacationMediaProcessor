@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+- New switch **Write city and country**: the app writes city, state, country and country code as text into every file with a position, for programs such as Lightroom or digiKam. A new column shows in advance what will be written. A place that is already in a file stays, and finished files can get theirs without being encoded again. The names come from OpenStreetMap. The switch is off by default, because rounded positions are sent there.
+- Places in file names are more exact and in the language of the app, such as `Florence` instead of `Firenze`. The app now asks once per 100 metres instead of once per two kilometres, which takes longer the first time.
 - What the app is doing is easy to see again: the status and a wide progress bar are between the buttons and the table, and the text stands out while files are processed. Since 0.6.0 they were at the bottom of the window, where they were easy to miss.
 - Previews also load while files are processed. So far, files that had not been on the screen before the start only showed an icon until the end.
 - Pictures whose EXIF data refers to a missing thumbnail no longer fail. Samsung's gallery can leave such a reference when it crops a picture, and ExifTool then refuses to change the file. The app now removes the reference and writes a new thumbnail, also when it adds a position. If anything else would be lost, the original stays as it is.
+- A file that another program has changed since the scan is no longer processed. The app asks for another scan instead of replacing your new date, position or city with the old one.
+- The window can no longer freeze for good at the end of a scan or a run. This was very rare and has been possible since at least 0.5.0.
 - If a tool fails, the message names the file and the reason. The whole command is only in the log.
 - Moving files to another drive no longer deletes the original if another program saves a new version of it during the copy.
 

@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from ..core.file_access import replacing
-from ..core.file_ops import require_unchanged_source
+from ..core.file_ops import require_unchanged_since_scan, require_unchanged_source
 from ..core.file_times import restore_file_times
 from ..core.generated_dirs import GENERATED_PREFIX, manifest_dir
 from ..core.i18n import tr
@@ -118,14 +118,16 @@ def _repair_file(
         raise PipelineError(
             tr("Ungültige Zielkoordinate: {latitude}, {longitude}").format(latitude=latitude, longitude=longitude)
         )
+    item = MediaItem(target.path, target.root, target.kind, target.size, target.modified_ns)
     original = target.path.stat()
-    current = _read_one(MediaItem(target.path, target.root, target.kind), settings)
+    current = _read_one(item, settings)
     if current is None:
         raise PipelineError(tr("ExifTool konnte die Datei vor dem Schreiben nicht lesen."))
     if gps_coordinates(current.tags) is not None:
         entry.skipped = True
         entry.readback = current
         return
+    require_unchanged_since_scan(item, original)  # The position may be derived from the old capture time.
     raise_if_cancelled(cancel_callback)
     if backup_run_id is not None:
         entry.backup_path = back_up_source(target.path, target.root, backup_run_id)

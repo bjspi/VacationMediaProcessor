@@ -50,20 +50,14 @@ def discover_media(root: Path, recursive: bool = True) -> list[MediaItem]:
     if any(_is_ignored_dir(part) for part in normalized_root.parts):
         return []
     items = [
-        MediaItem(path=path, root=normalized_root, kind=kind, size=_file_size(path))
+        MediaItem(path=path, root=normalized_root, kind=kind)
         for path in _walk_files(normalized_root, recursive)
         if (kind := classify_media(path)) is not None
     ]
+    for item in items:
+        item.remember_state()
     # Without the suffix, or "a-2.jpg" would come before "a.jpg" and take over its name.
     return sorted(items, key=lambda item: (str(item.path.with_suffix("")).lower(), item.suffix))
-
-
-def _file_size(path: Path) -> int:
-    """Return the size of a file, or 0 if it was removed or locked in the meantime."""
-    try:
-        return path.stat().st_size
-    except OSError:
-        return 0
 
 
 def _walk_files(root: Path, recursive: bool) -> Iterator[Path]:

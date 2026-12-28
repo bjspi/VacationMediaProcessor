@@ -208,8 +208,10 @@ class MediaTable(QTableView):
         self._settings.table_column_widths.clear()
         self._fit_columns()
 
-    def _show_column(self, column: Column, is_shown: bool) -> None:
+    def show_column(self, column: Column, is_shown: bool) -> None:
         """Show or hide a column. A hidden one cannot filter, because nobody would notice."""
+        if is_shown == self._is_shown(column):
+            return
         if is_shown:
             self._settings.table_hidden_columns.remove(column.name)
         else:
@@ -222,7 +224,7 @@ class MediaTable(QTableView):
         settings = self._settings
         menu = OptionsMenu(self)
         columns = {
-            column: menu.add_option(tr(spec.title), self._is_shown(column), partial(self._show_column, column))
+            column: menu.add_option(tr(spec.title), self._is_shown(column), partial(self.show_column, column))
             for column, spec in COLUMNS.items()
         }
         menu.addSeparator()

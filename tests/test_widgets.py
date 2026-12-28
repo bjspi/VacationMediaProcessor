@@ -13,7 +13,7 @@ from PyQt6.QtGui import QColor, QImage
 from PyQt6.QtWidgets import QStyle, QStyleOptionComboBox, QWidget
 
 from tests.qt_app import qt_application
-from vmp.core.models import AppSettings, MediaItem, MediaKind
+from vmp.core.models import AppSettings, MediaItem, MediaKind, Place
 from vmp.gui.common.colors import Color
 from vmp.gui.common.form_rows import choice_combo
 from vmp.gui.common.icons import Icon
@@ -113,7 +113,7 @@ class ClosedWindowTests(unittest.TestCase):
         dialog = QWidget()
         names = FolderNameSuggester(dialog)
         sip.delete(dialog)
-        with patch("vmp.gui.lasso.folder_name.reverse_geocode_place", return_value="Palma"):
+        with patch("vmp.gui.lasso.folder_name.look_up_place", return_value=Place(name="Palma")):
             names._look_up(39.57, 2.65, " 2026", 0)
 
 

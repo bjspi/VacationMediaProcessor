@@ -12,7 +12,7 @@ from ...core.models import AppSettings, MediaPlan
 from ...timestamps.parsing import format_offset
 from ..common.colors import Color, color_values
 from ..common.plan_display import action_label, listed_actions, unlisted_note, video_bucket_label_text
-from .table.cells import status_pill
+from .table.cells import shown_place, status_pill
 
 _UNKNOWN = "—"
 _STYLE = Template("""
@@ -57,6 +57,7 @@ def _facts(plan: MediaPlan, settings: AppSettings) -> str:
         (tr("Zeitzone"), format_offset(resolved.offset) if resolved.offset is not None else _UNKNOWN),
         ("Confidence", resolved.confidence.value.capitalize()),
         (tr("Quelle"), f"<code>{escape(resolved.source or _UNKNOWN)}</code>"),
+        (tr("Ort"), escape(str(shown_place(plan) or _UNKNOWN))),
         (tr("Ziel"), f"<code>{escape(plan.final_path.name if plan.final_path else _UNKNOWN)}</code>"),
     ]
     cells = "".join(f"<tr><td class='muted'>{name}</td><td>{value}</td></tr>" for name, value in rows)

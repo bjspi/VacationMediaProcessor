@@ -44,6 +44,22 @@ class MetadataOptions(OptionGroup):
                 "<li><b>macOS und Linux:</b> mindestens Änderung und Zugriff</li></ul>"
             ),
         )
+        self.place_check = self.add_switch(
+            tr("Ort und Land eintragen"),
+            metadata.write_place,
+            tr(
+                "<p>Schreibt zu jeder GPS-Position auch den Namen des Ortes in die Datei, "
+                "zum Beispiel für die Suche in Lightroom oder digiKam:</p>"
+                "<ul><li><code>XMP-photoshop:City</code></li>"
+                "<li><code>XMP-photoshop:State</code></li>"
+                "<li><code>XMP-photoshop:Country</code></li>"
+                "<li><code>XMP-iptcCore:CountryCode</code></li></ul>"
+                "<p>Die Spalte „Ort“ zeigt vorher, was eingetragen wird. "
+                "Ein Ort, der schon in der Datei steht, bleibt.</p>"
+                "<p>Die Namen kommen von OpenStreetMap. Dafür wird die Position auf etwa 100 m gerundet "
+                "und dorthin geschickt. Das dauert etwa eine Sekunde für jeden Ort, aber nur beim ersten Mal.</p>"
+            ),
+        )
         self.name_pattern = NamePatternField(metadata.rename_format)
         self.name_pattern.changed.connect(self.changed)
         self.add_widget(self.name_pattern)
@@ -78,6 +94,8 @@ class MetadataOptions(OptionGroup):
         parts = [tr("Tags aufräumen")] if self.cleanup_check.isChecked() else []
         if self.filesystem_dates_check.isChecked():
             parts.append(tr("Dateidatum"))
+        if self.place_check.isChecked():
+            parts.append(tr("Orte"))
         return " · ".join([*parts, f"±{self.tolerance_spin.text()}"])
 
     def store(self, settings: AppSettings) -> None:
@@ -85,6 +103,7 @@ class MetadataOptions(OptionGroup):
         metadata = settings.metadata
         metadata.cleanup_enabled = self.cleanup_check.isChecked()
         metadata.set_filesystem_dates = self.filesystem_dates_check.isChecked()
+        metadata.write_place = self.place_check.isChecked()
         metadata.rename_format = self.name_pattern.pattern()
         metadata.rename_collision_use_subsec = self.collision_subsec_check.isChecked()
         metadata.sanity_tolerance_seconds = self.tolerance_spin.value()

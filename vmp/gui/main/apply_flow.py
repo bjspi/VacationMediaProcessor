@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import QMessageBox
 from ...core.i18n import tr
 from ...core.logging_config import get_logger
 from ...core.models import (
+    JPEG_EXTENSIONS,
     ActionKind,
     ApplyItemUpdate,
     ApplyMode,
@@ -18,6 +19,7 @@ from ...core.models import (
 )
 from ...metadata import metadata_write_tags
 from ...metadata.gps import contradicts_itself, placeholder_tags
+from ...metadata.place import place_to_write
 from ...planner import build_plans
 from ..workers import ApplyWorker, JpegMaintenanceWorker
 from .run_confirmation import RunConfirmation, open_steps
@@ -42,15 +44,18 @@ class ApplyFlowMixin:
     def _open_plans(self) -> list[MediaPlan]:
         """Return the plans of all files that are not finished.
 
-        Earlier versions left a placeholder beside some positions, which only Full normalize corrects.
+        Earlier versions left a placeholder beside some positions, which only Full normalize
+        corrects. The place may also be missing in files that were finished without it.
         """
         self._sync_settings_from_ui()  # The mode may have been changed a moment ago.
-        corrects_positions = self.settings_model.metadata.apply_mode == ApplyMode.FULL_NORMALIZE
+        settings = self.settings_model.metadata
+        corrects_positions = settings.apply_mode == ApplyMode.FULL_NORMALIZE
         return [
             plan
             for plan in self.plans
             if plan.analysis.status != PlanStatus.DONE
             or (corrects_positions and contradicts_itself(plan.analysis.metadata.tags))
+            or place_to_write(plan.analysis, settings) is not None
         ]
 
     def run_all(self) -> None:
@@ -233,7 +238,7 @@ class ApplyFlowMixin:
             analysis.before_correction = None
         if update.original_size is not None and update.current_size is not None:
             self._original_sizes[final_path] = update.original_size
-            analysis.item.size = update.current_size
+            analysis.item.size, analysis.item.modified_ns = update.current_size, update.current_modified_ns
         if update.backup_path is not None:
             self._backup_paths[final_path] = update.backup_path
         self._row_by_path[final_path] = row
@@ -277,6 +282,9 @@ class ApplyFlowMixin:
 
     def on_jpeg_maintenance_finished(self, report: PipelineReport) -> None:
         """Show the JPEG maintenance report."""
+        for result in self.results:
+            if result.item.suffix in JPEG_EXTENSIONS:
+                result.item.remember_size()
         self._set_busy(False)
         self.status_label.setText(tr("JPG Fix (EXIF-Rotation/Thumbnail) abgeschlossen."))
         message = tr("Run: {run_id}\nBearbeitet: {changed}\nÜbersprungen: {skipped}\nFehler: {errors}").format(

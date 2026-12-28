@@ -198,6 +198,7 @@ class OverlayFlowMixin:
         """Analyze a changed file again, keeping what only FFprobe knows about it."""
         row = self._row_by_path[path]
         previous = self.results[row]
+        previous.item.remember_state()
         analysis = analyze_item(previous.item, metadata, self.settings_model.metadata)
         analysis = carry_over_probe_fields(analysis, previous)
         if previous.has_corrected_time:

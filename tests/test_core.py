@@ -815,11 +815,16 @@ class SettingsPersistenceTests(unittest.TestCase):
         self.assertEqual(settings.folder_drop_behavior, "ask")
 
     def test_column_choice_from_before_the_designs_gets_the_new_default(self) -> None:
-        """Back then nothing was hidden; since then an empty list is a choice of the user."""
+        """Back then nothing was hidden; since then an empty list is a choice of the user.
+
+        The column for places is newer than that.
+        """
         for payload, expected in (
             ({"table_hidden_columns": []}, AppSettings().table_hidden_columns),
             ({"table_hidden_columns": ["GPS"]}, ["GPS"]),
             ({"table_hidden_columns": [], "theme": "dark"}, []),
+            ({"table_hidden_columns": ["GPS"], "metadata": {}}, ["GPS", "PLACE"]),
+            ({"table_hidden_columns": ["GPS"], "metadata": {"write_place": True}}, ["GPS"]),
         ):
             with self.subTest(payload=payload), tempfile.TemporaryDirectory() as tmp:
                 settings_file = Path(tmp) / "settings.json"
@@ -1398,7 +1403,7 @@ class MainWindowPostApplyTests(WindowTestCase):
         table = show_table()
         automatic_width = table.columnWidth(Column.ACTION)
         table.setColumnWidth(Column.FILE, 222)  # What dragging the edge does.
-        table._show_column(Column.GPS, False)
+        table.show_column(Column.GPS, False)
         table.resize(1300, 400)
         self.assertEqual(table.columnWidth(Column.FILE), 222)
         self.assertLess(table.columnWidth(Column.ACTION), automatic_width)

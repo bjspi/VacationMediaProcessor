@@ -53,6 +53,8 @@ def action_label(action: PlannedAction, result: AnalysisResult, settings: AppSet
             return tr("Startzeit") if result.resolved.recording_end is not None else tr("Datum aus Name")
         case ActionKind.WRITE_CORRECTED_TIME:
             return tr("Neue Zeit")
+        case ActionKind.WRITE_PLACE:
+            return tr("Ort")
         case ActionKind.METADATA_NORMALIZE:
             return tr("Metadaten")
         case ActionKind.RENAME:

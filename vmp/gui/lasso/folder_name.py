@@ -6,7 +6,8 @@ import threading
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
-from ...gps.places import reverse_geocode_place
+from ...gps.places import look_up_place
+from ...gps.positions import Position
 from ...naming import sanitize_name
 from .trip_selection import TripSelection, centroid_of
 
@@ -52,9 +53,9 @@ class FolderNameSuggester(QObject):
 
     def _look_up(self, latitude: float, longitude: float, year: str, request: int) -> None:
         """Translate the position into a place name (runs on its own thread)."""
-        place = reverse_geocode_place(latitude, longitude)
-        if place:
-            self._found.ready.emit(sanitize_name(f"{place}{year}"), request)
+        place = look_up_place(Position(latitude, longitude))
+        if place is not None and place.name:
+            self._found.ready.emit(sanitize_name(f"{place.name}{year}"), request)
 
     def _deliver(self, name: str, request: int) -> None:
         """Pass on a name unless the selection changed in the meantime."""

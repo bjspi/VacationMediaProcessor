@@ -94,8 +94,9 @@ class WorkerLifecycleMixin:
         if self.worker_thread is None or self.worker is None:
             kill_active_processes()
             return
-        # The window is closing: the interrupted work must not open any dialog afterwards.
+        # The window is closing: the interrupted work must not open any dialog or start anything afterwards.
         self._waiting_folders.clear()
+        self._stop_asking_for_places()
         self.worker.blockSignals(True)
         self.worker.cancel()
         killed = kill_active_processes()

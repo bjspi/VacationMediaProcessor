@@ -14,9 +14,9 @@ vmp/
 │                           # derive) · resolution (decide) · sanity (warnings) ·
 │                           # correction (times the user corrected) ·
 │                           # note (the comment that marks a finished file)
-├─ metadata/                # __init__ (ExifTool read + analysis) · writing · gps · camera
+├─ metadata/                # __init__ (ExifTool read + analysis) · writing · gps · place · camera
 ├─ gps/                     # positions (geometry) · records · suggestions (clusters, interpolation) ·
-│                           # places (names from OpenStreetMap)
+│                           # places (city and country from OpenStreetMap)
 ├─ tools/                   # __init__ (ExifTool write) · image (NConvert) · video (FFmpeg) ·
 │                           # validation (check results before they replace an original) ·
 │                           # exiftool_release (download and verify a newer ExifTool)
@@ -77,8 +77,10 @@ vmp/
 - **Unknown time zones of videos:** the header of an MP4 is UTC by definition, but without a
   zone only local time is known. The note in the comment says so, and the next scan reads the
   header as local time.
-- **Names of places:** the planner never waits for the network. It leaves the place out until
-  a worker has looked it up and stored it in the analysis; then the names are planned again.
+- **Places:** the planner never waits for the network. It leaves the place out until
+  a worker has looked it up and stored it in the analysis; then the files are planned again.
+  `metadata/place.py` alone decides whether a place is written, so the plan, the table, the
+  lookup and the tags cannot disagree. A place that is already in a file always wins.
 - **Metadata of converted pictures:** the EXIF data is copied as one block, everything else
   tag by tag, and both the copy and the edits run in one ExifTool process. Copied tag by
   tag, pictures with two EXIF blocks or duplicate maker notes lose data.
@@ -104,7 +106,8 @@ vmp/
   is added. Qt converts the closest native window to one for the graphics card; otherwise
   that is the main window, which disappears for a moment.
 - **Threading:** all pipeline work runs on QThread workers communicating via
-  signals; previews/thumbnails decode QImages on daemon threads and marshal
+  signals. The worker object itself stays in the GUI thread, which also deletes it: deleted
+  in its own thread, it can deadlock with the window (lock of Qt against the GIL); previews/thumbnails decode QImages on daemon threads and marshal
   results through relays. Only the GUI thread touches widgets or QPixmaps.
 - **i18n:** German is the source language; `core/i18n.py` translates at
   widget-build time from JSON catalogs in `vmp/assets/i18n/`.

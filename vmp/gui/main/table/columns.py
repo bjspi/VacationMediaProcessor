@@ -15,13 +15,14 @@ class Column(IntEnum):
     FILE = 2
     DATE = 3
     GPS = 4
-    SOURCE = 5
-    CONFIDENCE = 6
-    ACTION = 7
-    TARGET = 8
-    BUCKET = 9
-    CODEC = 10
-    SIZE = 11
+    PLACE = 5
+    SOURCE = 6
+    CONFIDENCE = 7
+    ACTION = 8
+    TARGET = 9
+    BUCKET = 10
+    CODEC = 11
+    SIZE = 12
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +46,7 @@ COLUMNS: Mapping[Column, ColumnSpec] = {
     Column.FILE: ColumnSpec("Datei", minimum=130, shrink_priority=3, maximum=380),
     Column.DATE: ColumnSpec("Datum", minimum=92, shrink_priority=1, maximum=200),
     Column.GPS: ColumnSpec("GPS", minimum=56),
+    Column.PLACE: ColumnSpec("Ort", minimum=110, shrink_priority=5, maximum=160),
     Column.SOURCE: ColumnSpec("Quelle", minimum=70, shrink_priority=5, maximum=200),
     Column.CONFIDENCE: ColumnSpec("Conf", minimum=60),
     Column.ACTION: ColumnSpec("Aktion", minimum=114, shrink_priority=6, maximum=800),

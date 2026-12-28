@@ -9,7 +9,9 @@ import tempfile
 from pathlib import Path
 
 from .generated_dirs import GENERATED_PREFIX
+from .i18n import tr
 from .logging_config import get_logger
+from .models import MediaItem
 
 LOGGER = get_logger(__name__)
 
@@ -23,6 +25,16 @@ def require_unchanged_source(source: Path, original: os.stat_result) -> None:
         or current.st_mtime_ns != original.st_mtime_ns
     ):
         raise OSError(f"Source changed during processing: {source}")
+
+
+def require_unchanged_since_scan(item: MediaItem, current: os.stat_result) -> None:
+    """Refuse a file another program has changed since it was scanned.
+
+    What is planned and written depends on what the scan read. It would replace the new
+    capture time, position or city with the old one.
+    """
+    if item.modified_ns and (current.st_size, current.st_mtime_ns) != (item.size, item.modified_ns):
+        raise OSError(tr("Die Datei wurde seit dem Scan geändert. Bitte den Ordner neu scannen."))
 
 
 def _rename_no_replace(source: Path, target: Path) -> None:

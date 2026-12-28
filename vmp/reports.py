@@ -23,7 +23,7 @@ from .video_rules import crf_for_video, video_bucket_label
 _RESOLUTION_CLASSES = ((3200, "4K"), (2200, "QHD"), (1600, "FHD"), (1120, "HD"))
 
 # What a summary names even if nothing but metadata is written.
-_NOTABLE_ACTIONS = (ActionKind.REVIEW, ActionKind.WRITE_CORRECTED_TIME, ActionKind.RENAME)
+_NOTABLE_ACTIONS = (ActionKind.REVIEW, ActionKind.WRITE_CORRECTED_TIME, ActionKind.WRITE_PLACE, ActionKind.RENAME)
 
 
 def plan_action_summary(plan: MediaPlan) -> str:

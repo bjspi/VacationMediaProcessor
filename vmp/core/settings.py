@@ -67,6 +67,10 @@ def settings_from_payload(payload: dict[str, Any]) -> AppSettings:
     if "theme" not in payload and not settings.table_hidden_columns:
         # Saved before the table was redesigned, which made some columns redundant.
         settings.table_hidden_columns = AppSettings().table_hidden_columns
+    metadata = payload.get("metadata")
+    if isinstance(metadata, dict) and "write_place" not in metadata and "PLACE" not in settings.table_hidden_columns:
+        # Saved before places could be written. Their column appears together with the switch.
+        settings.table_hidden_columns.append("PLACE")
     gps = settings.gps_repair
     # What needs no review must not be rejected by the stricter-looking review limits.
     gps.review_single_max_minutes = max(gps.review_single_max_minutes, gps.single_safe_minutes)
