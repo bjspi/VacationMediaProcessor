@@ -25,7 +25,7 @@ from PyQt6.QtWidgets import QDialog, QMessageBox
 from tests.main_window import WindowTestCase
 from tests.qt_app import qt_application
 from vmp.core.file_times import set_file_times
-from vmp.core.i18n import DEFAULT_LANGUAGE, init_language
+from vmp.core.i18n import DEFAULT_LANGUAGE
 from vmp.core.models import (
     ActionKind,
     AnalysisResult,
@@ -1325,8 +1325,8 @@ class MainWindowPostApplyTests(WindowTestCase):
 
     def test_other_design_keeps_the_open_files_and_what_is_shown_of_them(self) -> None:
         self.addCleanup(apply_design, qt_application(), "light")
-        self.addCleanup(init_language, DEFAULT_LANGUAGE)  # The new window loads the language of the system.
         window = self._window_with_two_files()
+        window.settings_model.language = DEFAULT_LANGUAGE  # Filters only stay while the texts are the same.
         window.overview.choose(FileGroup.IMAGES)
         window.table._set_filter(Column.FILE, ColumnFilter(contains="b"))
         window.table.selectRow(1)
