@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from PyQt6 import sip
+
 from tests.qt_app import qt_application
 from vmp.core.models import AppSettings
 from vmp.gui.main.window import MainWindow
@@ -35,4 +37,12 @@ class WindowTestCase(unittest.TestCase):
             patch("vmp.gui.main.window.setup_gui_logging"),
             patch("vmp.gui.main.window.resolve_executable", return_value="tool"),
         ):
-            return MainWindow()
+            window = MainWindow()
+        self.addCleanup(_delete, window)
+        return window
+
+
+def _delete(window: MainWindow) -> None:
+    """Delete a window at once; its timers would otherwise start work in the middle of a later test."""
+    if not sip.isdeleted(window):
+        sip.delete(window)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QThread
+from PyQt6.QtCore import Qt, QThread
 from PyQt6.QtWidgets import QMessageBox
 
 from ...core.i18n import tr
@@ -18,10 +18,14 @@ class WorkerLifecycleMixin:
     """Single-slot worker thread management: start, guard, abort, progress, busy UI."""
 
     def _start_worker(self, worker, finished_slot) -> None:
-        """Move a worker onto a fresh QThread with the standard signal wiring."""
+        """Run a worker on a fresh QThread with the standard signal wiring.
+
+        Only its work runs there. The worker itself belongs to the thread of the window, which
+        also deletes it: deleted in its own thread, it could hold a lock of Qt while waiting for
+        Python, and the window the other way round. Then the window would freeze for good.
+        """
         thread = QThread(self)
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
+        thread.started.connect(worker.run, Qt.ConnectionType.DirectConnection)
         worker.progress.connect(self.on_progress)
         # Request event-loop shutdown before scheduling potentially modal GUI
         # result handlers. This prevents nested dialogs from re-entering the
@@ -93,7 +97,7 @@ class WorkerLifecycleMixin:
         # The window is closing: the interrupted work must not open any dialog afterwards.
         self._waiting_folders.clear()
         self.worker.blockSignals(True)
-        self.worker_thread.requestInterruption()
+        self.worker.cancel()
         killed = kill_active_processes()
         LOGGER.warning("Abort requested: killed %s external process(es)", killed)
         self.worker_thread.quit()

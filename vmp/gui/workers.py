@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import threading
 from pathlib import Path
 
 from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
@@ -35,6 +36,11 @@ class Worker(QObject):
     def __init__(self, settings: AppSettings) -> None:
         super().__init__()
         self._settings = copy.deepcopy(settings)
+        self._cancelled = threading.Event()
+
+    def cancel(self) -> None:
+        """Ask the work to stop at the next point where that is safe."""
+        self._cancelled.set()
 
     @pyqtSlot()
     def run(self) -> None:
@@ -61,8 +67,7 @@ class Worker(QObject):
 
     def _is_cancelled(self) -> bool:
         """Return whether the user aborted the run."""
-        thread = self.thread()
-        return thread is not None and thread.isInterruptionRequested()
+        return self._cancelled.is_set()
 
 
 class ScanWorker(Worker):

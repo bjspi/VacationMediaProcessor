@@ -2563,7 +2563,7 @@ class ReentrancyGuardTests(WindowTestCase):
         with patch("vmp.gui.main.worker_lifecycle.kill_active_processes", return_value=2):
             window._abort_running_work()
 
-        thread.requestInterruption.assert_called_once()
+        window.worker.cancel.assert_called_once()
         thread.quit.assert_called_once()
         thread.wait.assert_called_once_with(1000)
         thread.terminate.assert_not_called()
