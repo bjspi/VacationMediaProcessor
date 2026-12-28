@@ -34,6 +34,7 @@ class RowPreviews(QObject):
         super().__init__(parent)
         self._settings = settings
         self._size = QSize()
+        self._is_whole = False
         self._pictures: dict[Path, QPixmap] = {}
         self._requested: set[Path] = set()
         self._token = 0
@@ -43,11 +44,12 @@ class RowPreviews(QObject):
         self._relay = ThumbRelay()
         self._relay.ready.connect(self._decoded)
 
-    def set_size(self, size: QSize) -> None:
-        """Change the size of all previews."""
-        if size != self._size:
-            self._size = size
+    def set_look(self, size: QSize, *, is_whole: bool = False) -> None:
+        """Change the size of all previews, and whether they show the whole picture or its middle."""
+        if (size, is_whole) != (self._size, self._is_whole):
+            self._size, self._is_whole = size, is_whole
             self.forget_all()
+            self.changed.emit()
 
     def picture(self, item: MediaItem) -> QPixmap:
         """Return the preview of a file, or a placeholder until it is decoded."""
@@ -55,7 +57,7 @@ class RowPreviews(QObject):
         if known is not None:
             return known
         self._request(item.path)
-        return self._placeholder(item.kind)
+        return preview_placeholder(item.kind, self._size)
 
     def move(self, old: Path, new: Path) -> None:
         """Keep the preview of a file that got another name."""
@@ -108,42 +110,65 @@ class RowPreviews(QObject):
             return
         if len(self._pictures) >= _MAX_REMEMBERED:
             del self._pictures[next(iter(self._pictures))]
-        self._pictures[Path(path)] = self._rounded(image)
+        draw = whole_preview if self._is_whole else rounded_preview
+        self._pictures[Path(path)] = draw(image, self._size)
         self.changed.emit()
 
-    def _rounded(self, image: QImage) -> QPixmap:
-        """Cut out the middle of an image and round its corners."""
-        size = self._size * _PIXEL_RATIO
-        scaled = image.scaled(
-            size, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation
-        )
-        middle = QRect(0, 0, size.width(), size.height())
-        middle.moveCenter(scaled.rect().center())
-        picture, painter = self._empty_picture()
-        painter.drawImage(QRectF(0, 0, self._size.width(), self._size.height()), scaled, QRectF(middle))
-        painter.end()
-        return picture
 
-    def _placeholder(self, kind: MediaKind) -> QPixmap:
-        """Return an icon on a soft background."""
-        picture, painter = self._empty_picture()
-        area = QRect(0, 0, self._size.width(), self._size.height())
-        painter.fillRect(area, QColor(Color.CONTROL.css))
-        icon = Icon.IMAGE if kind == MediaKind.IMAGE else Icon.VIDEO
-        place = QRect(0, 0, _PLACEHOLDER_ICON_SIZE, _PLACEHOLDER_ICON_SIZE)
-        place.moveCenter(area.center())
-        painter.drawPixmap(place, icon_pixmap(icon, Color.TEXT_FAINT, _PLACEHOLDER_ICON_SIZE, _PIXEL_RATIO))
-        painter.end()
-        return picture
+def rounded_preview(image: QImage, size: QSize) -> QPixmap:
+    """Cut out the middle of an image and round its corners, so that all previews have the same shape."""
+    pixels = size * _PIXEL_RATIO
+    scaled = image.scaled(
+        pixels, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation
+    )
+    middle = QRect(0, 0, pixels.width(), pixels.height())
+    middle.moveCenter(scaled.rect().center())
+    picture, painter = _empty_picture(size)
+    painter.drawImage(QRectF(0, 0, size.width(), size.height()), scaled, QRectF(middle))
+    painter.end()
+    return picture
 
-    def _empty_picture(self) -> tuple[QPixmap, QPainter]:
-        """Return a transparent picture and a painter that stays inside its round corners."""
-        picture = QPixmap(self._size * _PIXEL_RATIO)
-        picture.setDevicePixelRatio(_PIXEL_RATIO)
-        picture.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(picture)
-        painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
-        corners = QPainterPath()
-        corners.addRoundedRect(QRectF(0, 0, self._size.width(), self._size.height()), _CORNER_RADIUS, _CORNER_RADIUS)
-        painter.setClipPath(corners)
-        return picture, painter
+
+def whole_preview(image: QImage, size: QSize) -> QPixmap:
+    """Show all of an image on a soft background, so that portrait and landscape differ at first sight.
+
+    The background gives every preview the same outline, or the rows would look restless.
+    """
+    area = QRect(0, 0, size.width(), size.height())
+    place = QRect(0, 0, 0, 0)
+    place.setSize(image.size().scaled(size, Qt.AspectRatioMode.KeepAspectRatio))
+    place.moveCenter(area.center())
+    scaled = image.scaled(
+        place.size() * _PIXEL_RATIO, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation
+    )
+    picture, painter = _empty_picture(size)
+    painter.fillRect(area, QColor(Color.CONTROL.css))
+    painter.drawImage(place, scaled)
+    painter.end()
+    return picture
+
+
+def preview_placeholder(kind: MediaKind, size: QSize) -> QPixmap:
+    """Return an icon on a soft background for a file whose preview is not decoded yet."""
+    picture, painter = _empty_picture(size)
+    area = QRect(0, 0, size.width(), size.height())
+    painter.fillRect(area, QColor(Color.CONTROL.css))
+    icon = Icon.IMAGE if kind == MediaKind.IMAGE else Icon.VIDEO
+    place = QRect(0, 0, _PLACEHOLDER_ICON_SIZE, _PLACEHOLDER_ICON_SIZE)
+    place.moveCenter(area.center())
+    painter.drawPixmap(place, icon_pixmap(icon, Color.TEXT_FAINT, _PLACEHOLDER_ICON_SIZE, _PIXEL_RATIO))
+    painter.end()
+    return picture
+
+
+def _empty_picture(size: QSize) -> tuple[QPixmap, QPainter]:
+    """Return a transparent picture and a painter that stays inside its round corners."""
+    picture = QPixmap(size * _PIXEL_RATIO)
+    picture.setDevicePixelRatio(_PIXEL_RATIO)
+    picture.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(picture)
+    painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+    corners = QPainterPath()
+    corners.addRoundedRect(QRectF(0, 0, size.width(), size.height()), _CORNER_RADIUS, _CORNER_RADIUS)
+    painter.setClipPath(corners)
+    return picture, painter

@@ -50,6 +50,7 @@ class _Resolution:
     local_sources: tuple[str, ...] = ()
     utc_sources: tuple[str, ...] = ()
     offset_sources: tuple[str, ...] = ()
+    recording_end: datetime | None = None
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -261,6 +262,8 @@ def _correct_end_of_recording(state: _Resolution, tags: dict[str, Any]) -> bool:
     explains_more = drift_as_start - drift_as_end >= _CLIP_END_DRIFT_SECONDS
     if drift_as_end > _CLIP_END_DRIFT_SECONDS or not explains_more or not is_plausible_timezone_offset(offset):
         return False
+    if set(state.local_sources) == {FILENAME_SOURCE}:
+        state.recording_end = state.utc_dt + offset
     state.utc_dt = state.local_dt - offset
     state.set_offset(offset)
     state.notes.append("Container timestamp is end-of-recording; corrected UTC to capture start using video duration.")
@@ -274,6 +277,7 @@ def _correct_end_of_samsung_recording(state: _Resolution, kind: MediaKind, tags:
     if kind != MediaKind.VIDEO or state.local_dt is None or duration is None or not is_from_container:
         return
     if has_samsung_tags(tags):
+        state.recording_end = state.local_dt
         state.local_dt -= timedelta(seconds=round(duration))
         state.notes.append("Samsung dates a clip with the end of the recording; subtracted the video duration.")
 
@@ -325,6 +329,7 @@ def _finish(
         local_sources=state.local_sources,
         offset_sources=state.offset_sources,
         utc_sources=state.utc_sources,
+        recording_end=state.recording_end,
     )
 
 

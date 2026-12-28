@@ -143,6 +143,13 @@ def needs_filename_exif_write(result: AnalysisResult, settings: AppSettings) -> 
     return set(resolved.local_sources) == {FILENAME_SOURCE}
 
 
+def _filename_date_description(result: AnalysisResult) -> str:
+    """Return why the date in the name of a file is written into it."""
+    if result.resolved.recording_end is not None:
+        return tr("Beginn der Aufnahme aus dem Dateinamen eintragen; im Video steht bisher nur ihr Ende")
+    return tr("Aufnahmedatum aus dem Dateinamen in EXIF/Container-Metadaten schreiben")
+
+
 def _image_conversion_description(result: AnalysisResult, settings: AppSettings) -> str:
     """Return a source-specific image conversion description."""
     suffix = result.item.suffix
@@ -288,7 +295,7 @@ def _plan_full_normalize(result: AnalysisResult, settings: AppSettings, reserved
     if needs_video_transcode(result, settings):
         actions.extend(_video_actions(result, settings, target))
     if needs_filename_exif_write(result, settings):
-        description = tr("Aufnahmedatum aus dem Dateinamen in EXIF/Container-Metadaten schreiben")
+        description = _filename_date_description(result)
         actions.append(_action(result, ActionKind.WRITE_EXIF_FROM_FILENAME, description, target))
     if result.before_correction is not None:
         description = describe_correction(result.before_correction.resolved, result.resolved)

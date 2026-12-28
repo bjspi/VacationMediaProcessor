@@ -56,7 +56,7 @@ class ReferenceList(QWidget):
         super().__init__()
         self._candidates = sorted(candidates, key=lambda result: result.resolved.local_dt)
         self._previews = RowPreviews(settings, self)
-        self._previews.set_size(_PREVIEW_SIZE)
+        self._previews.set_look(_PREVIEW_SIZE)
         self._model = _ReferenceModel(self._previews, self)
         self._view = QListView()
         self._view.setModel(self._model)

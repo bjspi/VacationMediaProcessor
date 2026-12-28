@@ -117,6 +117,10 @@ class MiscTab(SettingsTab):
         )
         self.previews_check = QCheckBox(tr("Vorschaubilder in der Tabelle"))
         self.previews_check.setChecked(settings.table_previews)
+        self.whole_previews_check = QCheckBox(tr("Vorschaubilder in Hoch- und Querformat statt zugeschnitten"))
+        self.whole_previews_check.setChecked(settings.table_previews_whole)
+        self.whole_previews_check.setEnabled(settings.table_previews)
+        self.previews_check.toggled.connect(self.whole_previews_check.setEnabled)
         self.folder_drop_combo = choice_combo(
             settings.folder_drop_behavior,
             ((tr("Nachfragen"), "ask"), (tr("Ordner ergänzen"), "add"), (tr("Vorhandene Liste ersetzen"), "replace")),
@@ -139,6 +143,7 @@ class MiscTab(SettingsTab):
         self.form.addRow(tr("Sprache / Language"), self.language_combo)
         self.form.addRow("Design", self.theme_combo)
         self.form.addRow("", self.previews_check)
+        self.form.addRow("", self.whole_previews_check)
         self.form.addRow(QLabel(tr("Drag & Drop bei geöffneter Liste")), self.folder_drop_combo)
         self._add_stepper_row(tr("Tabellenschrift"), self.table_font_spin)
         self.form.addRow("Lasso Thumbnail Cache", self.lasso_cache_combo)
@@ -171,6 +176,7 @@ class MiscTab(SettingsTab):
         settings.language = str(self.language_combo.currentData())
         settings.theme = str(self.theme_combo.currentData())
         settings.table_previews = self.previews_check.isChecked()
+        settings.table_previews_whole = self.whole_previews_check.isChecked()
         settings.folder_drop_behavior = str(self.folder_drop_combo.currentData())
         settings.table_font_size = self.table_font_spin.value()
         settings.lasso_thumbnail_cache_mode = str(self.lasso_cache_combo.currentData())

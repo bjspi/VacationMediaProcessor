@@ -163,7 +163,7 @@ class MainWindow(
         self._update_badges()
 
     def _show_tool_status(self) -> None:
-        """Say above the table whether all required external tools were found."""
+        """Say in the status bar whether all required external tools were found."""
         missing = _missing_pipeline_tools(self.settings_model)
         if not missing:
             self.status_label.setText(tr("Bereit. Pipeline-Tools gefunden – Ordner öffnen und loslegen."))

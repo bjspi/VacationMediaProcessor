@@ -92,8 +92,10 @@ class VideoOptions(OptionGroup):
             "Audio",
             self.audio_codec_combo,
             tr(
-                "Audio-Codec der Tonspur beim Transcode. AAC ist effizient und sehr breit kompatibel; "
-                "AC3 ist v. a. für 5.1/TV interessant; 'Original behalten' kopiert die Tonspur unverändert."
+                "<p>Format der Tonspur beim Konvertieren:</p>"
+                "<ul><li><b>AAC:</b> effizient und sehr breit kompatibel</li>"
+                "<li><b>AC3:</b> vor allem für 5.1-Ton am Fernseher</li>"
+                "<li><b>Original behalten:</b> kopiert die Tonspur unverändert</li></ul>"
             ),
         )
         bitrate_block = self.add_block()

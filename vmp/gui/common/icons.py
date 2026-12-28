@@ -25,6 +25,7 @@ class Icon(StrEnum):
 
     ADJUST = "sliders-horizontal"
     CLOSED = "chevron-right"
+    COLUMNS = "columns-3"
     DATE_MISSING = "calendar-x"
     DONE = "circle-check"
     EXPLORER = "external-link"

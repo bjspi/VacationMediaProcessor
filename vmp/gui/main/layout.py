@@ -5,24 +5,25 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLayout,
     QProgressBar,
     QScrollArea,
     QSplitter,
     QStackedWidget,
     QStatusBar,
     QTextEdit,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from ...core.i18n import tr
+from ..common.colors import Color
 from ..common.icons import Icon, themed_icon
 from ..common.preview_pane import PreviewController, PreviewLabel
 from ..common.widgets import ElidedLabel
@@ -37,10 +38,11 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 _SPACING = 10
 _WINDOW_MARGIN = 16
-_SIDE_WIDTH = 390
 _MIN_SIDE_WIDTH = 350
 _MIN_PREVIEW_HEIGHT = 200
 _MIN_DETAILS_HEIGHT = 150
+_PROGRESS_WIDTH = 240
+_VIEW_ICON_SIZE = QSize(18, 18)
 
 
 def build_ui(window: MainWindow) -> None:
@@ -52,7 +54,8 @@ def build_ui(window: MainWindow) -> None:
     window.splitter.setHandleWidth(_SPACING)
     window.splitter.setStretchFactor(0, 1)
     window.splitter.setStretchFactor(1, 0)
-    window.splitter.setSizes([window.width() - _SIDE_WIDTH, _SIDE_WIDTH])
+    side_width = window.settings_model.sidebar_width
+    window.splitter.setSizes([max(window.width() - side_width, 0), side_width])
     root = QWidget()
     layout = QHBoxLayout(root)
     layout.setContentsMargins(_WINDOW_MARGIN, 14, _WINDOW_MARGIN, 4)
@@ -117,53 +120,18 @@ def _work_panel(window: MainWindow) -> QWidget:
     start_page.folderChosen.connect(window.open_folder)
     window.pages = QStackedWidget()
     window.pages.addWidget(start_page)
-    window.pages.addWidget(_files_page(window))
+    window.pages.addWidget(_files_panel(window))
     panel = QWidget()
     layout = QVBoxLayout(panel)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(_SPACING)
     layout.addWidget(build_header(window))
-    layout.addLayout(_progress_row(window))
     layout.addWidget(window.pages, 1)
     return panel
 
 
-def _files_page(window: MainWindow) -> QWidget:
-    """Build the overview and the table."""
-    table_panel = _table_panel(window)
-    window.overview = Overview()
-    window.overview.groupChosen.connect(window.table.show_group)
-    page = QWidget()
-    layout = QVBoxLayout(page)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(_SPACING)
-    layout.addWidget(window.overview)
-    layout.addWidget(table_panel, 1)
-    return page
-
-
-def _progress_row(window: MainWindow) -> QLayout:
-    """Build the status text and the progress bar, which is only visible during work."""
-    window.progress = QProgressBar()
-    window.progress.setRange(0, 100)
-    window.progress.setTextVisible(False)
-    # The space stays reserved, so that nothing jumps when work starts.
-    policy = window.progress.sizePolicy()
-    policy.setRetainSizeWhenHidden(True)
-    window.progress.setSizePolicy(policy)
-    window.progress.hide()
-    window.status_label = ElidedLabel(tr("Bereit. Settings rechts kannst du schon vorbereiten."))
-    window.status_label.setObjectName("statusLabel")
-    column = QVBoxLayout()
-    column.setContentsMargins(4, 0, 4, 0)
-    column.setSpacing(5)
-    column.addWidget(window.status_label)
-    column.addWidget(window.progress)
-    return column
-
-
-def _table_panel(window: MainWindow) -> QWidget:
-    """Build the media table and connect what the user does with it."""
+def _files_panel(window: MainWindow) -> QWidget:
+    """Build the media table with the cards that filter it, and connect what the user does with them."""
     window.table = MediaTable(window.settings_model)
     window.table.removalRequested.connect(window.remove_selected_rows_from_table)
     # The dialog must not open before Windows has finished the drag.
@@ -171,13 +139,32 @@ def _table_panel(window: MainWindow) -> QWidget:
     window.table.rowsSelected.connect(window.update_selection)
     window.table.doubleClicked.connect(window._on_table_double_clicked)
     window.table.customContextMenuRequested.connect(window._show_table_context_menu)
+    window.overview = Overview()
+    window.overview.setContentsMargins(6, 6, 6, 0)
+    window.overview.groupChosen.connect(window.table.show_group)
     panel = QFrame()
     panel.setObjectName("tablePanel")
     layout = QVBoxLayout(panel)
     layout.setContentsMargins(4, 4, 4, 4)
-    layout.setSpacing(0)
-    layout.addWidget(window.table)
+    layout.setSpacing(4)
+    top_row = QHBoxLayout()
+    top_row.addWidget(window.overview, 1)
+    top_row.addWidget(_view_button(window.table), alignment=Qt.AlignmentFlag.AlignVCenter)
+    layout.addLayout(top_row)
+    layout.addWidget(window.table, 1)
     return panel
+
+
+def _view_button(table: MediaTable) -> QToolButton:
+    """Build the visible way to the menu that a right click on the table header opens."""
+    button = QToolButton()
+    button.setObjectName("viewButton")
+    button.setIcon(themed_icon(Icon.COLUMNS, Color.TEXT_MUTED))
+    button.setIconSize(_VIEW_ICON_SIZE)
+    button.setToolTip(tr("Spalten und Vorschaubilder"))
+    button.setAccessibleName(tr("Spalten und Vorschaubilder"))
+    button.clicked.connect(lambda: table.open_view_menu(button.mapToGlobal(button.rect().bottomLeft())))
+    return button
 
 
 def _side_panel(window: MainWindow) -> QWidget:
@@ -205,7 +192,7 @@ def _side_panel(window: MainWindow) -> QWidget:
     layout.addWidget(preview, 3)
     layout.addWidget(window.details, 2)
 
-    scroll = QScrollArea()
+    scroll = window.side_scroll = QScrollArea()
     scroll.setObjectName("sideScroll")
     scroll.setWidgetResizable(True)
     scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -216,10 +203,19 @@ def _side_panel(window: MainWindow) -> QWidget:
 
 
 def _status_bar(window: MainWindow) -> QStatusBar:
-    """Build the bottom bar with media counts and sizes."""
-    window.stats_label = QLabel(tr("Bereit"))
+    """Build the bottom bar: what the app is doing, its progress during work, and counts and sizes of the files."""
+    window.status_label = ElidedLabel(tr("Bereit. Settings rechts kannst du schon vorbereiten."))
+    window.status_label.setObjectName("statusLabel")
+    window.progress = QProgressBar()
+    window.progress.setRange(0, 100)
+    window.progress.setTextVisible(False)
+    window.progress.setFixedWidth(_PROGRESS_WIDTH)
+    window.progress.hide()
+    window.stats_label = QLabel()
     window.stats_label.setObjectName("statusLabel")
     bar = QStatusBar(window)
     bar.setContentsMargins(_WINDOW_MARGIN, 0, 0, 0)
-    bar.addWidget(window.stats_label, 1)
+    bar.addWidget(window.status_label, 1)
+    bar.addPermanentWidget(window.progress)
+    bar.addPermanentWidget(window.stats_label)
     return bar

@@ -12,9 +12,14 @@ from PyQt6.QtWidgets import QLabel, QSizePolicy
 from ...core.i18n import tr
 from ...core.models import AppSettings
 from .image_decoding import decode_image
+from .thumbnails import ImageCache, ThumbKey, thumb_key
 
 # Sharp on a large screen with a wide side panel; full photos would only cost time.
 _DECODE_SIZE = 1280
+
+# Well over a hundred previews, for as long as the app runs. Not shared with the small thumbnails,
+# which a few large previews would push out.
+_CACHE = ImageCache(512 * 1024 * 1024)
 
 
 class PreviewLabel(QLabel):
@@ -68,7 +73,7 @@ class PreviewController(QObject):
     """Decodes the selected file in the background.
 
     One file at a time is enough: while the user moves quickly through the table, all
-    files but the last one are skipped.
+    files but the last one are skipped. Files seen before are shown at once.
     """
 
     def __init__(self, label: PreviewLabel, settings: AppSettings) -> None:
@@ -88,17 +93,26 @@ class PreviewController(QObject):
     def request(self, path: Path) -> None:
         """Show the preview of a file as soon as it is decoded."""
         self._latest_request += 1
+        key = thumb_key(path, _DECODE_SIZE)
+        known = _CACHE.get(key)
+        if known is not None:
+            self._label.show_picture(QPixmap.fromImage(known))
+            return
         self._label.show_text(tr("Vorschau wird geladen …"))
-        self._pool.submit(self._decode, self._latest_request, path)
+        self._pool.submit(self._decode, self._latest_request, path, key)
 
     def wait_until_idle(self) -> None:
         """Return once no file is open anymore: Windows does not replace a file that somebody is reading."""
         self._pool.submit(lambda: None).result()
 
-    def _decode(self, request: int, path: Path) -> None:
+    def _decode(self, request: int, path: Path, key: ThumbKey) -> None:
         """Decode a file unless another one was selected in the meantime (background thread)."""
-        if request == self._latest_request:
-            self._decoded.ready.emit(request, decode_image(path, self._settings.tools.ffmpeg, _DECODE_SIZE))
+        if request != self._latest_request:
+            return
+        image = decode_image(path, self._settings.tools.ffmpeg, _DECODE_SIZE)
+        if image is not None:
+            _CACHE.put(key, image)
+        self._decoded.ready.emit(request, image)
 
     def _show(self, request: int, image: QImage | None) -> None:
         """Show a decoded image if it still belongs to the selected file."""

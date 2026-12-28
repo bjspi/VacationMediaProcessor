@@ -1,19 +1,20 @@
-"""The design of the app: light or dark, bundled files, the style sheet and a small tweak of the Qt style."""
+"""The design of the app: light or dark, bundled files, the style sheet and what it cannot do in Qt."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from string import Template
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QRect, Qt
 from PyQt6.QtGui import QColor, QPalette
-from PyQt6.QtWidgets import QApplication, QProxyStyle, QStyle
+from PyQt6.QtWidgets import QApplication, QComboBox, QProxyStyle, QStyle, QStyleOption, QStyleOptionComplex, QWidget
 
 from .colors import Color, color_values, use_dark_colors
 
 # Milliseconds before a tooltip appears on hover. Lower than Qt's ~700ms default
 # so the info/overlay hints show up a bit quicker.
 TOOLTIP_WAKEUP_DELAY_MS = 250
+_TOOLTIP_PADDING = 8
 
 # This file lives at vmp/gui/common/theme.py, so the
 # package directory is three levels up. If this module ever moves to a
@@ -51,17 +52,51 @@ def asset_path(name: str) -> Path:
     return _PACKAGE_DIR / "assets" / name
 
 
-class FastTooltipStyle(QProxyStyle):
-    """Proxy style that only shortens the tooltip wake-up delay.
+class AppStyle(QProxyStyle):
+    """The Qt style of the system with other tooltips and lists of combo boxes.
 
-    Wraps the application's existing style, so widget rendering is unchanged; it
-    just returns a smaller value for the tooltip wake-up style hint.
+    Only covers what the style sheet cannot do reliably; everything else looks as before.
     """
 
     def styleHint(self, hint, option=None, widget=None, returnData=None):  # type: ignore[override]
+        """Show tooltips sooner."""
         if hint == QStyle.StyleHint.SH_ToolTip_WakeUpDelay:
             return TOOLTIP_WAKEUP_DELAY_MS
         return super().styleHint(hint, option, widget, returnData)
+
+    def pixelMetric(
+        self, metric: QStyle.PixelMetric, option: QStyleOption | None = None, widget: QWidget | None = None
+    ) -> int:
+        """Keep the text of tooltips away from the edge.
+
+        Qt moves one tooltip from widget to widget and loses a padding of the style sheet on the way.
+        """
+        if metric == QStyle.PixelMetric.PM_ToolTipLabelFrameWidth:
+            return _TOOLTIP_PADDING
+        return super().pixelMetric(metric, option, widget)
+
+    def subControlRect(
+        self,
+        control: QStyle.ComplexControl,
+        option: QStyleOptionComplex | None,
+        part: QStyle.SubControl,
+        widget: QWidget | None = None,
+    ) -> QRect:
+        """Let the list of a combo box grow to the left until its longest entry fits."""
+        area = super().subControlRect(control, option, part, widget)
+        if part == QStyle.SubControl.SC_ComboBoxListBoxPopup and isinstance(widget, QComboBox):
+            area.setLeft(min(area.left(), area.right() + 1 - _list_width(widget)))
+        return area
+
+
+def _list_width(combo: QComboBox) -> int:
+    """Return the width at which the list of a combo box shows every entry in full."""
+    entries = combo.view()
+    entries.ensurePolished()
+    width = entries.sizeHintForColumn(combo.modelColumn()) + entries.width() - entries.contentsRect().width()
+    if combo.count() > combo.maxVisibleItems():
+        width += entries.verticalScrollBar().sizeHint().width()
+    return width
 
 
 def apply_design(app: QApplication, preference: str) -> None:

@@ -28,9 +28,10 @@ class GpsReview:
         self._settings = settings
         self.suggestions: dict[Path, GpsSuggestion] = {}
         self.chosen: set[Path] = set()
+        self.declined: set[Path] = set()
         self.manual: dict[Path, GpsAssignment] = {}
         self.errors: dict[Path, str] = {}
-        # Chosen through "select safe" rather than by hand; stricter limits undo these again.
+        # Chosen because they are safe rather than by hand; stricter limits undo these again.
         self._chosen_as_safe: set[Path] = set()
         self.recalculate()
 
@@ -38,10 +39,16 @@ class GpsReview:
         """Suggest positions again after the limits or the records changed."""
         suggestions = build_gps_suggestions(self.records, self._settings)
         self.suggestions = {suggestion.target.path: suggestion for suggestion in suggestions}
-        no_longer_safe = self._chosen_as_safe - self._safe_paths()
-        self._chosen_as_safe -= no_longer_safe
-        self.chosen = (self.chosen - no_longer_safe) & self.suggestions.keys()
+        chosen_by_hand = (self.chosen - self._chosen_as_safe) & self.suggestions.keys()
+        self.declined &= self.suggestions.keys()
+        self._chosen_as_safe = self._safe_paths() - self.declined - chosen_by_hand
+        self.chosen = chosen_by_hand | self._chosen_as_safe
         self.manual = {path: assignment for path, assignment in self.manual.items() if path in self.suggestions}
+
+    @property
+    def decided(self) -> set[Path]:
+        """Return the files that need no more attention."""
+        return self.chosen | self.declined
 
     def _safe_paths(self) -> set[Path]:
         """Return the files whose suggested position needs no review."""
@@ -49,20 +56,30 @@ class GpsReview:
 
     def choose(self, path: Path, chosen: bool) -> None:
         """Include one file in the write batch or leave it out."""
+        self._chosen_as_safe.discard(path)
         if chosen:
             self.chosen.add(path)
+            self.declined.discard(path)
         else:
             self.chosen.discard(path)
-            self._chosen_as_safe.discard(path)
+            self.declined.add(path)
+
+    def confirm(self, paths: Iterable[Path]) -> None:
+        """Include files with the position they have at the moment; the others stay undecided."""
+        for path in paths:
+            if self.position_of(path) is not None:
+                self.choose(path, True)
 
     def choose_safe(self) -> None:
         """Include every file with a safe suggestion."""
         safe = self._safe_paths()
+        self._chosen_as_safe |= safe - self.chosen
         self.chosen |= safe
-        self._chosen_as_safe |= safe
+        self.declined -= safe
 
     def choose_none(self) -> None:
-        """Leave out all files."""
+        """Leave out all files that were chosen."""
+        self.declined |= self.chosen
         self.chosen.clear()
         self._chosen_as_safe.clear()
 
@@ -76,8 +93,7 @@ class GpsReview:
                 method=GpsSuggestionMethod.MANUAL,
                 anchor_paths=suggestion.anchor_paths,
             )
-            self.chosen.add(path)
-            self._chosen_as_safe.discard(path)
+            self.choose(path, True)
 
     def assignment_for(self, path: Path) -> GpsAssignment | None:
         """Return the position to write for a file: the manual one, else the suggestion."""
@@ -126,6 +142,4 @@ class GpsReview:
                 self.errors[path] = entry.error
             return
         records[path].position = position
-        self.choose(path, False)
-        self.manual.pop(path, None)
         self.errors.pop(path, None)

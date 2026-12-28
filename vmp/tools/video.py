@@ -225,7 +225,9 @@ def transcode_video(
     args.extend(_audio_transcode_args(streams, settings))
     # FFmpeg has no codec name for telemetry and refuses to copy it unless told so.
     args.extend(["-c:s", "copy", "-c:d", "copy", "-copy_unknown"])
-    args.extend(["-map_metadata", "0", "-movflags", "use_metadata_tags+faststart"])
+    # ExifTool copies the keys of phones afterwards. If FFmpeg wrote them too (use_metadata_tags), the
+    # file would have two tables of keys, and players would mix up their values.
+    args.extend(["-map_metadata", "0", "-movflags", "faststart"])
     args.extend(["-vf", _video_filter_graph(streams, max_dimensions, max_fps)])
     if progress_fn is None:
         run_process([*args, str(target)])

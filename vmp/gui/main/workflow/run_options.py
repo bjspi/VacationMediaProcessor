@@ -54,11 +54,11 @@ class RunOptions(OptionGroup):
             ),
         )
         info = tr(
-            "Steuert, welche Arbeitsschritte der Lauf überhaupt ausführen darf:\n"
-            "• Komplett: Bild-/Video-Konvertierung, Metadaten-Schreiben und Rename\n"
-            "• Nur umbenennen: der Dateiinhalt bleibt unverändert\n"
-            "• Nur Samsung aufräumen: nur Samsung-spezifische Aufräumtags und keine Umwandlung\n"
-            "• Samsung + GPS aufräumen: Samsung- und GPS-Bereinigung, ebenfalls ohne Medien-Konvertierung"
+            "<p>Legt fest, was ein Lauf überhaupt tun darf:</p>"
+            "<ul><li><b>Komplett:</b> Bilder und Videos konvertieren, Metadaten schreiben, umbenennen</li>"
+            "<li><b>Nur umbenennen:</b> Der Inhalt der Dateien bleibt unverändert</li>"
+            "<li><b>Nur Samsung aufräumen:</b> Samsung-Tags entfernen, nichts konvertieren</li>"
+            "<li><b>Samsung + GPS aufräumen:</b> Samsung- und GPS-Tags bereinigen, nichts konvertieren</li></ul>"
         )
         self.add_choice(tr("Modus"), self.apply_mode_combo, info)
 

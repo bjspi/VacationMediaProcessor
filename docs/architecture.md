@@ -34,17 +34,20 @@ vmp/
    ├─ workers.py            # QThread workers around the pipeline
    ├─ common/               # colors, icons and theme, widgets, switch, form rows, dialogs and their geometry,
    │                        # image decoding, thumbnails (LRU cache), previews (pane, table rows), file transfer, plan display,
-   │                        # backup discovery, tool launcher, ExifTool update, leaflet_view (map base), map provider
+   │                        # backup discovery, tool launcher, ExifTool update, leaflet_view (map base), map_dialog,
+   │                        # map provider, tooltips
    ├─ main/                 # window (orchestrator) + mixins: scan_flow, apply_flow, plan_refresh,
    │  │                     # settings_flow, diff_actions, overlay_flow, table_actions, time_flow, place_flow, status_stats,
    │  │                     # worker_lifecycle, update_reminder; builders: layout, header, action_bar;
-   │  │                     # start_page, overview (cards), file_groups, log_dock
+   │  │                     # start_page, overview (cards), file_groups, plan_details, log_dock,
+   │  │                     # run_confirmation (question before a run, open manual steps)
    │  ├─ table/             # columns (widths) · model · cells (what a cell says) · delegate (painting) ·
    │  │                     # filter · view
    │  └─ workflow/          # right sidebar: section (foldable) · options (rows of a group) · one module per group
    ├─ lasso/                # Trip Lasso: map, histogram, thumbnail strip, destination, transfer
    ├─ times/                # correcting capture times: dialog · pages (set, shift, reference) · reference list · scope
-   ├─ gps/                  # missing-GPS review: media list, map, limits, review state
+   ├─ gps/                  # missing-GPS review: media list, surroundings (which neighbours to show), timeline, map,
+   │                        # limits, review state
    ├─ pairs/                # Pair Cleanup: rows, comparison, viewer, worker
    └─ settings/             # settings dialog · base (common parts of the tabs) · tabs ·
                             # command_tools (tool paths, ExifTool update)
@@ -91,10 +94,15 @@ vmp/
   and a dark shade. The style sheet, the map pages and the painted widgets receive them by
   name, and `gui/common/icons.py` tints the line icons with them. Texts, colors and icons
   are chosen while widgets are built, so another language or design builds the main window
-  again and hands the session over; no widget needs code for changing later.
+  again and hands over the session and what is shown of it; no widget needs code for
+  changing later. `AppStyle` in `gui/common/theme.py` covers what a style sheet cannot do
+  reliably, such as the space inside tooltips and the width of combo box lists.
 - **Previews in the table:** decoded on background threads for the painted rows only.
   Everything that writes files pauses them first and waits, because Windows does not
   replace a file that is being read.
+- **Dialogs with a map** derive from `MapDialog`, which has its native window before the map
+  is added. Qt converts the closest native window to one for the graphics card; otherwise
+  that is the main window, which disappears for a moment.
 - **Threading:** all pipeline work runs on QThread workers communicating via
   signals; previews/thumbnails decode QImages on daemon threads and marshal
   results through relays. Only the GUI thread touches widgets or QPixmaps.
@@ -109,13 +117,20 @@ turns them into what a user would notice, and `results.py` compares that with th
 results. The facts contain neither coordinates nor serial numbers, so they can be shown to a
 reviewer. Samples and results stay in `temp_samples`, which Git ignores.
 
+`positions.py` measures the GPS suggestions: known positions are hidden, one or several in a
+row, and compared with what is suggested instead. Rules and limits follow these numbers, not
+single cases: a safe suggestion is never looked at, so its worst case counts, not its average.
+
 ## Scan and publication contracts
 
 - The scan worker consumes ordered ExifTool batches. A scan-wide `ReservedNames` hands out rename targets and remembers the next free number of each name. Manual renames of DONE files receive names after the bulk plans. Partial callbacks receive cumulative lists, and the final snapshot replaces the scanned range.
 - Whatever a tool rewrites is only published complete. JPG Fix rotates a picture only if nothing is cropped and no index of further pictures (Multi-Picture Format) would point to the wrong place. It then restores the data behind the picture before touching any tag. Validation compares each video and audio track by its own length, because the total of a container also counts tracks that are not carried over.
 - A tag may only state what is known: without a resolved UTC time or offset, none is written, and what FFmpeg would claim on its own is removed. When local time and offset are known, UTC follows from them, so no two tags of a file contradict each other and a second run changes nothing.
+- A video that only holds the end of its recording has `ResolvedTimestamp.recording_end`. The analysis turns it into a notice for people who do not know the difference, and the plan names the step after the start.
+- Only ExifTool writes the keys of phones (`com.android…`, `com.apple…`) into an encoded video. FFmpeg would add a second table of keys in another place, and players look up the values of one table in the other.
 - A result gets the capture time as its file date, or keeps the file date of the original if that is not wanted or the time is unknown. It never gets the time of processing.
 - Discovery deduplicates resolved paths across roots and prepares pending rows in worker order. During a scan the table refreshes the new rows only. A failed scan drops any remaining placeholders.
 - Apply processes images through a bounded worker pool and videos serially. Only a successful per-item update marks a GUI row DONE. On cancellation the coordinator collects completed jobs and writes the run manifest before propagating cancellation.
+- More evidence never leads to a worse rating of a GPS suggestion, and every suggestion carries its reason and the limits that keep it from being safe. The review shows them as they are.
 - GPS repair works on a same-volume copy with the original basename. It verifies the coordinates and checks the source file state before replacing the original. Temporary directories use the generated-folder prefix to keep them out of scans.
 - Manifest serialization omits dataclass fields marked as secret. Settings persistence uses its own serializer so local credentials survive restarts.

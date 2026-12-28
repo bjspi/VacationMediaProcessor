@@ -204,11 +204,13 @@ class AppSettings:
     read_after_exif: bool = False
     table_font_size: int = _number(10, 7, 20)
     table_previews: bool = True
+    table_previews_whole: bool = False  # portrait stays portrait; otherwise all are cut to one shape
     # Only columns the user resized; all others are fitted automatically.
     table_column_widths: dict[str, int] = field(default_factory=dict)
     # Other columns show the same in short, so these are only of interest for filters.
     table_hidden_columns: list[str] = field(default_factory=lambda: ["TYPE", "SOURCE", "BUCKET", "CODEC"])
     main_window_geometry: str = ""
+    sidebar_width: int = _number(390, 0, 4000)  # 0: folded away
     lasso_window_geometry: str = ""
     pair_window_geometry: str = ""
     pair_viewer_geometry: str = ""
@@ -276,6 +278,7 @@ class ResolvedTimestamp:
     local_sources: tuple[str, ...] = ()
     offset_sources: tuple[str, ...] = ()
     utc_sources: tuple[str, ...] = ()
+    recording_end: datetime | None = None  # local time; only for videos that do not hold their start
 
 
 @dataclass(frozen=True, slots=True)

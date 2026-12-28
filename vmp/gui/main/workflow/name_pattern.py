@@ -44,9 +44,11 @@ class NamePatternField(QWidget):
         self._combo.activated.connect(self._commit)
         self._combo.lineEdit().editingFinished.connect(self._commit)
         info = tr(
-            "%Y Jahr, %m Monat, %d Tag, %H Stunde, %M Minute, %S Sekunde.\n"
-            "{camera} ist das Kameramodell, {place} der Ort. Was eine Datei nicht hat, fällt samt Trennzeichen weg.\n"
-            "Für {place} fragt die App die Koordinaten, auf etwa 100 m gerundet, bei OpenStreetMap ab."
+            "<ul><li><code>%Y</code> Jahr, <code>%m</code> Monat, <code>%d</code> Tag</li>"
+            "<li><code>%H</code> Stunde, <code>%M</code> Minute, <code>%S</code> Sekunde</li>"
+            "<li><code>{camera}</code> Kameramodell, <code>{place}</code> Ort</li></ul>"
+            "<p>Was eine Datei nicht hat, fällt samt Trennzeichen weg.</p>"
+            "<p>Für <code>{place}</code> fragt die App die Koordinaten, auf etwa 100 m gerundet, bei OpenStreetMap ab.</p>"
         )
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

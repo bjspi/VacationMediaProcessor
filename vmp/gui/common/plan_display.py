@@ -1,11 +1,10 @@
-"""Human-readable display strings for plans: sizes, codec cells, details panel."""
+"""Human-readable display strings for plans: states, steps, sizes and codecs."""
 
 from __future__ import annotations
 
 from ...core.i18n import tr
 from ...core.models import ActionKind, AnalysisResult, AppSettings, MediaKind, MediaPlan, PlannedAction, PlanStatus
 from ...reports import display_video_codec, resolution_class
-from ...timestamps.parsing import format_offset
 from ...video_rules import crf_for_video, video_bucket_label
 
 _BYTES_PER_KB = 1024
@@ -41,7 +40,7 @@ def action_label(action: PlannedAction, result: AnalysisResult, settings: AppSet
         case ActionKind.VIDEO_DOWNSCALE:
             return "Full HD"
         case ActionKind.WRITE_EXIF_FROM_FILENAME:
-            return tr("Datum aus Name")
+            return tr("Startzeit") if result.resolved.recording_end is not None else tr("Datum aus Name")
         case ActionKind.WRITE_CORRECTED_TIME:
             return tr("Neue Zeit")
         case ActionKind.METADATA_NORMALIZE:
@@ -59,48 +58,6 @@ def human_size(size: float) -> str:
             return f"{size:.0f} {unit}"
         size /= _BYTES_PER_KB
     return f"{size:.1f} PB"
-
-
-def details_markdown(plan: MediaPlan, settings: AppSettings) -> str:
-    """Build a Markdown-formatted details/action panel for one plan."""
-    result = plan.analysis
-    resolved = result.resolved
-
-    def fmt_dt(value) -> str:
-        return value.strftime("%Y-%m-%d %H:%M:%S") if value else "—"
-
-    lines = [
-        f"## {result.item.path.name}",
-        "",
-        f"**Status:** {status_label(plan)}  ",
-    ]
-    if bucket := video_bucket_label_text(result, settings):
-        lines.append(tr("**Video-Bucket:** {bucket}  ").format(bucket=bucket))
-    lines += [
-        tr("**Aufnahme (Local):** {value}  ").format(value=fmt_dt(resolved.local_dt)),
-        f"**UTC:** {fmt_dt(resolved.utc_dt)}  ",
-        f"**Offset:** {format_offset(resolved.offset) if resolved.offset is not None else '—'}  ",
-        f"**Confidence:** {resolved.confidence.value}  ",
-        tr("**Quelle:** {value}  ").format(value=resolved.source or "—"),
-        tr("**Ziel:** {value}").format(value=plan.final_path.name if plan.final_path else "—"),
-        "",
-        tr("### Aktionen"),
-    ]
-    if plan.actions:
-        lines += [
-            f"{number}. **{action_label(action, result, settings)}** — {action.description}"
-            for number, action in enumerate(plan.actions, start=1)
-        ]
-    else:
-        lines.append(tr("_Keine Aktionen geplant._"))
-    if result.notices:
-        lines += ["", tr("### Hinweise")]
-        lines += [f"- ℹ️ {notice}" for notice in result.notices]
-    if result.warnings:
-        lines += ["", tr("### Warnungen")]
-        lines += [f"- ⚠️ {warning}" for warning in result.warnings]
-    lines += ["", f"`{result.item.path}`"]
-    return "\n".join(lines)
 
 
 def codec_text(result: AnalysisResult) -> str:

@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 
-from PyQt6.QtCore import QMimeData, QPoint, QRect, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QItemSelection, QItemSelectionModel, QMimeData, QPoint, QRect, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor,
     QDrag,
@@ -81,7 +81,9 @@ class MediaTable(QTableView):
         self._header = FilterHeader(self)
         self._header.sectionClicked.connect(self._open_filter)
         self._header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self._header.customContextMenuRequested.connect(self._open_column_menu)
+        self._header.customContextMenuRequested.connect(
+            lambda position: self.open_view_menu(self._header.mapToGlobal(position))
+        )
         self.setHorizontalHeader(self._header)
         self._header.sectionResized.connect(self._column_resized)
         self._header.sectionHandleDoubleClicked.connect(self._fit_automatically)
@@ -122,6 +124,22 @@ class MediaTable(QTableView):
         return sorted(
             index.row() for index in self.selectionModel().selectedRows() if not self.isRowHidden(index.row())
         )
+
+    def take_over_view(self, previous: MediaTable, has_same_texts: bool) -> None:
+        """Filter and select like another table with the same files.
+
+        Filters contain texts of cells, so in another language they would hide the wrong files.
+        """
+        if has_same_texts:
+            self._filters = dict(previous._filters)
+            self._apply_filters()
+        selection = QItemSelection()
+        for row in previous.selected_rows():
+            selection.select(self._model.index(row, 0), self._model.index(row, 0))
+        flags = QItemSelectionModel.SelectionFlag
+        current = self._model.index(previous.currentIndex().row(), 0)
+        self.selectionModel().setCurrentIndex(current, flags.NoUpdate)
+        self.selectionModel().select(selection, flags.ClearAndSelect | flags.Rows)
 
     # -- size of text and columns -------------------------------------------- #
 
@@ -198,8 +216,8 @@ class MediaTable(QTableView):
             self._set_filter(column, ColumnFilter())
         self._fit_columns()
 
-    def _open_column_menu(self, position: QPoint) -> None:
-        """Offer to show and hide columns; the last one has to stay."""
+    def open_view_menu(self, position: QPoint) -> None:
+        """Offer at a place on the screen to change columns and previews; the last column has to stay."""
         shown = [column for column in Column if self._is_shown(column)]
         menu = QMenu(self)
         for column, spec in COLUMNS.items():
@@ -213,15 +231,26 @@ class MediaTable(QTableView):
         previews_action.setCheckable(True)
         previews_action.setChecked(self._settings.table_previews)
         previews_action.toggled.connect(self._show_previews)
+        whole_action = menu.addAction(tr("Hoch- und Querformat zeigen"))
+        whole_action.setCheckable(True)
+        whole_action.setChecked(self._settings.table_previews_whole)
+        whole_action.setEnabled(self._settings.table_previews)
+        whole_action.toggled.connect(self._show_whole_previews)
+        menu.addSeparator()
         reset_action = menu.addAction(tr("Alle Breiten automatisch anpassen"))
         reset_action.setEnabled(bool(self._settings.table_column_widths))
         reset_action.triggered.connect(self._fit_all_automatically)
-        menu.exec(self._header.mapToGlobal(position))
+        menu.exec(position)
         menu.deleteLater()
 
     def _show_previews(self, are_shown: bool) -> None:
         """Switch between high rows with previews and rows with one line."""
         self._settings.table_previews = are_shown
+        self.apply_font_size(self._settings.table_font_size)
+
+    def _show_whole_previews(self, are_whole: bool) -> None:
+        """Switch between whole pictures and their middle, cut to one shape."""
+        self._settings.table_previews_whole = are_whole
         self.apply_font_size(self._settings.table_font_size)
 
     # -- filters ------------------------------------------------------------- #

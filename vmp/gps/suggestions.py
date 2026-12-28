@@ -2,7 +2,8 @@
 
 An *anchor* is a file whose position and capture time are both reliable. In order of
 trust, a suggestion comes from a *cluster* (several anchors showing that nobody moved),
-from two anchors of the same device, from any two anchors, or from a single close one.
+from two anchors of the same device or one that is only seconds away, from any two anchors,
+or from a single close one.
 """
 
 from __future__ import annotations
@@ -24,6 +25,10 @@ from .records import GpsRepairRecord, GpsSuggestion, GpsSuggestionMethod, GpsSug
 _METRES_PER_KM = 1000
 _ONE_MINUTE = timedelta(minutes=1)
 _ONE_HOUR = timedelta(hours=1)
+# Up to here, the smaller unit says more: 90 s instead of 2 min.
+_TWO_MINUTES = timedelta(minutes=2)
+_TWO_HOURS = timedelta(hours=2)
+_TWO_DAYS = timedelta(days=2)
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,10 +39,6 @@ class _Anchor:
     moment: datetime
     position: Position
     device_key: str
-
-    def describe(self, template: str) -> str:
-        """Fill the name and capture time into a translated text."""
-        return template.format(name=self.path.name, time=self.moment.strftime("%H:%M:%S"))
 
 
 # Anchors in chronological order.
@@ -173,10 +174,7 @@ class _Suggester:
         """Return the most trustworthy suggestion for one file."""
         moment = target.reliable_time
         if moment is None:
-            return _manual(
-                target,
-                tr("Manuell · nur Datumsangabe") if target.date_only else tr("Manuell · keine verlässliche Uhrzeit"),
-            )
+            return _without_time(target)
         return (
             self._from_cluster(target, moment)
             or self._from_same_device(target, moment)
@@ -187,8 +185,7 @@ class _Suggester:
         """Use a stay during which the file was taken, whatever device it came from."""
         for cluster in self._clusters:
             if cluster[0].moment < moment <= cluster[-1].moment:
-                before, after = _neighbours(cluster, moment)
-                return self._between(target, moment, before, after, is_cluster=True)
+                return _during_stay(target, moment, cluster)
         return None
 
     def _from_same_device(self, target: GpsRepairRecord, moment: datetime) -> GpsSuggestion | None:
@@ -196,16 +193,30 @@ class _Suggester:
         before, after = self._device_neighbours(target, moment)
         if before is None or after is None:
             return None
-        suggestion = self._between(target, moment, before, after)
-        return suggestion if suggestion.position is not None else None
+        on_the_way = self._between(target, moment, before, after)
+        if on_the_way.status == GpsSuggestionStatus.REVIEW and not self._is_too_fast(before, after):
+            # Seconds after a picture, it does not matter how long the next one takes to follow.
+            beside = self._beside_closest(target, moment, (before, after))
+            if beside is not None and beside.status == GpsSuggestionStatus.SAFE:
+                return beside
+        return on_the_way if on_the_way.position is not None else None
 
     def _from_neighbours(self, target: GpsRepairRecord, moment: datetime) -> GpsSuggestion:
         """Use the closest anchors of any device, or say why none of them helps."""
         before, after = _neighbours(self._anchors, moment)
         if before is None and after is None:
-            return _manual(target, tr("Manuell · keine GPS-Anker"))
+            return _manual(
+                target,
+                tr("Manuell · keine GPS-Anker"),
+                tr("Keine andere Datei hat Position und Uhrzeit. Setze den Pin auf der Karte."),
+            )
         if before is None or after is None:
-            fallback = _manual(target, tr("Manuell · einzelner Anker zu weit entfernt"))
+            fallback = _manual(
+                target,
+                tr("Manuell · einzelner Anker zu weit entfernt"),
+                tr("Die nächste Aufnahme mit Position ist zeitlich zu weit entfernt. Setze den Pin auf der Karte."),
+                (before, after),
+            )
         else:
             fallback = self._between(target, moment, before, after)
         if fallback.position is not None:
@@ -223,82 +234,211 @@ class _Suggester:
             return None, None
         return _neighbours(self._by_device.get(target.device_key, []), moment)
 
-    def _between(
-        self,
-        target: GpsRepairRecord,
-        moment: datetime,
-        before: _Anchor,
-        after: _Anchor,
-        *,
-        is_cluster: bool = False,
-    ) -> GpsSuggestion:
+    def _is_too_fast(self, before: _Anchor, after: _Anchor) -> bool:
+        """Return whether somebody was driving, so that even seconds can mean a different place."""
+        return _speed_kmh(before, after) > self._settings.pair_safe_speed_kmh
+
+    def _between(self, target: GpsRepairRecord, moment: datetime, before: _Anchor, after: _Anchor) -> GpsSuggestion:
         """Suggest the place on the way between two anchors that matches the time."""
         settings = self._settings
         gap = after.moment - before.moment
         distance = distance_km(before.position, after.position)
-        speed = distance / (gap / _ONE_HOUR)
-        minutes = gap / _ONE_MINUTE
         if gap > timedelta(hours=settings.review_pair_max_hours) or distance > settings.review_pair_max_distance_km:
-            return _manual(target, tr("Manuell · Anker zu weit auseinander"))
-        is_same_device = target.device_key != "" and before.device_key == after.device_key == target.device_key
-        is_safe = is_cluster or (
-            is_same_device
-            and minutes <= settings.pair_safe_minutes
-            and distance <= settings.pair_safe_distance_km
-            and speed <= settings.pair_safe_speed_kmh
+            return _manual(
+                target,
+                tr("Manuell · Anker zu weit auseinander"),
+                tr(
+                    "Die nächsten Aufnahmen mit Position liegen zu weit auseinander ({duration}, {distance}). "
+                    "Setze den Pin auf der Karte."
+                ).format(duration=duration_text(gap), distance=distance_text(distance)),
+                (before, after),
+            )
+        doubts = self._doubts_about_pair(target, before, after)
+        reason = tr(
+            "Entstanden zwischen zwei Aufnahmen mit Position, die {distance} und {duration} auseinanderliegen. "
+            "Vorgeschlagen ist der Punkt dazwischen, der zur Uhrzeit passt."
         )
         return GpsSuggestion(
             target=target,
-            status=GpsSuggestionStatus.SAFE if is_safe else GpsSuggestionStatus.REVIEW,
-            method=GpsSuggestionMethod.CLUSTER_SUPPORTED if is_cluster else GpsSuggestionMethod.INTERPOLATED,
-            position=interpolate_position(before.position, after.position, (moment - before.moment) / gap),
+            status=GpsSuggestionStatus.REVIEW if doubts else GpsSuggestionStatus.SAFE,
+            method=GpsSuggestionMethod.INTERPOLATED,
+            position=_position_at(moment, before, after),
             anchor_paths=(before.path, after.path),
-            summary=tr("{label} · {minutes:.0f} min · {distance:.1f} km{cluster}").format(
-                label=_safety_label(is_safe),
-                minutes=minutes,
-                distance=distance,
-                cluster=tr(" · Standortcluster") if is_cluster else "",
+            summary=_pair_summary(not doubts, gap, distance),
+            reason=reason.format(distance=distance_text(distance), duration=duration_text(gap)),
+            doubts=doubts,
+        )
+
+    def _doubts_about_pair(self, target: GpsRepairRecord, before: _Anchor, after: _Anchor) -> tuple[str, ...]:
+        """Name every limit that two anchors exceed."""
+        settings = self._settings
+        checks = (
+            (not _is_same_device(target, before, after), tr("anderes Gerät, dessen Uhr abweichen kann")),
+            (
+                after.moment - before.moment > timedelta(minutes=settings.pair_safe_minutes),
+                tr("mehr als {limit} min dazwischen").format(limit=settings.pair_safe_minutes),
             ),
-            details=(
-                before.describe(tr("Vorher: {name} ({time})")),
-                after.describe(tr("Nachher: {name} ({time})")),
-                tr("Mittlere Bewegung: {speed:.1f} km/h").format(speed=speed),
-                _device_text(is_same_device),
+            (
+                distance_km(before.position, after.position) > settings.pair_safe_distance_km,
+                tr("mehr als {limit:g} km dazwischen").format(limit=settings.pair_safe_distance_km),
+            ),
+            (
+                self._is_too_fast(before, after),
+                tr("schneller als {limit:g} km/h unterwegs").format(limit=settings.pair_safe_speed_kmh),
             ),
         )
+        return tuple(text for applies, text in checks if applies)
 
     def _beside_closest(
         self, target: GpsRepairRecord, moment: datetime, neighbours: _Neighbours
     ) -> GpsSuggestion | None:
         """Suggest the place of the closest neighbour, unless too much time lies between."""
-        by_distance = {abs(moment - anchor.moment): anchor for anchor in neighbours if anchor is not None}
-        if not by_distance or min(by_distance) > timedelta(minutes=self._settings.review_single_max_minutes):
+        by_gap = sorted((anchor for anchor in neighbours if anchor), key=lambda anchor: abs(moment - anchor.moment))
+        if not by_gap:
             return None
-        anchor = by_distance[min(by_distance)]
-        minutes = min(by_distance) / _ONE_MINUTE
-        is_same_device = target.device_key != "" and anchor.device_key == target.device_key
-        is_safe = is_same_device and minutes <= self._settings.single_safe_minutes
+        anchor, *others = by_gap
+        gap = abs(moment - anchor.moment)
+        if gap > timedelta(minutes=self._settings.review_single_max_minutes):
+            return None
+        doubts = self._doubts_about_single(target, anchor, gap)
+        supporting = [other for other in others if self._is_same_place(anchor, other)]
         return GpsSuggestion(
             target=target,
-            status=GpsSuggestionStatus.SAFE if is_safe else GpsSuggestionStatus.REVIEW,
+            status=GpsSuggestionStatus.REVIEW if doubts else GpsSuggestionStatus.SAFE,
             method=GpsSuggestionMethod.SINGLE_ANCHOR,
             position=anchor.position,
             anchor_paths=(anchor.path,),
-            summary=tr("{label} · ein Anker · {minutes:.1f} min").format(label=_safety_label(is_safe), minutes=minutes),
-            details=(anchor.describe(tr("Anker: {name} ({time})")), _device_text(is_same_device)),
+            supporting_paths=tuple(other.path for other in supporting),
+            summary=tr("{label} · ein Anker · {minutes:.1f} min").format(
+                label=_safety_label(not doubts), minutes=gap / _ONE_MINUTE
+            ),
+            reason=" ".join(
+                (
+                    _single_reason(target, anchor, moment),
+                    *(_same_place_reason(anchor, other, moment) for other in supporting),
+                )
+            ),
+            doubts=doubts,
         )
 
+    def _doubts_about_single(self, target: GpsRepairRecord, anchor: _Anchor, gap: timedelta) -> tuple[str, ...]:
+        """Name every limit that a single anchor exceeds."""
+        limit = self._settings.single_safe_minutes
+        checks = (
+            (not _is_same_device(target, anchor), tr("anderes Gerät, dessen Uhr abweichen kann")),
+            (gap > timedelta(minutes=limit), tr("mehr als {limit} min Abstand").format(limit=limit)),
+        )
+        return tuple(text for applies, text in checks if applies)
 
-def _manual(target: GpsRepairRecord, summary: str) -> GpsSuggestion:
-    """Return the reason why a file has to be placed by hand."""
-    return GpsSuggestion(target=target, status=GpsSuggestionStatus.MANUAL, summary=summary)
+    def _is_same_place(self, anchor: _Anchor, other: _Anchor) -> bool:
+        """Return whether two anchors are so close to each other that they could belong to one stay."""
+        return distance_km(anchor.position, other.position) * _METRES_PER_KM <= self._settings.cluster_radius_m
+
+
+def duration_text(duration: timedelta) -> str:
+    """Return a length of time in its largest unit, such as ``50 s`` or ``15 h``."""
+    seconds = abs(duration).total_seconds()
+    if seconds < _TWO_MINUTES.total_seconds():
+        return f"{seconds:.0f} s"
+    if seconds < _TWO_HOURS.total_seconds():
+        return f"{abs(duration) / _ONE_MINUTE:.0f} min"
+    if seconds < _TWO_DAYS.total_seconds():
+        return f"{abs(duration) / _ONE_HOUR:.0f} h"
+    return tr("{days} Tage").format(days=abs(duration).days)
+
+
+def time_from(moment: datetime, other: datetime) -> str:
+    """Say how long before or after ``moment`` something else was taken."""
+    template = tr("{duration} davor") if other <= moment else tr("{duration} danach")
+    return template.format(duration=duration_text(other - moment))
+
+
+def distance_text(kilometres: float) -> str:
+    """Return a distance in metres or kilometres."""
+    metres = kilometres * _METRES_PER_KM
+    return f"{metres:.0f} m" if metres < _METRES_PER_KM else f"{kilometres:.1f} km"
+
+
+def _speed_kmh(before: _Anchor, after: _Anchor) -> float:
+    """Return how fast somebody moved between two anchors on average."""
+    return distance_km(before.position, after.position) / ((after.moment - before.moment) / _ONE_HOUR)
+
+
+def _position_at(moment: datetime, before: _Anchor, after: _Anchor) -> Position:
+    """Return the point on the way between two anchors that matches the time."""
+    fraction = (moment - before.moment) / (after.moment - before.moment)
+    return interpolate_position(before.position, after.position, fraction)
+
+
+def _is_same_device(target: GpsRepairRecord, *anchors: _Anchor) -> bool:
+    """Return whether all anchors come from the target's own device."""
+    return target.device_key != "" and all(anchor.device_key == target.device_key for anchor in anchors)
+
+
+def _pair_summary(is_safe: bool, gap: timedelta, distance: float, suffix: str = "") -> str:
+    """Return rating, time and distance between two anchors in short."""
+    return tr("{label} · {minutes:.0f} min · {distance:.1f} km{cluster}").format(
+        label=_safety_label(is_safe), minutes=gap / _ONE_MINUTE, distance=distance, cluster=suffix
+    )
+
+
+def _single_reason(target: GpsRepairRecord, anchor: _Anchor, moment: datetime) -> str:
+    """Say which file the place of a single anchor comes from."""
+    if _is_same_device(target, anchor):
+        template = tr("Dasselbe Gerät hat {when} an diesem Ort eine Aufnahme mit Position gemacht.")
+    else:
+        template = tr("Ein anderes Gerät hat {when} an diesem Ort eine Aufnahme mit Position gemacht.")
+    return template.format(when=time_from(moment, anchor.moment))
+
+
+def _same_place_reason(anchor: _Anchor, other: _Anchor, moment: datetime) -> str:
+    """Point out that the neighbour on the other side was taken at the same place, however long ago."""
+    return tr("Auch die Aufnahme {when} entstand dort ({distance} entfernt).").format(
+        when=time_from(moment, other.moment), distance=distance_text(distance_km(anchor.position, other.position))
+    )
+
+
+def _during_stay(target: GpsRepairRecord, moment: datetime, stay: _Anchors) -> GpsSuggestion:
+    """Suggest the place of a stay during which the file was taken."""
+    before, after = _neighbours(stay, moment)
+    assert before is not None and after is not None
+    distance = distance_km(before.position, after.position)
+    reason = tr("Davor und danach entstanden am selben Ort {count} Aufnahmen mit Position, verteilt über {duration}.")
+    return GpsSuggestion(
+        target=target,
+        status=GpsSuggestionStatus.SAFE,
+        method=GpsSuggestionMethod.CLUSTER_SUPPORTED,
+        position=_position_at(moment, before, after),
+        anchor_paths=(before.path, after.path),
+        summary=_pair_summary(True, after.moment - before.moment, distance, tr(" · Standortcluster")),
+        reason=reason.format(count=len(stay), duration=duration_text(stay[-1].moment - stay[0].moment)),
+    )
+
+
+def _without_time(target: GpsRepairRecord) -> GpsSuggestion:
+    """Return why a file without a usable time of day cannot be compared with others."""
+    if target.date_only:
+        summary = tr("Manuell · nur Datumsangabe")
+        reason = tr("Von dieser Datei ist nur der Tag bekannt, nicht die Uhrzeit. Setze den Pin auf der Karte.")
+    else:
+        summary = tr("Manuell · keine verlässliche Uhrzeit")
+        reason = tr("Diese Datei hat keine verlässliche Uhrzeit. Setze den Pin auf der Karte.")
+    return _manual(target, summary, reason)
+
+
+def _manual(
+    target: GpsRepairRecord, summary: str, reason: str, neighbours: _Neighbours = (None, None)
+) -> GpsSuggestion:
+    """Return the reason why a file has to be placed by hand, and the neighbours that do not help."""
+    return GpsSuggestion(
+        target=target,
+        status=GpsSuggestionStatus.MANUAL,
+        supporting_paths=tuple(anchor.path for anchor in neighbours if anchor),
+        summary=summary,
+        reason=reason,
+    )
 
 
 def _safety_label(is_safe: bool) -> str:
     """Return the first word of a suggestion's summary."""
     return tr("Sicher") if is_safe else tr("Prüfen")
-
-
-def _device_text(is_same_device: bool) -> str:
-    """Say whether the anchors come from the target's own device."""
-    return tr("Gerät: {state}").format(state=tr("gleich") if is_same_device else tr("übergreifend"))

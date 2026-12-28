@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 from ..core.i18n import init_language, tr
 from ..core.logging_config import get_logger
 from ..core.settings import load_settings
-from .common.theme import FastTooltipStyle, app_icon_path, apply_design
+from .common.theme import AppStyle, app_icon_path, apply_design
 from .main import MainWindow
 
 LOGGER = get_logger(__name__)
@@ -41,8 +41,9 @@ def run_app() -> int:
     # Resolve the UI language before any window builds its (translated) strings.
     settings = load_settings()
     init_language(settings.language, QLocale.system().name())
-    # Wrap the active style so tooltips appear a bit faster everywhere.
-    app.setStyle(FastTooltipStyle(app.style()))
+    app.setStyle(AppStyle(app.style()))
+    # Unrolling a tooltip looks jerky as soon as the mouse moves on to the next widget.
+    app.setEffectEnabled(Qt.UIEffect.UI_AnimateTooltip, False)
     apply_design(app, settings.theme)
     app.setWindowIcon(QIcon(str(app_icon_path())))
     window = MainWindow()

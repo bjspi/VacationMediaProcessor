@@ -37,6 +37,7 @@ html, body, #map { height: 100%; margin: 0; background: var(--window); }
 const TOOLTIP = {direction: 'top', className: 'media-tooltip', opacity: 0.98};
 const EXPAND_TOOLTIP_AFTER_MS = 700;
 const ANCHOR_SIZE = [18, 18];
+const USED_ANCHOR_ABOVE_OTHERS = 1000;
 const VIEW_MARGIN = {padding: [35, 35], maxZoom: 16};
 
 let bridge = null;
@@ -103,7 +104,8 @@ function addAnchor(files) {
   });
   const cards = element('div');
   cards.append(...files.map(mediaCard));
-  const marker = L.marker([files[0].lat, files[0].lon], {icon}).bindTooltip(cards, TOOLTIP).addTo(anchors);
+  const zIndexOffset = isUsed ? USED_ANCHOR_ABOVE_OTHERS : 0;
+  const marker = L.marker([files[0].lat, files[0].lon], {icon, zIndexOffset}).bindTooltip(cards, TOOLTIP).addTo(anchors);
   enlargeTooltipOnLongHover(marker);
 }
 
@@ -126,7 +128,7 @@ function setPin(position) {
     pin.setLatLng(position);
     return;
   }
-  pin = L.marker(position, {draggable: true}).bindTooltip(mediaCard(target), TOOLTIP).addTo(map);
+  pin = L.marker(position, {draggable: true, zIndexOffset: 2 * USED_ANCHOR_ABOVE_OTHERS}).bindTooltip(mediaCard(target), TOOLTIP).addTo(map);
   pin.on('dragend', () => reportPin(pin.getLatLng()));
 }
 
@@ -166,6 +168,11 @@ function render(scene) {
     shown.push(scene.pin);
   }
   showBounds(shown, VIEW_MARGIN);
+}
+
+function movePin(position) {
+  setPin(position);
+  map.panInside(position, VIEW_MARGIN);
 }
 
 function setThumbnail(id, url) {

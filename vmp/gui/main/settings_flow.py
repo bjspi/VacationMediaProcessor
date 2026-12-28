@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QLocale
+from PyQt6.QtCore import QEvent, QLocale
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
-from ...core.i18n import init_language, tr
+from ...core.i18n import current_language, init_language, tr
 from ...core.logging_config import get_logger
 from ...core.settings import save_settings
 from ...tools.exiftool_release import ExifToolRelease
@@ -60,9 +60,10 @@ class SettingsFlowMixin:
         QMessageBox.information(self, "Settings", tr("Settings gespeichert."))
 
     def _save_settings(self) -> None:
-        """Save all options together with size and place of the window."""
+        """Save all options together with size, place and division of the window."""
         self._sync_settings_from_ui()
         self.settings_model.main_window_geometry = window_geometry(self)
+        _table_width, self.settings_model.sidebar_width = self.splitter.sizes()
         save_settings(self.settings_model)
 
     def _renew_window(self) -> None:
@@ -70,7 +71,7 @@ class SettingsFlowMixin:
 
         Texts, colors and icons are all chosen while widgets are built, so a fresh window
         needs no code for changing them later. The scan session (folders, results, plans,
-        backup maps) is carried over.
+        backup maps) and what the user sees of it are carried over.
         """
         if self._has_running_work():
             QMessageBox.information(
@@ -80,15 +81,18 @@ class SettingsFlowMixin:
             )
             return
         settings = self.settings_model
+        language_before = current_language()
         LOGGER.info("Building the window again: language=%s design=%s", settings.language, settings.theme)
         self._save_settings()
         init_language(settings.language, QLocale.system().name())
         apply_design(QApplication.instance(), settings.theme)
         replacement = type(self)()
         replacement.take_over_session(self)
+        replacement.take_over_view(self, has_same_texts=current_language() == language_before)
         replacement.restoreGeometry(self.saveGeometry())
         self.replaced.emit(replacement)
         replacement.show()
+        replacement.scroll_like(self)
         self._is_replaced = True
         self.close()
         self.deleteLater()
@@ -111,3 +115,17 @@ class SettingsFlowMixin:
             self.status_label.setText(tr("Plan bereit: {count} Dateien.").format(count=len(self.results)))
         self.populate_table()
         self._set_busy(False)
+
+    def take_over_view(self, previous: MainWindow, has_same_texts: bool) -> None:
+        """Show the same files, selection and open sections as the window this one replaces."""
+        self.overview.choose(previous.overview.chosen)
+        self.table.take_over_view(previous.table, has_same_texts)
+        self.workflow.take_over_view(previous.workflow)
+        self.log_action.setChecked(previous.log_action.isChecked())
+
+    def scroll_like(self, previous: MainWindow) -> None:
+        """Scroll to where the previous window was; only a visible window knows how far it can scroll."""
+        QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)  # The open section still waits for its space.
+        for area, other in ((self.table, previous.table), (self.side_scroll, previous.side_scroll)):
+            area.verticalScrollBar().setValue(other.verticalScrollBar().value())
+            area.horizontalScrollBar().setValue(other.horizontalScrollBar().value())

@@ -16,10 +16,8 @@ QMenu::item:disabled { color: $text_disabled; }
 QMenu::separator { height: 1px; background: $border_soft; margin: 5px 8px; }
 QStatusBar { background: $window; }
 QStatusBar::item { border: 0; }
-QToolTip {
-    background: $tooltip; color: $tooltip_text; border: 1px solid $tooltip_border;
-    padding: 7px 9px;
-}
+/* AppStyle adds the space around the text, as Qt drops a padding when it reuses a tooltip. */
+QToolTip { background: $tooltip; color: $tooltip_text; border: 1px solid $tooltip_border; }
 QDockWidget { color: $text_muted; }
 QDockWidget::title { background: $window; padding: 6px 12px; }
 
@@ -42,6 +40,7 @@ QDockWidget::title { background: $window; padding: 6px 12px; }
 #sectionTitle { color: $text_strong; font-size: 14px; font-weight: 700; padding-bottom: 2px; }
 #sectionHint { color: $text_faint; font-size: 12px; padding-bottom: 2px; }
 #fieldLabel { color: $text_faint; font-size: 11px; }
+#groupTitle { color: $text_strong; font-size: 12px; font-weight: 700; }
 #result { color: $text_strong; font-weight: 600; }
 #link { color: $accent; text-decoration: underline; }
 
@@ -84,6 +83,7 @@ QToolButton {
 }
 QToolButton:hover { background: $control; }
 QToolButton:pressed { background: $control_hover; }
+QToolButton[faded="true"] { color: $text_faded; }
 QToolButton:disabled { color: $text_disabled; }
 #runButton, #runMenuButton { background: $accent; color: $on_accent; font-size: 13px; font-weight: 700; }
 #runButton { border-top-right-radius: 0; border-bottom-right-radius: 0; padding: 0 10px 0 14px; }
@@ -101,9 +101,9 @@ QToolButton::menu-indicator { image: none; width: 0; }
 
 /* Overview above the table */
 #overviewCard {
-    background: $surface; border: 1px solid $border_soft; border-radius: 12px; padding: 0; text-align: left;
+    background: $surface_soft; border: 1px solid $border_soft; border-radius: 10px; padding: 0; text-align: left;
 }
-#overviewCard:hover { background: $surface_soft; border-color: $border_strong; }
+#overviewCard:hover { background: $control; border-color: $border_strong; }
 #overviewCard:checked { background: $accent_soft; border-color: $accent_border_hover; }
 #overviewNumber { font-size: 17px; font-weight: 700; color: $text_strong; }
 #overviewText { font-size: 11px; color: $text_muted; }
@@ -124,7 +124,7 @@ QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSp
     width: 0; border: 0;
 }
 #stepper { background: $surface_soft; border: 1px solid $border; border-radius: 8px; }
-#stepper QSpinBox { background: transparent; border: 0; padding: 0; min-height: 0; }
+#stepper QAbstractSpinBox { background: transparent; border: 0; padding: 0; min-height: 0; }
 #stepperButton {
     background: transparent; border: 0; border-radius: 7px; padding: 0;
     color: $text_muted; font-size: 15px; font-weight: 600;
@@ -134,9 +134,10 @@ QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSp
 QComboBox::drop-down, QDateTimeEdit::drop-down { border: 0; width: 24px; }
 QComboBox::down-arrow, QDateTimeEdit::down-arrow { image: url("$chevron_icon"); width: 14px; height: 14px; }
 QComboBox QAbstractItemView {
-    background: $surface; border: 1px solid $border; outline: 0;
-    selection-background-color: $selection; selection-color: $text_strong;
+    background: $surface; border: 2px solid $border_strong; padding: 3px; outline: 0;
 }
+QComboBox QAbstractItemView::item { color: $text; padding: 5px 8px; border-radius: 6px; }
+QComboBox QAbstractItemView::item:selected { background: $selection; color: $text_strong; }
 QCheckBox, QRadioButton { spacing: 6px; }
 QCheckBox::indicator, QAbstractItemView::indicator, QMenu::indicator {
     width: 14px; height: 14px; border: 1px solid $border_strong; border-radius: 4px; background: $surface;
@@ -165,8 +166,17 @@ QAbstractItemView {
 }
 QTableWidget::item { padding: 0 10px; }
 QTreeWidget::item { border: 0; padding: 4px 0; }
-#timeList::item { padding: 4px 10px; }
-QTreeWidget::item:selected, QTreeWidget::branch:selected { background: $selection; color: $text_strong; }
+#timeList::item, #gpsList::item { padding: 4px 10px; }
+#gpsList { border: 0; }
+#timelineCard, #timelineAnchor, #timelineTarget {
+    background: $surface_soft; border: 1px solid $border_soft; border-radius: 10px; padding: 0;
+}
+#timelineAnchor { border: 2px solid $marker_highlight; }
+#timelineTarget { background: $accent_soft; border: 2px solid $accent; }
+#timelineCard:hover, #timelineAnchor:hover, #timelineTarget:hover { background: $control_hover; }
+#gpsList::item { border-bottom: 1px solid $border_soft; }
+/* No text color here: it would replace the colors of single cells. The palette has the usual one. */
+QTreeWidget::item:selected, QTreeWidget::branch:selected { background: $selection; }
 #tablePanel QTableView { border: 0; border-radius: 14px; }
 QHeaderView { background: transparent; border: 0; }
 QHeaderView::section {

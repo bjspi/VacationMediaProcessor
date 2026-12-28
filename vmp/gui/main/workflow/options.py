@@ -11,6 +11,8 @@ from ...common.switch import Switch
 
 STEPPER_WIDTH = 116
 _COMBO_WIDTH = 150
+_GROUP_INDENT = 14
+_GROUP_GAP = 6
 
 
 class OptionBlock(QWidget):
@@ -50,11 +52,16 @@ class OptionBlock(QWidget):
         """Add something that needs the full width."""
         self._layout.addWidget(widget)
 
-    def add_heading(self, text: str) -> None:
-        """Add a small title above the options that follow."""
-        heading = QLabel(text)
-        heading.setObjectName("fieldLabel")
-        self._layout.addWidget(heading)
+    def add_group(self, title: str) -> OptionBlock:
+        """Add options with a title, indented so that they visibly belong to it."""
+        if self._layout.count():
+            self._layout.addSpacing(_GROUP_GAP)
+        title_label = QLabel(title)
+        title_label.setObjectName("groupTitle")
+        self._layout.addWidget(title_label)
+        group = self.add_block()
+        group.setContentsMargins(_GROUP_INDENT, 0, 0, 0)
+        return group
 
     def add_block(self) -> OptionBlock:
         """Add options that can be disabled together."""

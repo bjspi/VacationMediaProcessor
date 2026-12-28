@@ -19,6 +19,7 @@ from ...core.models import (
 from ...metadata import metadata_write_tags
 from ...planner import build_plans
 from ..workers import ApplyWorker, JpegMaintenanceWorker
+from .run_confirmation import RunConfirmation, open_steps
 
 LOGGER = get_logger(__name__)
 
@@ -159,14 +160,7 @@ class ApplyFlowMixin:
             self.settings_model.tools.xnconvert,
             self.settings_model.tools.ffmpeg,
         )
-        title, message = self._backup_confirmation("Apply", question, tr("in diesem Lauf"))
-        answer = QMessageBox.question(
-            self,
-            title,
-            message,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            LOGGER.info("Run plans cancelled by user")
+        if not self._confirm_run(plans, question):
             return
         self._set_readback_diff_paths(None)
         self._set_busy(True)
@@ -174,6 +168,20 @@ class ApplyFlowMixin:
         worker = ApplyWorker(self.root, plans, self.settings_model)
         worker.itemUpdated.connect(self.on_apply_item_updated)
         self._start_worker(worker, self.on_apply_finished)
+
+    def _confirm_run(self, plans: list[MediaPlan], question: str) -> bool:
+        """Ask whether to run; the user may also go to one of the tools the files still need."""
+        title, message = self._backup_confirmation(tr("Verarbeiten"), question, tr("in diesem Lauf"))
+        steps = open_steps(self, [plan.analysis for plan in plans])
+        confirmation = RunConfirmation(self, title, message, steps)
+        is_confirmed = confirmation.exec() == RunConfirmation.DialogCode.Accepted
+        confirmation.deleteLater()
+        if confirmation.chosen_step is not None:
+            LOGGER.info("Run plans postponed for %s", confirmation.chosen_step.button_text)
+            confirmation.chosen_step.open_tool()
+        elif not is_confirmed:
+            LOGGER.info("Run plans cancelled by user")
+        return is_confirmed
 
     @pyqtSlot(object)
     def on_apply_item_updated(self, update: ApplyItemUpdate) -> None:

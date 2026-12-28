@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- Switching between the light and the dark design keeps the selected files, the scroll positions, the filters and the open section of the sidebar.
+- The app remembers how the window is divided between the table and the sidebar.
+- The details of the selected file are easier to read: a table with the dates, the steps below each other, and names of tags in a monospaced font. The folder is at the end instead of the full path.
+- Explanations in tooltips have paragraphs and lists, and names of tags stand out. All tooltips have the same space around the text; it used to disappear when the mouse moved from one to the next.
+- The list of a combo box is as wide as its longest entry and has a stronger frame.
+- The cards that filter the table are now in one frame with it. What the app is doing and the progress bar moved to the bottom of the window.
+- The previews in the table can show portrait and landscape as they are instead of cropped to one shape: use the new button beside the cards above the table, right-click the header, or `Settings > Misc`. The button opens the same menu as the right click, for columns and previews.
+- Before files are processed, the app reminds you of what only you can do and these files still need: clean up pairs, set missing dates, add missing positions. A button opens the tool right away. If nothing is open, it only asks whether to start.
+- The large preview of a file appears at once when you select it again. So far, videos in particular were read anew every time. The last hundred or more previews stay in memory while the app runs.
+- The buttons for pairs, missing GPS and missing dates look faded when there are no such files.
+- The image options are divided into groups with a title: general, HEIC / HEIF and the "JPG Fix" button.
+- For videos that only store when the recording ended, as Samsung phones do, the app now explains why the start counts and where it is from: in the details of the file and in the tooltip of its steps. The step is called "Start time" instead of "Date from name".
+- Players and programs based on FFmpeg read the position and the recorded frame rate of encoded Samsung videos correctly. They used to get the date as the position and the model of the phone as the frame rate, because the file had two tables of metadata. ExifTool always read the right values.
+- GPS repair is faster to work through. For each file it shows in one sentence why its position is safe or needs a look, and the files taken before and after it with time and distance. **Accept** (Enter) and **Leave out** (Del) go on to the next open file. A click on a neighbor puts the pin at its place. Neighbors without a position are shown too, so that a series stays recognizable; a click goes to that file. Files from hours before or after only appear if the reason refers to them. Safe suggestions are selected from the start.
+- The main window no longer disappears for a moment when GPS repair or the Trip Lasso is opened for the first time.
+- GPS repair rates a file as safe if the same device took one with a position within two minutes, even if the next one follows much later. So far, that later file made the rating worse.
+- Pictures and videos of a Samsung phone count as one device. Videos only named its article number (`SM-S911B`) where the app looked, pictures the model (`Galaxy S23`). This also applies to `{camera}` in file names, to correcting the time of all files from one camera, and to the camera in encoded videos.
+- GPS repair shows its limits in three columns. In a small window, nothing overlaps any more. The previews in its list all have the same shape, like those of the main table.
+
 ## 0.5.0 · 2026-12-25
 
 Correct wrong capture times, choose the file names in the app, and many fixes found by checking the results for 125 real files from phones and cameras. Settings from 0.4.0 keep working.

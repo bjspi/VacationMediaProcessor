@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from html import escape
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
@@ -21,26 +20,12 @@ from PyQt6.QtWidgets import (
 
 from ...core.i18n import tr
 from ...core.models import allowed_range
+from .tooltips import rich_tooltip
 from .widgets import ClickableLabel
 
 _STEP_BUTTON_WIDTH = 26
 _STEPPER_HEIGHT = 30
 _INFO_SIZE = 17
-
-
-def rich_tooltip(title: str, lines: list[str]) -> str:
-    """Build a richer HTML tooltip for cleaner hover presentation."""
-    parts: list[str] = []
-    for line in lines:
-        for chunk in str(line).splitlines():
-            parts.append(f"<div style='margin-top:4px;'>{escape(chunk)}</div>")
-    body = "".join(parts)
-    return (
-        "<div style='font-family:Segoe UI; font-size:10pt; '>"
-        f"<div style='font-weight:700; margin-bottom:4px;'>{escape(title)}</div>"
-        f"{body}"
-        "</div>"
-    )
 
 
 def setting_spinbox(settings: object, name: str, suffix: str = "") -> QSpinBox:
@@ -63,7 +48,7 @@ def choice_combo(selected: str, choices: Iterable[tuple[str, str]]) -> QComboBox
     return combo
 
 
-def stepper(spinbox: QSpinBox) -> QWidget:
+def stepper(spinbox: QAbstractSpinBox) -> QWidget:
     """Put a number between a minus and a plus button, all in one frame."""
     frame = QFrame()
     frame.setObjectName("stepper")
@@ -90,7 +75,10 @@ def _step_button(sign: str, tooltip: str, clicked: Callable[[], None]) -> QPushB
 
 
 def option_row(text: str, control: QWidget, info: str = "") -> QWidget:
-    """Put a name at the left and its control at the right; the name explains itself on hover."""
+    """Put a name at the left and its control at the right; the name explains itself on hover.
+
+    The explanation may be formatted, see :func:`~vmp.gui.common.tooltips.rich_tooltip`.
+    """
     name = ClickableLabel(text)
     name.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
     control.setAccessibleName(text)
@@ -102,7 +90,7 @@ def option_row(text: str, control: QWidget, info: str = "") -> QWidget:
     layout.setSpacing(6)
     layout.addWidget(name, 1)
     if info:
-        tooltip = rich_tooltip(text, [info])
+        tooltip = rich_tooltip(text, info)
         name.setToolTip(tooltip)
         layout.addWidget(_info_icon(tooltip))
     layout.addStretch(0)

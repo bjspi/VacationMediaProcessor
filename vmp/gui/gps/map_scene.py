@@ -9,21 +9,6 @@ from typing import Any
 from ...core.i18n import tr
 from ...gps.positions import Position
 from ...gps.records import GpsRepairRecord, GpsSuggestion
-from ...gps.suggestions import surrounding_anchors
-
-_CONTEXT_ANCHORS_PER_SIDE = 2
-
-
-def context_records(records: Sequence[GpsRepairRecord], suggestion: GpsSuggestion) -> list[GpsRepairRecord]:
-    """Return the files with a position around the target, in chronological order.
-
-    Anchors used for the suggestion may come from another device and need not be among
-    the nearest files. They must nevertheless always be visible.
-    """
-    nearest = surrounding_anchors(records, suggestion.target, _CONTEXT_ANCHORS_PER_SIDE)
-    shown = {record.path for record in nearest}.union(suggestion.anchor_paths)
-    dated = [record for record in records if record.path in shown and record.local_dt is not None]
-    return sorted(dated, key=lambda record: record.local_dt)
 
 
 def build_scene(

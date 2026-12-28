@@ -23,19 +23,25 @@ class MetadataOptions(OptionGroup):
             tr("Überflüssige Tags entfernen"),
             metadata.cleanup_enabled,
             tr(
-                "Entfernt beim Schreiben typische Metadaten-Reste: XMP-xmp:CreateDate, XMP-xmp:ModifyDate, "
-                "XMP-xmp:MetadataDate, XMP-photoshop:DateCreated, GPS:GPSDateStamp, GPS:GPSTimeStamp und GPS-Daten "
-                "ohne gültige Position; bei Videos zusätzlich Trailer."
+                "<p>Entfernt beim Schreiben typische Metadaten-Reste:</p>"
+                "<ul><li><code>XMP-xmp:CreateDate</code></li>"
+                "<li><code>XMP-xmp:ModifyDate</code></li>"
+                "<li><code>XMP-xmp:MetadataDate</code></li>"
+                "<li><code>XMP-photoshop:DateCreated</code></li>"
+                "<li><code>GPS:GPSDateStamp</code></li>"
+                "<li><code>GPS:GPSTimeStamp</code></li>"
+                "<li>GPS-Daten ohne gültige Position</li>"
+                "<li>bei Videos zusätzlich Trailer</li></ul>"
             ),
         )
         self.filesystem_dates_check = self.add_switch(
             tr("Dateidatum = Aufnahmezeit"),
             metadata.set_filesystem_dates,
             tr(
-                "Setzt FileCreateDate/FileModifyDate und die echten Dateisystem-Zeitstempel auf die lokale "
-                "Aufnahmezeit. Die Uhrzeit entspricht der Local-Zeit, die auch für den Ziel-Dateinamen verwendet "
-                "wird; unter Windows wird zusätzlich die Creation Time gesetzt, auf Unix-Systemen mindestens "
-                "Modify/Access Time."
+                "<p>Setzt das Dateidatum auf die lokale Aufnahmezeit, also dieselbe Uhrzeit wie im neuen Dateinamen:</p>"
+                "<ul><li><code>FileCreateDate</code> und <code>FileModifyDate</code></li>"
+                "<li><b>Windows:</b> Erstellt, Geändert und Letzter Zugriff</li>"
+                "<li><b>macOS und Linux:</b> mindestens Änderung und Zugriff</li></ul>"
             ),
         )
         self.name_pattern = NamePatternField(metadata.rename_format)
@@ -45,9 +51,9 @@ class MetadataOptions(OptionGroup):
             tr("Gleicher Name: Millisekunden"),
             metadata.rename_collision_use_subsec,
             tr(
-                "Bei gleichem Zeitstempel-Dateinamen wird – sofern das Bild Millisekunden (Sub-Sekunden) enthält – "
-                "ein Suffix wie .450ms verwendet (z.B. 20260505_155603.450ms.jpg) statt -2, -3 … "
-                "Ohne Millisekunden bleibt der numerische Zähler."
+                "<p>Bekommen mehrere Dateien denselben Namen, wird er ergänzt:</p>"
+                "<ul><li>um die Millisekunden, wenn das Bild sie enthält:<br><code>20260505_155603.450ms.jpg</code></li>"
+                "<li>sonst um eine Nummer:<br><code>20260505_155603-2.jpg</code></li></ul>"
             ),
         )
         self.tolerance_spin = self.add_number(

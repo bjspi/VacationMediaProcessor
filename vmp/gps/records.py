@@ -70,8 +70,15 @@ class GpsSuggestion:
     method: GpsSuggestionMethod = GpsSuggestionMethod.NONE
     position: Position | None = None
     anchor_paths: tuple[Path, ...] = ()
+    supporting_paths: tuple[Path, ...] = ()  # not used for the position, but the reason refers to them
     summary: str = ""
-    details: tuple[str, ...] = ()
+    reason: str = ""  # one or two sentences for the user
+    doubts: tuple[str, ...] = ()  # which limits keep the suggestion from being safe
+
+    @property
+    def named_paths(self) -> tuple[Path, ...]:
+        """Return all files the reason refers to."""
+        return self.anchor_paths + self.supporting_paths
 
 
 @dataclass(frozen=True, slots=True)

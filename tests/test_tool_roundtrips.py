@@ -13,6 +13,7 @@ from vmp.core.models import ActionKind, AppSettings, PlanStatus
 from vmp.core.processes import run_process
 from vmp.pipeline import apply_plans, scan_files
 from vmp.tools import maintain_jpeg
+from vmp.tools.video import probe_video
 
 
 @unittest.skipUnless(
@@ -121,6 +122,31 @@ class MediaToolRoundtripTests(unittest.TestCase):
                 self.assertFalse(
                     {a.kind for a in plan.actions} & {ActionKind.IMAGE_CONVERT, ActionKind.VIDEO_TRANSCODE}
                 )
+
+    def test_players_read_the_metadata_of_a_phone_clip_as_before(self) -> None:
+        """With two tables of keys in one file, FFmpeg took the date for the position and the model for the frame rate."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clip = root / "20240712_141517.mp4"
+            source = ["-f", "lavfi", "-i", "testsrc2=size=96x64:rate=25", "-t", "0.4", "-c:v", "libx264"]
+            created = ["-metadata", "creation_time=2024-07-12T12:15:17Z"]
+            run_process(["ffmpeg", "-hide_banner", "-loglevel", "error", *source, *created, str(clip)])
+            phone_tags = [
+                "-Keys:AndroidCaptureFPS=25",
+                "-Keys:AndroidVersion=14",
+                "-UserData:GPSCoordinates=47.36, 10.85",
+            ]
+            run_process(["exiftool", "-overwrite_original", *phone_tags, str(clip)])
+            settings = AppSettings()
+
+            def tags_for_players(path: Path) -> dict[str, str]:
+                tags = probe_video(path, settings)["format"]["tags"]
+                return {name: tags[name] for name in ("location", "com.android.capture.fps", "com.android.version")}
+
+            expected = tags_for_players(clip)
+            report = apply_plans(root, scan_files(discover_media(root), settings), settings)
+            self.assertEqual((report.changed, report.errors), (1, []))
+            self.assertEqual(tags_for_players(clip), expected)
 
     def test_lossless_rotation_keeps_what_follows_the_picture(self) -> None:
         """Samsung stores its time stamp and depth map after the end of the JPEG."""

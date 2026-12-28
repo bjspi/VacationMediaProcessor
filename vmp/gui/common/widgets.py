@@ -37,10 +37,11 @@ class ActionButton(QToolButton):
 
 
 class BadgeButton(ActionButton):
-    """Action button with a number in a bubble at its icon."""
+    """Action button with a number in a bubble at its icon; it looks faded while there is nothing to do."""
 
     def __init__(self, text: str, icon: Icon, tooltip: str) -> None:
         super().__init__(text, icon, tooltip)
+        self._icon = icon
         self._badge = QLabel(self)
         self._badge.setObjectName("badgeBubble")
         self._badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -48,16 +49,23 @@ class BadgeButton(ActionButton):
         self.set_count(0)
 
     def set_count(self, count: int) -> None:
-        """Show a number on the button; zero hides the bubble.
+        """Show a number on the button; zero hides the bubble and fades the button, which still works.
 
         The bubble is never wider than fits on the button, so large numbers are capped.
         """
+        self._fade(count == 0)
         self._badge.setText(str(count) if count <= _MAX_BADGE_COUNT else f"{_MAX_BADGE_COUNT}+")
         self._badge.setVisible(count > 0)
         self._badge.adjustSize()
         width = self._badge.sizeHint().width() + _BADGE_PADDING
         self._badge.setFixedSize(min(max(width, _BADGE_HEIGHT), _MAX_BADGE_WIDTH), _BADGE_HEIGHT)
         self._place_badge()
+
+    def _fade(self, is_faded: bool) -> None:
+        """Paint icon and name in a lighter color, or in the usual one."""
+        self.setIcon(themed_icon(self._icon, Color.TEXT_FADED if is_faded else Color.TEXT))
+        self.setProperty("faded", is_faded)
+        self.style().polish(self)  # Style sheets do not notice changed properties on their own.
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         """Keep the bubble at the icon."""

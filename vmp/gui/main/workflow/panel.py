@@ -56,6 +56,11 @@ class WorkflowPanel(QFrame):
             if section is not opened:
                 section.header.setChecked(False)
 
+    def take_over_view(self, previous: WorkflowPanel) -> None:
+        """Open the section that is open in another panel."""
+        for section, other in zip(self._sections.values(), previous._sections.values(), strict=True):
+            section.header.setChecked(other.header.isChecked())
+
     def _show_summaries(self) -> None:
         """Show in every header what is set below it."""
         for group, section in self._sections.items():

@@ -45,6 +45,9 @@ def show_missing_exif_dialog(parent: QWidget | None, rows: list[list[str]]) -> N
         for col_index, value in enumerate(row):
             table.setItem(row_index, col_index, QTableWidgetItem(value))
     layout.addWidget(table, 1)
+    hint = QLabel(tr("Datum und Uhrzeit setzt du in der Tabelle: Rechtsklick auf die Dateien > Aufnahmezeit."))
+    hint.setObjectName("sectionHint")
+    layout.addWidget(hint)
     close_button = QPushButton(tr("Schließen"))
     close_button.clicked.connect(dialog.accept)
     layout.addWidget(close_button, 0, Qt.AlignmentFlag.AlignRight)

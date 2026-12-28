@@ -37,7 +37,7 @@ class ThumbRelay(QObject):
 
 
 class ThumbKey(NamedTuple):
-    """Identifies a thumbnail; a changed file gets a new key."""
+    """Identifies a decoded file; a changed file gets a new key."""
 
     path: str
     modified_ns: int
@@ -54,8 +54,8 @@ def thumb_key(path: Path, size: int) -> ThumbKey:
     return ThumbKey(str(path), stat.st_mtime_ns, stat.st_size, size)
 
 
-class _MemoryCache:
-    """Keeps the most recently used thumbnails up to a number of bytes; safe for threads.
+class ImageCache:
+    """Keeps the most recently used images up to a number of bytes; safe for threads.
 
     A failed decode is remembered as None, so that it is not tried again in every dialog.
     """
@@ -95,7 +95,7 @@ def _cost(image: QImage | None) -> int:
 
 
 # Shared by all dialogs, so opening one again shows everything at once.
-_MEMORY_CACHE = _MemoryCache(_MEMORY_CACHE_MAX_BYTES)
+_MEMORY_CACHE = ImageCache(_MEMORY_CACHE_MAX_BYTES)
 
 
 class ThumbnailService:

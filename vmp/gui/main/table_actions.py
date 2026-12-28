@@ -14,8 +14,8 @@ from ...core.i18n import tr
 from ...core.logging_config import get_logger
 from ...core.models import MediaKind, MediaPlan, PlanStatus
 from ...metadata import gps_coordinates
-from ..common.plan_display import details_markdown
 from ..common.tool_launcher import open_in_default_app
+from .plan_details import details_html
 from .table import Column
 
 LOGGER = get_logger(__name__)
@@ -83,7 +83,7 @@ class TableActionsMixin:
             return
         plan = self.plans[rows[0]]
         # Show the action/details immediately; the image decodes in the background.
-        self.details.setMarkdown(details_markdown(plan, self.settings_model))
+        self.details.setHtml(details_html(plan, self.settings_model))
         self._preview_controller.request(plan.analysis.item.path)
 
     def _open_file_location(self, path: Path) -> None:

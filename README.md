@@ -76,7 +76,7 @@ Open the **Trip Lasso**: draw a polygon on a **map** (photos plotted by GPS), an
 → **[See the Trip Lasso in action ↓](#trip-lasso)**
 
 ### 📍 "Some photos and videos have no location"
-Open the **Missing GPS Locations — Interpolation Tool** to recover coordinates from surrounding geotagged media and reliable capture times. It recognizes stationary clusters, flags uncertain suggestions for review, and lets you fine-tune results with a draggable map pin or assign one location to several files at once.
+Open the **Missing GPS Locations — Interpolation Tool** to recover coordinates from surrounding geotagged media and reliable capture times. It recognizes stationary clusters, selects what is safe, and shows for the rest why it needs a look: the files taken before and after, how long before and how far away. Accept or leave out with one key, or fine-tune with a draggable map pin and assign one location to several files at once.
 
 Only missing latitude and longitude are added; existing valid locations stay untouched, and every write can be backed up and is verified through ExifTool.
 
@@ -158,7 +158,7 @@ _Click any image to open it full size._
 
 <p align="center">
 <a href="docs/images/gps-repair.jpg"><img src="docs/images/gps-repair.jpg" width="100%" alt="Missing GPS repair — list of files with ratings next to a map with the suggested position"></a>
-<br><sub><b>Suggestions you can check on the map.</b> Files taken close to geotagged neighbors are rated <b>Safe</b> and can be selected as a batch; the rest is up for review. Drag the pin or assign one position to several files.</sub>
+<br><sub><b>Suggestions you can check on the map.</b> Files taken close to geotagged neighbors are rated <b>Safe</b> and already selected; the rest is up for review between its neighbors in time. Enter accepts, Del leaves out. Drag the pin or assign one position to several files.</sub>
 </p>
 
 <a id="pair-cleanup"></a>
@@ -273,7 +273,7 @@ For a double-click launcher, create a shortcut with target `pythonw run.py` and 
 1. Open or drag/drop a folder, or pick one you opened recently (add more folders to the same session if you like). **Scan** builds a dry‑run plan; it starts on its own.
 2. Tune the workflow settings on the right (quality, mode, cleanup, …). The plan follows at once.
 3. Review it in the table — status, resolved date, position, planned action, target name, size — with previews and per‑file details. The cards above the table count what is ready, needs a look or has no GPS position; click one to see only those files.
-4. **Process everything**, or open the menu next to it for images only, videos only, or the selected rows.
+4. **Process everything**, or open the menu next to it for images only, videos only, or the selected rows. If these files still need something only you can do (clean up pairs, set missing dates, add missing positions), the question before the start says so and opens the tool.
 
 Double‑click a row to open the file; double‑click the size column to launch your diff tool (when a backup exists). Right‑click a row for Explorer/open actions, correcting the capture time, and backup‑aware image/video/EXIF diffs. To correct times by dragging, select the files first: dragging over rows that are not selected selects them.
 
@@ -290,6 +290,9 @@ Select one or more files, right‑click and choose **Capture time**, or drag the
 | **Set date and time** | The file you clicked gets the time you enter. The others keep their distance to it, or all get exactly this time. | Scans, pictures from messengers, files without a date |
 
 **Example:** The drone picture says 12:14:03, your phone took the same bay at 14:12:05. Drag the drone files onto the phone picture, and all of them move by 1 h 58 min 2 s. A clip from 12:31:07 becomes 14:29:09.
+
+> [!NOTE]
+> **Why does a video have two times?** A photo is taken in one moment, but a recording has a start and an end. Some phones, such as those from Samsung, only store the end in the video and put the start into the file name. A gallery that sorts by the stored date then shows a five‑minute clip after photos you took while it was still running. The app compares both times with the length of the video, uses the start and writes it into the finished file. The details and the tooltip of the planned steps say so for every video concerned.
 
 - **Applies to** — the selection, all files from the same camera, or all files whose names begin alike, such as `DJI…`. Drones often name their model in pictures only, so the last choice brings the videos along.
 - **Time zone of the place** — *Unchanged* keeps what the file states. Choose one if you know it: videos store their time in UTC, and other programs often show the wrong time if the zone is missing.
@@ -321,9 +324,9 @@ For `{place}`, the app asks [OpenStreetMap](https://nominatim.org/) for the name
 - **Built‑in preview & evidence** — image and video preview (HEIC/HEIF via libheif, video frames via FFmpeg) plus a per‑file panel showing the resolved time, its confidence, and exactly which metadata tags produced it.
 - **Excel‑style column filters** — click any column header to filter by text or a value list (e.g. show only videos, only files to review, or one date).
 - **Columns your way** — drag a column edge for a fixed width, which survives a restart; all other columns stay automatic and share the space when the window grows. Double‑click the edge to make a column automatic again, right‑click the header to hide or show columns. Type, source, bucket and codec are hidden at first.
-- **Previews in the table** — every row shows its picture or video frame. Switch them off (right‑click the header, or `Settings > Misc`) for rows of one line, which fit twice as many files on the screen.
+- **Previews in the table** — every row shows its picture or video frame. Switch them off (button beside the cards above the table, right‑click on the header, or `Settings > Misc`) for rows of one line, which fit twice as many files on the screen. In the same place, choose whether they are cropped to one shape or show **portrait and landscape** as they are.
 - **Light or dark** — the design follows Windows when the app starts. The sun/moon button and `Settings > Misc` choose one of them for good.
-- **Live status bar** — image and video counts with total sizes, and a **before → after** delta once files are processed, so you can see how much space you saved.
+- **Live status bar** — the current step with its progress, image and video counts with total sizes, and a **before → after** delta once files are processed, so you can see how much space you saved.
 - **Process exactly what you want** — everything, images only, videos only, or just the selected rows; ideal for handling a single problem file.
 - **Standalone JPG Fix** — lossless EXIF‑orientation rotation and EXIF‑thumbnail rebuild, separate from the normalize pipeline.
 - **Missing‑EXIF review** and **Excel export** for a quick overview of files without a core capture date.
@@ -416,6 +419,12 @@ python -m tests.acceptance
 ```
 
 This processes copies of all samples in 15 ways: the default settings, a second run, smaller files, HEIC kept, corrected clocks, the cleanup modes, JPG Fix and so on. For each file it compares name, dates, position, look, size, color profile and lost tags with `approved.json` in the folder of the samples, lists every difference and ends with exit code 1 if there is one. `--workflow` and `--sample` choose a part, for example `--workflow "standard*" --sample "gopro/*"`. To add a collection, put an empty `approved.json` next to its files.
+
+It also hides the position of every file in turn and compares the suggestion of the GPS repair with the truth. No suggestion that counts as safe may be more than 200 metres off. Run this part before changing a rule or limit, also with folders of your own; nothing in them is changed:
+
+```powershell
+python -m tests.acceptance positions --folder "D:\Pictures\Summer"
+```
 
 If a difference is intended, review `latest.md` and approve it with `python -m tests.acceptance approve --by "name"`.
 

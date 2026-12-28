@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal, pyqtSlot
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ...core.i18n import tr
 from ...core.logging_config import get_logger
@@ -45,17 +45,16 @@ class _GpsMapBridge(QObject):
         self.statusChanged.emit(status)
 
 
-class GpsMapPanel(QFrame):
-    """Shows one scene at a time; the position is only taken over on request."""
+class GpsMapPanel(QWidget):
+    """Shows one scene at a time and where the user moved its pin."""
 
-    positionConfirmed = pyqtSignal()
+    pinChanged = pyqtSignal()
 
     def __init__(self, map_settings: MapSettings) -> None:
         super().__init__()
-        self.setObjectName("sideSection")
         self.pin: Position | None = None
+        self._first_pin: Position | None = None
         self._is_ready = False
-        self._is_busy = False
         self._bridge = _GpsMapBridge(self)
         self._bridge.pinMoved.connect(self.move_pin)
         self._bridge.statusChanged.connect(self._show_status)
@@ -69,19 +68,16 @@ class GpsMapPanel(QFrame):
         header.addWidget(QLabel(tr("Kartenanbieter:")))
         header.addWidget(self._provider_combo)
 
-        self._coordinate_label = QLabel()
-        self.confirm_button = QPushButton(tr("Position für Auswahl übernehmen"))
-        self.confirm_button.clicked.connect(self.positionConfirmed)
-        footer = QHBoxLayout()
-        footer.addWidget(self._coordinate_label, 1)
-        footer.addWidget(self.confirm_button)
-
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(header)
         layout.addWidget(self._legend())
         layout.addWidget(self._map_or_notice(map_settings), 1)
-        layout.addLayout(footer)
-        self._show_pin(None)
+
+    @property
+    def is_pin_moved(self) -> bool:
+        """Return whether the user placed the pin somewhere else than the scene did."""
+        return self.pin != self._first_pin
 
     @staticmethod
     def _legend() -> QLabel:
@@ -92,7 +88,7 @@ class GpsMapPanel(QFrame):
             + f' &nbsp;&nbsp; <span style="color:{Color.MARKER.css}">●</span> '
             + tr("Zusätzliches zeitliches Umfeld")
             + " &nbsp;&nbsp; 📍 "
-            + tr("Zielposition des ausgewählten Bildes")
+            + tr("Zielposition der ausgewählten Datei")
         )
         legend.setWordWrap(True)
         legend.setObjectName("sectionHint")
@@ -118,13 +114,23 @@ class GpsMapPanel(QFrame):
     def show_scene(self, scene: dict[str, Any]) -> None:
         """Show another file with its surroundings."""
         self._bridge.scene = scene
-        self._show_pin(scene["pin"])
+        self._first_pin = scene["pin"]
+        self._set_pin(scene["pin"])
         if self._view is not None and self._is_ready:
             self._view.call("render", scene)
 
     def clear(self) -> None:
         """Forget the pin when there is no file left to place."""
-        self._show_pin(None)
+        self._first_pin = None
+        self._set_pin(None)
+
+    def place_pin(self, position: Position) -> None:
+        """Move the pin from outside the map."""
+        if self._bridge.scene is not None:
+            self._bridge.scene["pin"] = position
+        if self._view is not None and self._is_ready:
+            self._view.call("movePin", position)
+        self._set_pin(position)
 
     def set_thumbnail(self, path: Path, data_url: str) -> None:
         """Add a preview that was decoded after the scene was shown."""
@@ -142,24 +148,12 @@ class GpsMapPanel(QFrame):
         if position is None:
             LOGGER.warning("Ignoring out-of-range map pin %s, %s", latitude, longitude)
             return
-        self._show_pin(position)
+        self._set_pin(position)
 
-    def set_busy(self, busy: bool) -> None:
-        """Block taking over positions while GPS data is written."""
-        self._is_busy = busy
-        self._update_confirm_button()
-
-    def _show_pin(self, position: Position | None) -> None:
-        """Show the coordinates of the pin."""
+    def _set_pin(self, position: Position | None) -> None:
+        """Remember the pin and report it."""
         self.pin = position
-        self._coordinate_label.setText(
-            f"{position.latitude:.6f}, {position.longitude:.6f}" if position is not None else "—"
-        )
-        self._update_confirm_button()
-
-    def _update_confirm_button(self) -> None:
-        """Allow confirming only a visible pin."""
-        self.confirm_button.setEnabled(self._is_ready and self.pin is not None and not self._is_busy)
+        self.pinChanged.emit()
 
     def _page_loaded(self, ok: bool) -> None:
         """Report a page that could not be loaded; a loaded one reports for itself."""
@@ -178,4 +172,3 @@ class GpsMapPanel(QFrame):
             "page_load_failed": tr("Kartenseite konnte nicht geladen werden; Auto-Vorschläge bleiben nutzbar."),
         }
         self._status_label.setText(messages.get(status, tr("Karte offline; Auto-Vorschläge bleiben nutzbar.")))
-        self._update_confirm_button()

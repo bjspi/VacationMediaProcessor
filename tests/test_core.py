@@ -17,7 +17,7 @@ from unittest.mock import MagicMock, patch
 
 from PIL import ExifTags, Image
 from PyQt6.QtGui import QCloseEvent
-from PyQt6.QtWidgets import QMessageBox
+from PyQt6.QtWidgets import QDialog, QMessageBox
 
 from tests.main_window import WindowTestCase
 from tests.qt_app import qt_application
@@ -46,11 +46,14 @@ from vmp.core.processes import (
     launch_command_template,
 )
 from vmp.core.settings import load_settings, save_settings
-from vmp.gui.common.plan_display import codec_text, details_markdown
+from vmp.gui.common.plan_display import action_label, codec_text
 from vmp.gui.common.theme import apply_design
 from vmp.gui.main.file_groups import FileGroup
+from vmp.gui.main.plan_details import details_html
 from vmp.gui.main.table import Column, MediaTable
+from vmp.gui.main.table.cells import cell_tooltip
 from vmp.gui.main.table.columns import COLUMNS, fit_widths
+from vmp.gui.main.table.filter import ColumnFilter
 from vmp.gui.main.window import MainWindow, _missing_pipeline_tools
 from vmp.gui.settings import SettingsDialog
 from vmp.manifest import write_before_after_manifests, write_manifest
@@ -132,6 +135,12 @@ class TimestampResolutionTests(unittest.TestCase):
         self.assertEqual(resolved.offset, timedelta(hours=2))
         self.assertEqual(resolved.confidence, Confidence.HIGH)
         self.assertTrue(any("end-of-recording" in note for note in resolved.notes))
+        self.assertEqual(resolved.recording_end, datetime(2024, 1, 2, 19, 24, 44))
+
+        raw.tags["UserData:DateTimeOriginal"] = "2024:01:02 19:23:52"
+        knows_its_start = resolve_timestamp(item, raw, tolerance_seconds=180)
+        self.assertEqual(knows_its_start.utc_dt, resolved.utc_dt)
+        self.assertIsNone(knows_its_start.recording_end)
 
     def test_container_start_time_is_not_shifted_by_duration(self) -> None:
         """When the container already holds the start, duration must not move UTC."""
@@ -147,6 +156,7 @@ class TimestampResolutionTests(unittest.TestCase):
         resolved = resolve_timestamp(item, raw, tolerance_seconds=180)
         self.assertEqual(resolved.utc_dt.strftime("%Y-%m-%d %H:%M:%S"), "2024-01-02 17:23:52")
         self.assertFalse(any("end-of-recording" in note for note in resolved.notes))
+        self.assertIsNone(resolved.recording_end)
         # A real container timestamp that matches the filename start is corroboration.
         self.assertEqual(resolved.confidence, Confidence.HIGH)
         self.assertIn("Container", resolved.source)
@@ -233,10 +243,10 @@ class UtcFilenameSanityTests(unittest.TestCase):
 
         plan = build_plans([result], settings)[0]
         self.assertEqual(plan.final_path.name, "20260815_100854.jpg")
-        details = details_markdown(plan, AppSettings())
-        self.assertIn("### Hinweise", details)
-        self.assertIn("ℹ️", details)
-        self.assertNotIn("### Warnungen", details)
+        details = details_html(plan, AppSettings())
+        self.assertIn("Hinweise", details)
+        self.assertIn("Dateiname entspricht UTC", details)
+        self.assertNotIn("Warnungen", details)
 
     def test_non_hour_timezone_offset_is_also_accepted(self) -> None:
         result, _settings = self._analyze(
@@ -550,6 +560,29 @@ class PlannerTests(unittest.TestCase):
             action_kinds.index(ActionKind.WRITE_EXIF_FROM_FILENAME),
             action_kinds.index(ActionKind.METADATA_NORMALIZE),
         )
+
+    def test_end_of_a_recording_is_explained_where_its_start_is_written(self) -> None:
+        """Nobody can guess why a video that has a date takes its time from the file name."""
+        tags = {"QuickTime:CreateDate": "2024:01:02 17:24:44", "QuickTime:Duration": "0:00:52"}
+        root = Path.cwd()
+        settings = AppSettings()
+
+        def plan_for(name: str, extra_tags: dict[str, str]) -> MediaPlan:
+            item = MediaItem(root / name, root, MediaKind.VIDEO)
+            return build_plans(
+                [analyze_item(item, RawMetadata(str(item.path), {**tags, **extra_tags}), settings.metadata)], settings
+            )[0]
+
+        named = plan_for("20240102_192352.mp4", {})
+        labels = [action_label(action, named.analysis, settings) for action in named.actions]
+        self.assertIn("Startzeit", labels)
+        self.assertNotIn("Datum aus Name", labels)
+        renamed = plan_for("holiday.mp4", {"Keys:SamsungAndroidUtcOffset": "+0200"})
+        for plan, origin in ((named, "Der Beginn steht im Dateinamen"), (renamed, "aus dem Ende und der Videolänge")):
+            for text in (details_html(plan, settings), cell_tooltip(plan, Column.ACTION)):
+                self.assertIn("endete (19:24:44), nicht wann sie begann (19:23:52)", text)
+                self.assertIn(origin, text)
+                self.assertNotIn("weil im Bild", text)
 
     def test_rename_only_does_not_add_filename_exif_write_action(self) -> None:
         """Rename only must not write EXIF/container dates from filename."""
@@ -1146,10 +1179,14 @@ class MainWindowPostApplyTests(WindowTestCase):
         window.populate_table()
         self.assertFalse(window.table.isRowHidden(0) or window.table.isRowHidden(1))
 
-    def test_other_design_keeps_the_open_files(self) -> None:
+    def test_other_design_keeps_the_open_files_and_what_is_shown_of_them(self) -> None:
         self.addCleanup(apply_design, qt_application(), "light")
         self.addCleanup(init_language, DEFAULT_LANGUAGE)  # The new window loads the language of the system.
         window = self._window_with_two_files()
+        window.overview.choose(FileGroup.IMAGES)
+        window.table._set_filter(Column.FILE, ColumnFilter(contains="b"))
+        window.table.selectRow(1)
+        window.workflow._sections[window.workflow.images].header.click()
         settings = window.settings_model
         replacements: list[MainWindow] = []
         window.replaced.connect(replacements.append)
@@ -1166,7 +1203,23 @@ class MainWindowPostApplyTests(WindowTestCase):
             self.addCleanup(replacement.close)
             self.assertEqual(replacement.table.model().rowCount(), 2)
             self.assertEqual(set(replacement._row_by_path), {result.item.path for result in window.results})
+            self.assertEqual(replacement.overview.chosen, FileGroup.IMAGES)
+            self.assertTrue(replacement.table.isRowHidden(0))
+            self.assertEqual(replacement.table.selected_rows(), [1])
+            self.assertIn("b.jpg", replacement.details.toPlainText())
+            self.assertTrue(replacement.workflow._sections[replacement.workflow.images].header.isChecked())
         self.assertEqual(settings.theme, "dark")
+
+    def test_division_between_table_and_sidebar_is_remembered(self) -> None:
+        window = self._window(AppSettings(sidebar_width=370))
+        self.addCleanup(window.close)
+        window.resize(1600, 800)
+        window.show()
+        self.assertEqual(window.splitter.sizes()[1], 370)
+        window.splitter.setSizes([1, 0])  # What dragging the edge to the right border does.
+        with patch("vmp.gui.main.settings_flow.save_settings"):
+            window._save_settings()
+        self.assertEqual(window.settings_model.sidebar_width, 0)
 
     def test_dragged_and_hidden_columns_survive_resizing_and_restart(self) -> None:
         """Only automatic columns follow the window; the user's choices stay as they are."""
@@ -1249,10 +1302,7 @@ class MainWindowPostApplyTests(WindowTestCase):
             with (
                 patch.object(window, "_refresh_plans_from_results", side_effect=install_current_plan) as refresh,
                 patch.object(window, "_start_worker") as start_worker,
-                patch(
-                    "vmp.gui.main.apply_flow.QMessageBox.question",
-                    return_value=QMessageBox.StandardButton.Yes,
-                ),
+                patch("vmp.gui.main.apply_flow.RunConfirmation.exec", return_value=QDialog.DialogCode.Accepted),
             ):
                 window.run_plans([stale], "Apply?")
 
@@ -2018,7 +2068,11 @@ class ImageConversionOrientationTests(unittest.TestCase):
     def test_encoded_video_keeps_a_camera_that_exiftool_cannot_copy(self) -> None:
         for tags, expected in (
             ({"GoPro:Model": "HERO8 Black"}, ["-Keys:Model=HERO8 Black"]),
-            ({"Samsung:SamsungModel": "SM-S918B"}, ["-Keys:Model=SM-S918B"]),
+            ({"Samsung:SamsungModel": "SM-S918B"}, ["-Keys:Make=samsung", "-Keys:Model=SM-S918B"]),
+            (
+                {"Samsung:SamsungModel": "SM-S911B", "UserData:Author": "Galaxy S23"},
+                ["-Keys:Make=samsung", "-Keys:Model=Galaxy S23"],
+            ),
             ({"Keys:Make": "Apple", "Keys:Model": "iPhone 15 Pro Max"}, []),
         ):
             item = MediaItem(Path("a.mp4"), Path(), MediaKind.VIDEO)

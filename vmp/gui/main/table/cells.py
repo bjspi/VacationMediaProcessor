@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+from html import escape
 from typing import NamedTuple
 
 from ....core.i18n import tr
-from ....core.models import FILENAME_SOURCE, ActionKind, AppSettings, Confidence, MediaPlan, PlanStatus
+from ....core.models import (
+    FILENAME_SOURCE,
+    ActionKind,
+    AnalysisResult,
+    AppSettings,
+    Confidence,
+    MediaKind,
+    MediaPlan,
+    PlanStatus,
+)
 from ....metadata import gps_coordinates, has_exif_datetime_values, has_gps
 from ....metadata.camera import camera_model
 from ....reports import plan_action_summary
 from ...common.colors import Color
-from ...common.form_rows import rich_tooltip
 from ...common.icons import Icon
 from ...common.plan_display import (
     action_label,
@@ -20,6 +29,7 @@ from ...common.plan_display import (
     status_label,
     video_bucket_label_text,
 )
+from ...common.tooltips import paragraphs, rich_tooltip
 from .columns import Column
 
 _GPS_MARK = "✓"
@@ -159,20 +169,22 @@ def _gps_tooltip(plan: MediaPlan) -> str | None:
 def _confidence_tooltip(plan: MediaPlan) -> str:
     """Explain how reliable the date is."""
     resolved = plan.analysis.resolved
-    lines = [
-        f"Confidence: {resolved.confidence.value.capitalize()}",
-        tr("Quelle: {source}").format(source=resolved.source),
-        *resolved.warnings,
-    ]
-    return rich_tooltip("Confidence", lines)
+    source = tr("<p>Quelle:<br><code>{source}</code></p>").format(source=escape(resolved.source))
+    return rich_tooltip(f"Confidence: {resolved.confidence.value.capitalize()}", source + paragraphs(resolved.warnings))
 
 
 def _action_tooltip(plan: MediaPlan) -> str:
-    """List every planned step."""
+    """List every planned step and explain where a surprising date is from."""
     lines = [f"{number}. {action.description}" for number, action in enumerate(plan.actions, start=1)]
     if not lines:
         lines = [plan_action_summary(plan)]
     result = plan.analysis
-    if FILENAME_SOURCE in result.resolved.source and not has_exif_datetime_values(result.metadata):
-        lines.append(tr("Datumsangabe aus Dateiname geparst, weil kein nutzbares EXIF-Datum vorhanden war."))
-    return rich_tooltip(tr("Aktion"), lines)
+    if _is_picture_without_date(result):
+        lines.append(tr("Das Datum stammt aus dem Dateinamen, weil im Bild selbst kein brauchbares steht."))
+    return rich_tooltip(tr("Aktion"), paragraphs([*lines, *result.notices]))
+
+
+def _is_picture_without_date(result: AnalysisResult) -> bool:
+    """Return whether only the name dates a picture. Videos have no EXIF dates, so for them that means nothing."""
+    is_dated_by_name = FILENAME_SOURCE in result.resolved.local_sources
+    return result.item.kind == MediaKind.IMAGE and is_dated_by_name and not has_exif_datetime_values(result.metadata)

@@ -6,7 +6,9 @@ release::
 
     python -m tests.acceptance            # compare with the approved results
     python -m tests.acceptance approve    # after a review of latest.md: these must come out from now on
+    python -m tests.acceptance positions  # only how good suggested positions are, also for any --folder
 
 :mod:`tests.acceptance.workflows` lists what is done with the samples,
-:mod:`tests.acceptance.facts` what is looked at afterwards.
+:mod:`tests.acceptance.facts` what is looked at afterwards, and
+:mod:`tests.acceptance.positions` how suggested positions are measured.
 """

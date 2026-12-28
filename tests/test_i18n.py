@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import unittest
+from pathlib import Path
 
 from vmp.core import i18n
 from vmp.core.i18n import (
@@ -12,6 +14,8 @@ from vmp.core.i18n import (
     resolve_language,
     tr,
 )
+from vmp.gui.main.table.columns import COLUMNS
+from vmp.map_providers import MAP_PROVIDERS
 
 
 class LanguageResolutionTests(unittest.TestCase):
@@ -32,7 +36,26 @@ class LanguageResolutionTests(unittest.TestCase):
         self.assertEqual(resolve_language("auto", "fr_FR"), "en")
 
 
+def _translated_texts() -> set[str]:
+    """Return every text the code passes to ``tr``."""
+    calls = (
+        node
+        for path in Path(i18n.__file__).parents[1].rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "tr"
+    )
+    return {call.args[0].value for call in calls if isinstance(call.args[0], ast.Constant)}
+
+
 class CatalogTests(unittest.TestCase):
+    def test_every_text_has_a_translation_and_none_is_left_over(self) -> None:
+        catalog = json.loads((i18n_dir() / "en.json").read_text(encoding="utf-8"))
+        texts = _translated_texts()
+        self.assertEqual(texts - catalog.keys(), set())
+        # These reach ``tr`` through a variable. Many are the same in every language.
+        names = {spec.title for spec in COLUMNS.values()} | {provider.name for provider in MAP_PROVIDERS}
+        self.assertEqual(catalog.keys() - texts - names, set())
+
     def test_english_catalog_parses_and_is_populated(self) -> None:
         payload = json.loads((i18n_dir() / "en.json").read_text(encoding="utf-8"))
         self.assertIsInstance(payload, dict)

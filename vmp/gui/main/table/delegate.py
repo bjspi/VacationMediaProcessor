@@ -71,7 +71,7 @@ class MediaDelegate(QStyledItemDelegate):
         self._pill_metrics = QFontMetrics(self._pill_font)
         height = self.row_height() - 2 * _PREVIEW_MARGIN
         self._preview_size = QSize(round(height * _PREVIEW_SHAPE), height)
-        self._previews.set_size(self._preview_size)
+        self._previews.set_look(self._preview_size, is_whole=self._settings.table_previews_whole)
 
     def row_height(self) -> int:
         """Return the height every row needs."""

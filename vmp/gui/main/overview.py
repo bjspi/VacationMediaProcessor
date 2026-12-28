@@ -56,7 +56,7 @@ class Overview(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self._chosen = FileGroup.ALL
+        self.chosen = FileGroup.ALL
         self._cards = {
             FileGroup.IMAGES: OverviewCard(Icon.IMAGE, Color.ACCENT, tr("Bilder")),
             FileGroup.VIDEOS: OverviewCard(Icon.VIDEO, Color.ACCENT, "Videos"),
@@ -71,7 +71,7 @@ class Overview(QWidget):
         row.setSpacing(8)
         for group, card in self._cards.items():
             card.setToolTip(tr("Klick: nur diese Dateien anzeigen, noch ein Klick: wieder alle"))
-            card.clicked.connect(partial(self._choose, group))
+            card.clicked.connect(partial(self._toggle, group))
             row.addWidget(card, 1)
         self._cards[FileGroup.ALL].setToolTip(tr("Klick: alle Dateien anzeigen"))
         self.count([])
@@ -84,13 +84,17 @@ class Overview(QWidget):
         self._cards[FileGroup.ALL].show_number(human_size(sum(plan.analysis.item.size for plan in plans)))
         has_finished_files = counts[FileGroup.DONE] > 0
         self._cards[FileGroup.DONE].setVisible(has_finished_files)
-        if self._chosen == FileGroup.DONE and not has_finished_files:
+        if self.chosen == FileGroup.DONE and not has_finished_files:
             # Nobody could see or undo a choice whose card is hidden.
-            self._choose(FileGroup.ALL)
+            self.choose(FileGroup.ALL)
 
-    def _choose(self, group: FileGroup) -> None:
-        """Choose a group; choosing it again shows all files."""
-        self._chosen = FileGroup.ALL if group == self._chosen else group
+    def choose(self, group: FileGroup) -> None:
+        """Choose a group."""
+        self.chosen = group
         for other, card in self._cards.items():
-            card.setChecked(other == self._chosen and other != FileGroup.ALL)
-        self.groupChosen.emit(self._chosen)
+            card.setChecked(other == group and other != FileGroup.ALL)
+        self.groupChosen.emit(group)
+
+    def _toggle(self, group: FileGroup) -> None:
+        """Choose the group of a clicked card; clicking it again shows all files."""
+        self.choose(FileGroup.ALL if group == self.chosen else group)

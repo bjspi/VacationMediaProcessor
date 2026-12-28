@@ -38,6 +38,7 @@ class Color(Enum):
     TEXT_STRONG = Shades("#0f1b2d", "#f3f7fc")
     TEXT_MUTED = Shades("#5f6f86", "#93a3b8")
     TEXT_FAINT = Shades("#728198", "#8494aa")
+    TEXT_FADED = Shades("#9aa7b8", "#5f6f85")
     TEXT_DISABLED = Shades("#a3afc0", "#566479")
 
     # Blue: the main action, selection and links
@@ -62,6 +63,7 @@ class Color(Enum):
     # Areas that are dark in both designs
     TOOLTIP = Shades("#111827", "#2b3748")
     TOOLTIP_TEXT = Shades("#f8fafc", "#f3f7fc")
+    TOOLTIP_CODE = Shades("#9bd2fb", "#9bd2fb")
     TOOLTIP_BORDER = Shades("#374151", "#45556b")
     LOG = Shades("#1e1e1e", "#0c1016")
     LOG_TEXT = Shades("#d4d4d4", "#c7d0dc")

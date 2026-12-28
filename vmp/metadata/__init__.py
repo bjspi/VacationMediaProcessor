@@ -8,12 +8,22 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from ..core.i18n import tr
 from ..core.logging_config import get_logger
-from ..core.models import AnalysisResult, MediaItem, MediaKind, MetadataSettings, PlanStatus, RawMetadata
+from ..core.models import (
+    FILENAME_SOURCE,
+    AnalysisResult,
+    MediaItem,
+    MediaKind,
+    MetadataSettings,
+    PlanStatus,
+    RawMetadata,
+    ResolvedTimestamp,
+)
 from ..core.processes import run_exiftool
 from ..timestamps.evidence import gather_evidence
 from ..timestamps.note import has_note
@@ -108,25 +118,46 @@ def analyze_item(item: MediaItem, raw: RawMetadata, settings: MetadataSettings) 
     was_processed = has_note(raw.tags, item.kind)
     if was_processed:
         status = PlanStatus.DONE
-    notices: list[str] = []
-    if resolved.offset is not None and filename_matches_resolved_utc(resolved, raw, tolerance):
-        notices.append(
-            tr("Dateiname entspricht UTC; für die lokale Zielzeit wird der Offset {offset} angewendet.").format(
-                offset=format_offset(resolved.offset)
-            )
-        )
     result = AnalysisResult(
         item=item,
         metadata=raw,
         resolved=resolved,
         status=status,
         warnings=warnings,
-        notices=notices,
+        notices=_notices(resolved, raw, tolerance),
         has_depth=_detect_depth(raw.tags),
         was_processed=was_processed,
     )
     _read_picture_format(result)
     return result
+
+
+def _notices(resolved: ResolvedTimestamp, raw: RawMetadata, tolerance_seconds: int) -> list[str]:
+    """Explain dates that are right but may surprise the user."""
+    notices: list[str] = []
+    if resolved.offset is not None and filename_matches_resolved_utc(resolved, raw, tolerance_seconds):
+        notices.append(
+            tr("Dateiname entspricht UTC; für die lokale Zielzeit wird der Offset {offset} angewendet.").format(
+                offset=format_offset(resolved.offset)
+            )
+        )
+    if resolved.recording_end is not None:
+        notices.append(_recording_end_notice(resolved, resolved.recording_end))
+    return notices
+
+
+def _recording_end_notice(resolved: ResolvedTimestamp, end: datetime) -> str:
+    """Explain to a layperson why the date in a video is not its capture time."""
+    if FILENAME_SOURCE in resolved.local_sources:
+        origin = tr("Der Beginn steht im Dateinamen, und die Videolänge bestätigt ihn.")
+    else:
+        origin = tr("Der Beginn ist aus dem Ende und der Videolänge berechnet.")
+    explanation = tr(
+        "In diesem Video ist nur gespeichert, wann die Aufnahme endete ({end}), nicht wann sie begann ({start}). "
+        "Manche Handys, zum Beispiel von Samsung, machen das so. {origin} "
+        "Als Aufnahmezeit zählt der Beginn, wie bei Fotos der Moment des Auslösens."
+    )
+    return explanation.format(end=f"{end:%H:%M:%S}", start=f"{resolved.local_dt:%H:%M:%S}", origin=origin)
 
 
 def _read_picture_format(result: AnalysisResult) -> None:

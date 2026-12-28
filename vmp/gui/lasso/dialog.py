@@ -9,7 +9,6 @@ from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import (
     QButtonGroup,
-    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -26,6 +25,7 @@ from ...core.i18n import tr
 from ...core.logging_config import get_logger
 from ...core.models import MapSettings
 from ..common.dialog_geometry import add_window_buttons, restore_geometry, window_geometry
+from ..common.map_dialog import MapDialog
 from .destination_bar import DestinationBar
 from .folder_name import FolderNameSuggester
 from .map_panel import LassoMapPanel
@@ -48,7 +48,7 @@ _SPLITTER_SIZES = [440, 300]
 _MAX_LISTED_ERRORS = 8
 
 
-class LassoDialog(QDialog):
+class LassoDialog(MapDialog):
     """Connects the ways to select a trip with its preview and the transfer."""
 
     mediaMoved = pyqtSignal(list)  # original paths that no longer exist

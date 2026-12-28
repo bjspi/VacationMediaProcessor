@@ -8,17 +8,20 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.acceptance.positions import deviations, mistakes
 from tests.qt_app import qt_application
 from vmp.core.models import (
     Confidence,
     GpsRepairSettings,
+    MediaItem,
     MediaKind,
+    MetadataSettings,
     PlanStatus,
     RawMetadata,
 )
 from vmp.core.processes import ProcessResult
 from vmp.core.settings import settings_from_payload
-from vmp.gps.positions import Position, normalize_position
+from vmp.gps.positions import Position, distance_km, normalize_position
 from vmp.gps.records import (
     GpsAssignment,
     GpsRepairEntryResult,
@@ -26,9 +29,14 @@ from vmp.gps.records import (
     GpsRepairReport,
     GpsSuggestionMethod,
     GpsSuggestionStatus,
+    record_from_result,
 )
 from vmp.gps.suggestions import build_gps_suggestions
-from vmp.metadata import gps_coordinates
+from vmp.gui.common.theme import apply_design
+from vmp.gui.gps.dialog import GpsRepairDialog
+from vmp.gui.gps.review import GpsReview
+from vmp.gui.gps.surroundings import neighbours
+from vmp.metadata import analyze_item, gps_coordinates
 from vmp.pipeline.gps_repair import apply_gps_assignments, gps_write_arguments
 
 BASE = datetime(2026, 7, 1, 12, 0, 0)
@@ -111,6 +119,65 @@ class GpsSuggestionTests(unittest.TestCase):
         suggestion = build_gps_suggestions([*anchors, record("target.jpg", 1)], GpsRepairSettings())[0]
         self.assertEqual(suggestion.status, GpsSuggestionStatus.SAFE)
         self.assertEqual(suggestion.position, (52.0, 13.0))
+
+    def test_a_later_picture_does_not_cast_doubt_on_a_very_close_one(self) -> None:
+        """More evidence must never lead to a worse rating."""
+        close = record("a.jpg", 0, position=(46.99688, 8.38566))
+        target = record("target.jpg", 1)
+        alone = build_gps_suggestions([close, target], GpsRepairSettings())[0]
+        for minutes in (10, 35, 200, 600):
+            with self.subTest(minutes=minutes):
+                later = record("b.jpg", minutes, position=(46.99960, 8.39741))
+                suggestion = build_gps_suggestions([close, target, later], GpsRepairSettings())[0]
+                self.assertEqual((alone.status, suggestion.status), (GpsSuggestionStatus.SAFE,) * 2)
+                self.assertLess(distance_km(suggestion.position, close.position), 0.1)
+
+    def test_seconds_matter_while_somebody_is_driving(self) -> None:
+        start, end = (
+            record("a.jpg", 0, position=(47.0, 8.0)),
+            record("b.jpg", 20, position=(47.0, 8.4)),
+        )
+        suggestion = build_gps_suggestions([start, record("target.jpg", 1), end], GpsRepairSettings())[0]
+        self.assertEqual(suggestion.status, GpsSuggestionStatus.REVIEW)
+        self.assertEqual(suggestion.method, GpsSuggestionMethod.INTERPOLATED)
+
+    def test_every_suggestion_says_why_and_a_review_says_what_is_in_doubt(self) -> None:
+        anchor = record("a.jpg", 0, position=(52.0, 13.0))
+        far = record("b.jpg", 100, position=(52.3, 13.0))
+        date_only = record("day.jpg", 1)
+        date_only.date_only = True
+        cases = (
+            [anchor, record("t.jpg", 1)],
+            [anchor, record("t.jpg", 15)],
+            [anchor, record("t.jpg", 50), far],
+            [anchor, record("t.jpg", 1, make="Canon", model="R6")],
+            [anchor, date_only],
+            [record("t.jpg", 1)],
+        )
+        for records in cases:
+            suggestion = build_gps_suggestions(records, GpsRepairSettings())[0]
+            with self.subTest(suggestion.summary):
+                self.assertTrue(suggestion.reason)
+                self.assertEqual(bool(suggestion.doubts), suggestion.status == GpsSuggestionStatus.REVIEW)
+
+    def test_pictures_and_videos_of_a_samsung_phone_come_from_one_device(self) -> None:
+        def device(kind: MediaKind, tags: dict[str, str]) -> str:
+            item = MediaItem(Path("C:/trip/a"), Path("C:/trip"), kind)
+            return record_from_result(analyze_item(item, RawMetadata("a", tags), MetadataSettings())).device_key
+
+        for author, model in (("Galaxy S23", "Galaxy S23"), ("Samsung SM-A336B", "SM-A336B")):
+            picture = device(MediaKind.IMAGE, {"IFD0:Make": "samsung", "IFD0:Model": model})
+            tags = {"UserData:Author": author, "Samsung:SamsungModel": "SM-X"}
+            encoded = {"UserData:Author": author, "Keys:SamsungAndroidUtcOffset": "+0100", "Keys:Model": "SM-X"}
+            self.assertEqual({picture, device(MediaKind.VIDEO, tags), device(MediaKind.VIDEO, encoded)}, {picture})
+        self.assertEqual(device(MediaKind.VIDEO, {"UserData:Author": "ReplayKitRecording"}), "")
+
+    def test_measuring_finds_positions_that_are_wrong_but_count_as_safe(self) -> None:
+        stay = [record(f"{minutes}.jpg", minutes, position=(52.0, 13.0)) for minutes in range(8)]
+        self.assertEqual(mistakes(deviations(stay)), [])
+        elsewhere = record("elsewhere.jpg", 8, position=(52.1, 13.0))
+        found = mistakes(deviations([*stay, elsewhere, record("9.jpg", 9, position=(52.0, 13.0))]))
+        self.assertTrue(any(text.startswith("elsewhere.jpg") for text in found), found)
 
     def test_low_confidence_time_has_map_context_only(self) -> None:
         anchor = record("a.jpg", 0, position=(52.0, 13.0))
@@ -372,10 +439,8 @@ class GpsRepairDialogTests(unittest.TestCase):
         qt_application()
 
     @patch("vmp.gui.gps.map_panel.webengine_available", return_value=False)
-    def test_offline_dialog_starts_unchecked_and_safe_button_selects_only_safe(self, _webengine) -> None:
+    def test_safe_suggestions_are_chosen_from_the_start(self, _webengine) -> None:
         from PyQt6.QtCore import Qt
-
-        from vmp.gui.gps.dialog import GpsRepairDialog
 
         anchors = [
             record("before.jpg", 0, position=(52.0, 13.0)),
@@ -390,8 +455,10 @@ class GpsRepairDialogTests(unittest.TestCase):
         )
         try:
             item = dialog.media_list.topLevelItem(0)
+            self.assertEqual(item.checkState(0), Qt.CheckState.Checked)
+            dialog._choose_none()
             self.assertEqual(item.checkState(0), Qt.CheckState.Unchecked)
-            self.assertFalse(dialog.map_panel.confirm_button.isEnabled())
+            self.assertFalse(dialog.apply_button.isEnabled())
             dialog._choose_safe()
             self.assertEqual(item.checkState(0), Qt.CheckState.Checked)
             self.assertTrue(dialog.apply_button.isEnabled())
@@ -399,11 +466,23 @@ class GpsRepairDialogTests(unittest.TestCase):
             dialog.close()
 
     @patch("vmp.gui.gps.map_panel.webengine_available", return_value=False)
+    def test_unfolded_limits_get_their_space_even_in_a_small_window(self, _webengine) -> None:
+        from PyQt6.QtWidgets import QToolButton
+
+        dialog = GpsRepairDialog(None, [record("target.jpg", 5)], GpsRepairSettings(), thumbnail_workers=0)
+        self.addCleanup(dialog.close)
+        dialog.show()
+        dialog.resize(1, 1)
+        for button in dialog.findChildren(QToolButton):
+            if button.isCheckable():
+                button.click()
+        qt_application().processEvents()
+        self.assertGreaterEqual(dialog.limits_panel.height(), dialog.limits_panel.minimumSizeHint().height())
+
+    @patch("vmp.gui.gps.map_panel.webengine_available", return_value=False)
     def test_geometry_position_is_relative_to_parent_top_left(self, _webengine) -> None:
         from PyQt6.QtCore import QPoint
         from PyQt6.QtWidgets import QWidget
-
-        from vmp.gui.gps.dialog import GpsRepairDialog
 
         parent = QWidget()
         parent.move(80, 70)
@@ -433,8 +512,6 @@ class GpsRepairDialogTests(unittest.TestCase):
 
     @patch("vmp.gui.gps.map_panel.webengine_available", return_value=False)
     def test_map_always_contains_device_specific_used_anchors(self, _webengine) -> None:
-        from vmp.gui.gps.dialog import GpsRepairDialog
-
         records = [
             record("iphone-before.jpg", 0, position=(52.0, 13.0)),
             record("canon-1.jpg", 3, position=(52.1, 13.1), make="Canon", model="R6"),
@@ -462,8 +539,6 @@ class GpsRepairDialogTests(unittest.TestCase):
         """
         from PyQt6.QtWidgets import QMessageBox
 
-        from vmp.gui.gps.dialog import GpsRepairDialog
-
         records = [
             record("anchor.jpg", 0, position=(52.0, 13.0)),
             record("t1.jpg", 5),
@@ -478,7 +553,7 @@ class GpsRepairDialogTests(unittest.TestCase):
                 dialog.media_list.setCurrentItem(dialog.media_list._items[path])
                 dialog.media_list._items[path].setSelected(True)
                 dialog.map_panel.move_pin(52.001, 13.001)
-                dialog.apply_pin_to_selection()
+                dialog.take_over()
                 assignment = dialog.review.manual[path]
                 readback = RawMetadata(
                     str(path),
@@ -494,14 +569,12 @@ class GpsRepairDialogTests(unittest.TestCase):
             self.assertFalse(dialog.review.suggestions)
             self.assertFalse(dialog.review.chosen)
             self.assertFalse(dialog.review.manual)
-            self.assertFalse(dialog.map_panel.confirm_button.isEnabled())
+            self.assertFalse(dialog.accept_button.isEnabled())
         finally:
             dialog.close()
 
     @patch("vmp.gui.gps.map_panel.webengine_available", return_value=False)
     def test_manual_position_advances_past_the_edited_selection(self, _webengine) -> None:
-        from vmp.gui.gps.dialog import GpsRepairDialog
-
         records = [
             record("before.jpg", 0, position=(52.0, 13.0)),
             record("target-1.jpg", 5),
@@ -522,7 +595,7 @@ class GpsRepairDialogTests(unittest.TestCase):
             second.setSelected(True)
             dialog.map_panel.move_pin(52.005, 13.005)
 
-            dialog.apply_pin_to_selection()
+            dialog.take_over()
 
             self.assertIn(target_1, dialog.review.manual)
             self.assertIn(target_2, dialog.review.manual)
@@ -531,10 +604,128 @@ class GpsRepairDialogTests(unittest.TestCase):
         finally:
             dialog.close()
 
+    def _review_dialog(self, records: list[GpsRepairRecord]) -> GpsRepairDialog:
+        """Show a dialog without a map."""
+        with patch("vmp.gui.gps.map_panel.webengine_available", return_value=False):
+            dialog = GpsRepairDialog(None, records, GpsRepairSettings(), thumbnail_workers=0)
+        self.addCleanup(dialog.close)
+        dialog.show()
+        dialog.activateWindow()
+        dialog.media_list.setFocus()
+        qt_application().processEvents()
+        return dialog
+
+    def test_keys_decide_and_go_on_until_nothing_is_open(self) -> None:
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+
+        anchor = record("anchor.jpg", 0, position=(52.0, 13.0))
+        targets = [
+            record(name, minutes) for name, minutes in (("safe.jpg", 1), ("a.jpg", 5), ("b.jpg", 6), ("c.jpg", 7))
+        ]
+        dialog = self._review_dialog([anchor, *targets])
+        _safe, a, b, c = (target.path for target in targets)
+        files = dialog.media_list
+        self.assertEqual(files.active_path(), a)
+        self.assertIn("3", dialog._selection_label.text())
+        files.setCurrentItem(files._items[b])
+        QTest.keyClick(files, Qt.Key.Key_Return)
+        self.assertEqual(files.active_path(), c)
+        QTest.keyClick(files, Qt.Key.Key_Delete)
+        self.assertEqual(files.active_path(), a, "the search starts over at the end of the list")
+        QTest.keyClick(files, Qt.Key.Key_Return)
+        self.assertEqual((dialog.review.chosen, dialog.review.declined), ({_safe, a, b}, {c}))
+        self.assertFalse(dialog.review.manual)
+        self.assertIn("alles geprüft", dialog._selection_label.text())
+
+    def test_place_of_a_neighbour_can_be_taken_over(self) -> None:
+        near, far = record("near.jpg", 0, position=(52.0, 13.0)), record("far.jpg", 100, position=(52.05, 13.0))
+        target = record("target.jpg", 20)
+        dialog = self._review_dialog([near, far, target])
+        self.assertEqual(list(dialog.timeline._cards), [near.path, target.path, far.path])
+        self.assertEqual(dialog.accept_button.text(), "Vorschlag übernehmen")
+        dialog.timeline._cards[near.path].click()
+        self.assertEqual(dialog.accept_button.text(), "Pin übernehmen")
+        self.assertEqual(dialog.timeline._cards[near.path]._note.text(), "gleicher Ort")
+        dialog.take_over()
+        self.assertEqual(dialog.review.position_of(target.path), near.position)
+
+    def test_decisions_survive_new_limits(self) -> None:
+        anchor = record("anchor.jpg", 0, position=(52.0, 13.0))
+        targets = [record(name, minutes) for name, minutes in (("a.jpg", 1), ("b.jpg", 2), ("c.jpg", 5), ("d.jpg", 6))]
+        settings = GpsRepairSettings()
+        review = GpsReview([anchor, *targets], settings)
+        a, b, c, d = (target.path for target in targets)
+        self.assertEqual(review.chosen, {a, b})
+        review.choose(a, False)
+        review.choose(c, True)
+        settings.single_safe_minutes = 1
+        review.recalculate()
+        self.assertEqual((review.chosen, review.declined), ({c}, {a}))
+        settings.single_safe_minutes = 10
+        review.recalculate()
+        self.assertEqual((review.chosen, review.declined), ({b, c, d}, {a}))
+
+    def _neighbours_of_target(self, *others: GpsRepairRecord) -> list[str]:
+        """Return the names of the cards before and after ``target.jpg`` at minute 0."""
+        records = [*others, record("target.jpg", 0)]
+        suggestions = build_gps_suggestions(records, GpsRepairSettings())
+        suggestion = next(found for found in suggestions if found.target.path.name == "target.jpg")
+        before, after = neighbours(records, suggestion)
+        return [found.path.name for found in (*before, *after)]
+
+    def test_neighbours_from_the_day_before_only_appear_when_the_reason_names_them(self) -> None:
+        here, far = (52.0, 13.0), (52.07, 13.0)
+        close = record("close.jpg", -1, position=here)
+        for case, other, is_shown in (
+            ("far away and long ago", record("other.jpg", 1080, position=far), False),
+            ("far away but recent", record("other.jpg", 35, position=far), True),
+            ("long ago at the same place", record("other.jpg", 1080, position=here), True),
+        ):
+            with self.subTest(case):
+                shown = self._neighbours_of_target(close, other)
+                self.assertEqual(shown, ["close.jpg", "other.jpg"] if is_shown else ["close.jpg"])
+
+    def test_neighbours_that_are_too_far_apart_are_shown_with_the_reason(self) -> None:
+        before, after = record("a.jpg", -1000, position=(52.0, 13.0)), record("b.jpg", 1000, position=(48.0, 9.0))
+        self.assertEqual(self._neighbours_of_target(before, after), ["a.jpg", "b.jpg"])
+
+    def test_a_series_without_positions_stays_visible_beside_the_anchor(self) -> None:
+        anchor = record("anchor.jpg", -4, position=(52.0, 13.0))
+        series = [record(f"series{minute}.jpg", minute) for minute in (-3, -2, -1)]
+        self.assertEqual(self._neighbours_of_target(anchor, *series), ["anchor.jpg", "series-1.jpg"])
+
+    def test_a_card_without_a_position_leads_to_its_file(self) -> None:
+        anchor = record("anchor.jpg", 0, position=(52.0, 13.0))
+        first, second = record("first.jpg", 1), record("second.jpg", 5)
+        dialog = self._review_dialog([anchor, first, second])
+        self.assertEqual(dialog.media_list.active_path(), second.path)
+        dialog._filter_combo.setCurrentIndex(2)
+        self.assertTrue(dialog.media_list.is_filtered_out(first.path))
+        card = dialog.timeline._cards[first.path]
+        self.assertEqual(card._note.text(), "ohne GPS")
+        card.click()
+        self.assertEqual(dialog.media_list.active_path(), first.path)
+        self.assertFalse(dialog.media_list.is_filtered_out(first.path))
+
+    def test_ratings_keep_their_color_in_selected_rows(self) -> None:
+        application = qt_application()
+        previous = application.styleSheet()
+        self.addCleanup(application.setStyleSheet, previous)
+        apply_design(application, "light")
+        dialog = self._review_dialog([record("anchor.jpg", 0, position=(52.0, 13.0)), record("safe.jpg", 1)])
+        files = dialog.media_list
+        for is_selected in (False, True):
+            files.topLevelItem(0).setSelected(is_selected)
+            area = files.visualItemRect(files.topLevelItem(0))
+            area.setLeft(files.header().sectionPosition(2))
+            picture = files.viewport().grab(area).toImage()
+            colors = [picture.pixelColor(x, y) for x in range(picture.width()) for y in range(picture.height())]
+            greenest = max(color.green() - color.red() for color in colors)
+            self.assertGreater(greenest, 60, f"selected: {is_selected}")
+
     @patch("vmp.gui.gps.map_panel.webengine_available", return_value=False)
     def test_pin_from_the_page_is_wrapped_and_range_checked(self, _webengine) -> None:
-        from vmp.gui.gps.dialog import GpsRepairDialog
-
         records = [record("anchor.jpg", 0, position=(52.0, 13.0)), record("target.jpg", 5)]
         dialog = GpsRepairDialog(None, records, GpsRepairSettings(), thumbnail_workers=0)
         try:
