@@ -16,7 +16,9 @@ from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
 from PIL import ExifTags, Image
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QCloseEvent
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QDialog, QMessageBox
 
 from tests.main_window import WindowTestCase
@@ -47,11 +49,12 @@ from vmp.core.processes import (
 )
 from vmp.core.settings import load_settings, save_settings
 from vmp.gui.common.plan_display import action_label, codec_text
+from vmp.gui.common.preview_pane import PreviewLabel
 from vmp.gui.common.theme import apply_design
 from vmp.gui.main.file_groups import FileGroup
 from vmp.gui.main.plan_details import details_html
 from vmp.gui.main.table import Column, MediaTable
-from vmp.gui.main.table.cells import cell_tooltip
+from vmp.gui.main.table.cells import action_pills, cell_tooltip
 from vmp.gui.main.table.columns import COLUMNS, fit_widths
 from vmp.gui.main.table.filter import ColumnFilter
 from vmp.gui.main.window import MainWindow, _missing_pipeline_tools
@@ -512,7 +515,7 @@ class PlannerTests(unittest.TestCase):
         settings, result = self._image_result(".jpg")
         plan = build_plans([result], settings)[0]
         descriptions = " ".join(action.description for action in plan.actions)
-        self.assertIn("JPEG-Re-Encode", descriptions)
+        self.assertIn("JPEG bleibt JPEG", descriptions)
         self.assertIn("Qualität 83", descriptions)
 
     def test_jpeg_metadata_only_summary_is_explicit(self) -> None:
@@ -560,6 +563,48 @@ class PlannerTests(unittest.TestCase):
             action_kinds.index(ActionKind.WRITE_EXIF_FROM_FILENAME),
             action_kinds.index(ActionKind.METADATA_NORMALIZE),
         )
+
+    def test_new_name_only_seconds_away_is_left_out_of_the_table_but_explained(self) -> None:
+        root = Path.cwd()
+        settings = AppSettings()
+        tags = {"EXIF:DateTimeOriginal": "2026:12:22 15:46:27"}
+        note = "vernachlässigbar, daher nicht in der Tabelle"
+
+        def plan_for(name: str) -> MediaPlan:
+            item = MediaItem(root / name, root, MediaKind.IMAGE)
+            return build_plans([analyze_item(item, RawMetadata(str(item.path), tags), settings.metadata)], settings)[0]
+
+        for name, is_listed in (
+            ("20261222_154628.jpg", False),
+            ("20261222_154632.jpg", False),
+            ("20261222_154633.jpg", True),
+            ("20261222_154628.jpeg", True),
+            ("20261222_154628-2.jpg", True),
+            ("2026-12-22_15-46-28.jpg", True),
+            ("photo.jpg", True),
+        ):
+            with self.subTest(name):
+                plan = plan_for(name)
+                self.assertEqual(plan.final_path.name, "20261222_154627.jpg", "it is renamed in any case")
+                pills = [pill.text for pill in action_pills(plan, settings)]
+                self.assertEqual("Umbenennen" in pills, is_listed)
+                for text in (details_html(plan, settings), cell_tooltip(plan, Column.ACTION)):
+                    self.assertIn("Umbenennen zu 20261222_154627.jpg", text)
+                    self.assertEqual(note in text, not is_listed)
+
+        settings.metadata.apply_mode = ApplyMode.RENAME_ONLY
+        only_step = plan_for("20261222_154628.jpg")
+        self.assertEqual([pill.text for pill in action_pills(only_step, settings)], ["Umbenennen"])
+        self.assertNotIn(note, details_html(only_step, settings))
+
+    def test_only_another_format_is_called_a_conversion(self) -> None:
+        root = Path.cwd()
+        settings = AppSettings()
+        tags = {"EXIF:DateTimeOriginal": "2024:01:02 03:04:05"}
+        for name, expected in (("a.jpg", "Komprimieren"), ("a.JPEG", "Komprimieren"), ("a.heic", "Konvertieren")):
+            item = MediaItem(root / name, root, MediaKind.IMAGE)
+            plan = build_plans([analyze_item(item, RawMetadata(str(item.path), tags), settings.metadata)], settings)[0]
+            self.assertEqual(action_label(plan.actions[0], plan.analysis, settings), expected, name)
 
     def test_end_of_a_recording_is_explained_where_its_start_is_written(self) -> None:
         """Nobody can guess why a video that has a date takes its time from the file name."""
@@ -1220,6 +1265,22 @@ class MainWindowPostApplyTests(WindowTestCase):
         with patch("vmp.gui.main.settings_flow.save_settings"):
             window._save_settings()
         self.assertEqual(window.settings_model.sidebar_width, 0)
+
+    def test_double_click_on_the_large_preview_opens_the_selected_file(self) -> None:
+        window = self._window()
+        self.addCleanup(window.close)
+        root = Path.cwd()
+        items = [MediaItem(root / name, root, MediaKind.IMAGE) for name in ("a.jpg", "b.jpg")]
+        window.results = [analyze_item(item, RawMetadata(str(item.path), {}), MetadataSettings()) for item in items]
+        window.plans = build_plans(window.results, window.settings_model)
+        window.populate_table()
+        preview = window.findChild(PreviewLabel)
+        with patch("vmp.gui.main.table_actions.open_in_default_app") as open_file:
+            QTest.mouseDClick(preview, Qt.MouseButton.LeftButton)
+            open_file.assert_not_called()
+            window.table.selectRow(1)
+            QTest.mouseDClick(preview, Qt.MouseButton.LeftButton)
+        open_file.assert_called_once_with(window, items[1].path)
 
     def test_dragged_and_hidden_columns_survive_resizing_and_restart(self) -> None:
         """Only automatic columns follow the window; the user's choices stay as they are."""

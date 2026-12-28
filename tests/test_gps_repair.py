@@ -32,7 +32,7 @@ from vmp.gps.records import (
     record_from_result,
 )
 from vmp.gps.suggestions import build_gps_suggestions
-from vmp.gui.common.theme import apply_design
+from vmp.gui.common.theme import apply_design, stylesheet
 from vmp.gui.gps.dialog import GpsRepairDialog
 from vmp.gui.gps.review import GpsReview
 from vmp.gui.gps.surroundings import neighbours
@@ -709,11 +709,9 @@ class GpsRepairDialogTests(unittest.TestCase):
         self.assertFalse(dialog.media_list.is_filtered_out(first.path))
 
     def test_ratings_keep_their_color_in_selected_rows(self) -> None:
-        application = qt_application()
-        previous = application.styleSheet()
-        self.addCleanup(application.setStyleSheet, previous)
-        apply_design(application, "light")
+        apply_design(qt_application(), "light")
         dialog = self._review_dialog([record("anchor.jpg", 0, position=(52.0, 13.0)), record("safe.jpg", 1)])
+        dialog.setStyleSheet(stylesheet())
         files = dialog.media_list
         for is_selected in (False, True):
             files.topLevelItem(0).setSelected(is_selected)

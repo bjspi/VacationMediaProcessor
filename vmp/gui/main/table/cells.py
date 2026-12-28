@@ -26,7 +26,9 @@ from ...common.plan_display import (
     codec_text,
     human_size,
     is_waiting,
+    listed_actions,
     status_label,
+    unlisted_note,
     video_bucket_label_text,
 )
 from ...common.tooltips import paragraphs, rich_tooltip
@@ -76,14 +78,14 @@ def status_pill(plan: MediaPlan) -> Pill:
 
 
 def action_pills(plan: MediaPlan, settings: AppSettings) -> list[Pill]:
-    """Return a pill for every planned step; those of finished files are gray."""
+    """Return a pill for every step worth mentioning; those of finished files are gray."""
     is_done = plan.analysis.status == PlanStatus.DONE
     return [
         Pill(
             action_label(action, plan.analysis, settings),
             Color.TEXT_MUTED if is_done else _action_color(action.kind),
         )
-        for action in plan.actions
+        for action in listed_actions(plan)
     ]
 
 
@@ -175,7 +177,11 @@ def _confidence_tooltip(plan: MediaPlan) -> str:
 
 def _action_tooltip(plan: MediaPlan) -> str:
     """List every planned step and explain where a surprising date is from."""
-    lines = [f"{number}. {action.description}" for number, action in enumerate(plan.actions, start=1)]
+    listed = listed_actions(plan)
+    lines = [
+        f"{number}. {action.description}" + ("" if action in listed else f" – {unlisted_note()}")
+        for number, action in enumerate(plan.actions, start=1)
+    ]
     if not lines:
         lines = [plan_action_summary(plan)]
     result = plan.analysis

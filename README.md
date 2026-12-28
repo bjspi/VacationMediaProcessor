@@ -275,7 +275,7 @@ For a double-click launcher, create a shortcut with target `pythonw run.py` and 
 3. Review it in the table — status, resolved date, position, planned action, target name, size — with previews and per‑file details. The cards above the table count what is ready, needs a look or has no GPS position; click one to see only those files.
 4. **Process everything**, or open the menu next to it for images only, videos only, or the selected rows. If these files still need something only you can do (clean up pairs, set missing dates, add missing positions), the question before the start says so and opens the tool.
 
-Double‑click a row to open the file; double‑click the size column to launch your diff tool (when a backup exists). Right‑click a row for Explorer/open actions, correcting the capture time, and backup‑aware image/video/EXIF diffs. To correct times by dragging, select the files first: dragging over rows that are not selected selects them.
+Double‑click a row or the large preview to open the file; double‑click the size column to launch your diff tool (when a backup exists). Right‑click a row for Explorer/open actions, correcting the capture time, and backup‑aware image/video/EXIF diffs. To correct times by dragging, select the files first: dragging over rows that are not selected selects them.
 
 <a id="capture-times"></a>
 

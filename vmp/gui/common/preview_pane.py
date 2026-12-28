@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
-from PyQt6.QtGui import QImage, QPixmap, QResizeEvent
+from PyQt6.QtGui import QImage, QMouseEvent, QPixmap, QResizeEvent
 from PyQt6.QtWidgets import QLabel, QSizePolicy
 
 from ...core.i18n import tr
@@ -24,6 +24,8 @@ _CACHE = ImageCache(512 * 1024 * 1024)
 
 class PreviewLabel(QLabel):
     """Shows a picture as large as the label allows, or a text."""
+
+    doubleClicked = pyqtSignal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -52,6 +54,12 @@ class PreviewLabel(QLabel):
         """Fit the picture to the new size."""
         super().resizeEvent(event)
         self._fit_picture()
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        """Report a double click of the left button."""
+        super().mouseDoubleClickEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.doubleClicked.emit()
 
     def _fit_picture(self) -> None:
         """Scale the original picture, so that repeated resizing does not blur it."""

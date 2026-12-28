@@ -325,6 +325,7 @@ class PlannedAction:
     source: Path
     target: Path | None = None
     enabled: bool = True
+    is_minor: bool = False  # hardly changes anything, so the table need not mention it
 
 
 @dataclass(slots=True)

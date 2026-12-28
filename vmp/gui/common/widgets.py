@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PyQt6.QtCore import QChildEvent, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QMouseEvent, QPainter, QPaintEvent, QResizeEvent
-from PyQt6.QtWidgets import QLabel, QPushButton, QToolButton, QWidget
+from PyQt6.QtGui import QAction, QKeyEvent, QMouseEvent, QPainter, QPaintEvent, QResizeEvent
+from PyQt6.QtWidgets import QLabel, QMenu, QPushButton, QToolButton, QWidget
 
 from .colors import Color
 from .icons import Icon, themed_icon
@@ -95,6 +97,40 @@ class CardButton(QPushButton):
         child = event.child()
         if event.added() and isinstance(child, QWidget):
             child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+
+class OptionsMenu(QMenu):
+    """Menu for trying out several options; it stays open until the user clicks beside it or presses Esc."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        # The click that closes the menu does nothing else. On the button that opened it, it would open it again.
+        self.setAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)
+
+    def add_option(self, text: str, is_on: bool, switched: Callable[[bool], None]) -> QAction:
+        """Add an entry with a check mark."""
+        action = self.addAction(text)
+        action.setCheckable(True)
+        action.setChecked(is_on)
+        action.toggled.connect(switched)
+        return action
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        """Trigger the clicked entry; the menu itself would close as well."""
+        self._trigger(self.actionAt(event.position().toPoint()))
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """Let the keys for choosing an entry do the same as a click."""
+        if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._trigger(self.activeAction())
+        else:
+            super().keyPressEvent(event)
+
+    @staticmethod
+    def _trigger(action: QAction | None) -> None:
+        """Trigger an entry, if there is one; disabled ones ignore it."""
+        if action is not None:
+            action.trigger()
 
 
 class ElidedLabel(QLabel):

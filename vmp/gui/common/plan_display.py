@@ -3,7 +3,16 @@
 from __future__ import annotations
 
 from ...core.i18n import tr
-from ...core.models import ActionKind, AnalysisResult, AppSettings, MediaKind, MediaPlan, PlannedAction, PlanStatus
+from ...core.models import (
+    JPEG_EXTENSIONS,
+    ActionKind,
+    AnalysisResult,
+    AppSettings,
+    MediaKind,
+    MediaPlan,
+    PlannedAction,
+    PlanStatus,
+)
 from ...reports import display_video_codec, resolution_class
 from ...video_rules import crf_for_video, video_bucket_label
 
@@ -34,7 +43,8 @@ def action_label(action: PlannedAction, result: AnalysisResult, settings: AppSet
     """Return a planned step in one or two words."""
     match action.kind:
         case ActionKind.IMAGE_CONVERT:
-            return tr("Konvertieren")
+            # The format of a JPEG stays the same; it only gets smaller.
+            return tr("Komprimieren") if result.item.suffix in JPEG_EXTENSIONS else tr("Konvertieren")
         case ActionKind.VIDEO_TRANSCODE:
             return f"x265 · CRF {crf_for_video(result, settings)}"
         case ActionKind.VIDEO_DOWNSCALE:
@@ -49,6 +59,16 @@ def action_label(action: PlannedAction, result: AnalysisResult, settings: AppSet
             return tr("Umbenennen")
         case ActionKind.REVIEW:
             return tr("Prüfen")
+
+
+def listed_actions(plan: MediaPlan) -> list[PlannedAction]:
+    """Return the steps that the table names; a minor one only counts if there is nothing else."""
+    return [action for action in plan.actions if not action.is_minor] or plan.actions
+
+
+def unlisted_note() -> str:
+    """Return why a step is missing in the table."""
+    return tr("vernachlässigbar, daher nicht in der Tabelle")
 
 
 def human_size(size: float) -> str:

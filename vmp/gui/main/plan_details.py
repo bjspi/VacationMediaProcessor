@@ -11,7 +11,7 @@ from ...core.i18n import tr
 from ...core.models import AppSettings, MediaPlan
 from ...timestamps.parsing import format_offset
 from ..common.colors import Color, color_values
-from ..common.plan_display import action_label, video_bucket_label_text
+from ..common.plan_display import action_label, listed_actions, unlisted_note, video_bucket_label_text
 from .table.cells import status_pill
 
 _UNKNOWN = "—"
@@ -72,12 +72,19 @@ def _actions(plan: MediaPlan, settings: AppSettings) -> str:
     """List the planned steps in their order."""
     if not plan.actions:
         return f"<span class='muted'>{tr('Keine Aktionen geplant.')}</span>"
+    listed = listed_actions(plan)
     steps = "".join(
         f"<li><b>{escape(action_label(action, plan.analysis, settings))}</b>"
-        f"<br><span class='muted'>{escape(action.description)}</span></li>"
+        f"{'' if action in listed else _muted(f' · {unlisted_note()}')}"
+        f"<br>{_muted(action.description)}</li>"
         for action in plan.actions
     )
     return f"<ol>{steps}</ol>"
+
+
+def _muted(text: str) -> str:
+    """Return a less important text."""
+    return f"<span class='muted'>{escape(text)}</span>"
 
 
 def _remarks(title: str, color: Color, texts: Iterable[str]) -> str:

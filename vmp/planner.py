@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import itertools
 import os
+import re
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .core.i18n import tr
@@ -25,9 +26,13 @@ from .core.models import (
 )
 from .naming import file_stem
 from .timestamps.correction import describe_correction
+from .timestamps.parsing import parse_filename_datetime
 from .video_rules import crf_for_video, video_bucket_label, video_downscale_target, video_fps_limit
 
 _FIRST_NUMBER = 2
+_DIGIT = re.compile(r"\d")
+# Phones name a picture up to some seconds before or after they note its time.
+_MINOR_SECONDS = 5
 
 
 @dataclass(slots=True)
@@ -154,7 +159,9 @@ def _image_conversion_description(result: AnalysisResult, settings: AppSettings)
     """Return a source-specific image conversion description."""
     suffix = result.item.suffix
     if suffix in JPEG_EXTENSIONS:
-        return tr("JPEG-Re-Encode, Qualität {quality}").format(quality=settings.images.jpeg_quality)
+        return tr("JPEG bleibt JPEG, neu gespeichert mit Qualität {quality}").format(
+            quality=settings.images.jpeg_quality
+        )
     quality = settings.images.heic_heif_jpeg_quality if suffix in HEIF_EXTENSIONS else settings.images.jpeg_quality
     return tr("{format} -> JPEG, Qualität {quality}").format(format=suffix.removeprefix(".").upper(), quality=quality)
 
@@ -218,7 +225,20 @@ def _rename_actions(result: AnalysisResult, target: Path | None) -> list[Planned
     """Return the rename action, or nothing when the name already fits."""
     if target is None or target == result.item.path:
         return []
-    return [_action(result, ActionKind.RENAME, tr("Umbenennen zu {name}").format(name=target.name), target)]
+    seconds = _seconds_between_names(result.item.path, target)
+    if seconds is None or seconds > _MINOR_SECONDS:
+        return [_action(result, ActionKind.RENAME, tr("Umbenennen zu {name}").format(name=target.name), target)]
+    description = tr("Umbenennen zu {name} (nur {seconds:.0f} s Unterschied)").format(name=target.name, seconds=seconds)
+    return [replace(_action(result, ActionKind.RENAME, description, target), is_minor=True)]
+
+
+def _seconds_between_names(source: Path, target: Path) -> float | None:
+    """Return by how much the time in a name changes, or None if anything else changes too."""
+    before, after = parse_filename_datetime(source), parse_filename_datetime(target)
+    has_same_form = source.parent == target.parent and _DIGIT.sub("0", source.name) == _DIGIT.sub("0", target.name)
+    if before is None or after is None or before == after or not has_same_form:
+        return None
+    return abs(after - before).total_seconds()
 
 
 def _plan_rename(result: AnalysisResult, settings: AppSettings, reserved: ReservedNames) -> MediaPlan:

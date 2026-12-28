@@ -174,6 +174,7 @@ def _side_panel(window: MainWindow) -> QWidget:
     window.workflow.analysis_outdated.connect(window._on_analysis_settings_changed)
     window.workflow.run.readback_diff_button.clicked.connect(window.open_readback_diff)
     preview = PreviewLabel()
+    preview.doubleClicked.connect(window.open_previewed_file)
     window._preview_controller = PreviewController(preview, window.settings_model)
     window.details = QTextEdit()
     window.details.setObjectName("details")

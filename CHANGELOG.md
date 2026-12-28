@@ -8,9 +8,12 @@
 - Explanations in tooltips have paragraphs and lists, and names of tags stand out. All tooltips have the same space around the text; it used to disappear when the mouse moved from one to the next.
 - The list of a combo box is as wide as its longest entry and has a stronger frame.
 - The cards that filter the table are now in one frame with it. What the app is doing and the progress bar moved to the bottom of the window.
-- The previews in the table can show portrait and landscape as they are instead of cropped to one shape: use the new button beside the cards above the table, right-click the header, or `Settings > Misc`. The button opens the same menu as the right click, for columns and previews.
+- The previews in the table can show portrait and landscape as they are instead of cropped to one shape: use the new button beside the cards above the table, right-click the header, or `Settings > Misc`. The button opens the same menu as the right click, for columns and previews, and the menu stays open while you try them out.
 - Before files are processed, the app reminds you of what only you can do and these files still need: clean up pairs, set missing dates, add missing positions. A button opens the tool right away. If nothing is open, it only asks whether to start.
+- A double click on the large preview opens the file with its default program, like a double click on its row.
 - The large preview of a file appears at once when you select it again. So far, videos in particular were read anew every time. The last hundred or more previews stay in memory while the app runs.
+- JPEGs that are only saved again with the chosen quality say "Compress" instead of "Convert". "Convert" now always means another format, such as HEIC to JPG.
+- A new name that differs only by up to five seconds no longer appears as a step in the table, unless it is the only one. The details and the tooltip still name it and say why the table does not. The file is renamed as before.
 - The buttons for pairs, missing GPS and missing dates look faded when there are no such files.
 - The image options are divided into groups with a title: general, HEIC / HEIF and the "JPG Fix" button.
 - For videos that only store when the recording ended, as Samsung phones do, the app now explains why the start counts and where it is from: in the details of the file and in the tooltip of its steps. The step is called "Start time" instead of "Date from name".

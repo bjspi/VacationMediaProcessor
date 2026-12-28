@@ -5,12 +5,17 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QPushButton, QToolButton
 
 from tests.main_window import WindowTestCase
-from vmp.core.models import AnalysisResult, MediaItem, MediaKind, MetadataSettings, RawMetadata
+from vmp.core.i18n import tr
+from vmp.core.models import AnalysisResult, AppSettings, MediaItem, MediaKind, MetadataSettings, RawMetadata
 from vmp.gui.common.icons import Icon
+from vmp.gui.common.widgets import OptionsMenu
 from vmp.gui.main.run_confirmation import ManualStep, RunConfirmation, open_steps
+from vmp.gui.main.table.columns import COLUMNS
 from vmp.metadata import analyze_item
 from vmp.planner import build_plans
 
@@ -82,14 +87,48 @@ class RunConfirmationTests(WindowTestCase):
         return ManualStep(Icon.PAIRS, "Paare", 1, "Paare aufräumen", lambda: None)
 
 
-class ViewButtonTests(WindowTestCase):
-    def test_visible_button_opens_the_menu_of_the_table_header(self) -> None:
+class ViewMenuTests(WindowTestCase):
+    """The menu for columns and previews, opened with the button above the table."""
+
+    def test_button_opens_the_menu(self) -> None:
         window = self._window()
         self.addCleanup(window.close)
-        texts: list[str] = []
-        with patch(
-            "vmp.gui.main.table.view.QMenu.exec", lambda menu, _at: texts.extend(a.text() for a in menu.actions())
-        ):
+        with patch.object(window.table, "open_view_menu") as open_view_menu:
             window.findChild(QToolButton, "viewButton").click()
-        self.assertIn("Hoch- und Querformat zeigen", texts)
-        self.assertIn("Datei", texts)
+        open_view_menu.assert_called_once()
+
+    def test_menu_stays_open_and_up_to_date_while_options_are_switched(self) -> None:
+        settings = AppSettings()
+        window = self._window(settings)
+        self.addCleanup(window.close)
+        window.show()
+
+        def switch_options(menu: OptionsMenu, position: QPoint) -> None:
+            menu.popup(position)
+            entries = {action.text(): action for action in menu.actions()}
+
+            def click(text: str) -> None:
+                QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(entries[text]).center())
+                self.assertTrue(menu.isVisible(), text)
+
+            whole = entries["Hoch- und Querformat zeigen"]
+            click(whole.text())
+            self.assertTrue(settings.table_previews_whole)
+            click("Vorschaubilder")
+            self.assertFalse(whole.isEnabled())
+            click(whole.text())
+            self.assertTrue(settings.table_previews_whole, "a disabled entry does nothing")
+            menu.setActiveAction(entries["Vorschaubilder"])
+            QTest.keyClick(menu, Qt.Key.Key_Space)
+            self.assertTrue(menu.isVisible())
+            self.assertTrue(whole.isEnabled())
+
+            columns = [entries[tr(spec.title)] for spec in COLUMNS.values()]
+            for action in columns:
+                if action.isChecked():
+                    click(action.text())
+            self.assertEqual([action.isEnabled() for action in columns if action.isChecked()], [False])
+            menu.close()
+
+        with patch.object(OptionsMenu, "exec", switch_options):
+            window.table.open_view_menu(QPoint())

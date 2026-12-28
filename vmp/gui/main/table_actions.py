@@ -86,6 +86,12 @@ class TableActionsMixin:
         self.details.setHtml(details_html(plan, self.settings_model))
         self._preview_controller.request(plan.analysis.item.path)
 
+    def open_previewed_file(self) -> None:
+        """Open the file shown in the large preview, like a double click on its row."""
+        rows = self.table.selected_rows()
+        if rows:
+            open_in_default_app(self, self.plans[rows[0]].analysis.item.path)
+
     def _open_file_location(self, path: Path) -> None:
         """Open the containing folder and select the file when possible."""
         try:

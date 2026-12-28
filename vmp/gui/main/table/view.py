@@ -26,7 +26,7 @@ from PyQt6.QtGui import (
     QPen,
     QResizeEvent,
 )
-from PyQt6.QtWidgets import QMenu, QTableView
+from PyQt6.QtWidgets import QTableView
 
 from ....core.i18n import tr
 from ....core.models import AppSettings, MediaPlan
@@ -34,6 +34,7 @@ from ....timestamps.correction import has_capture_time
 from ...common.colors import Color
 from ...common.icons import Icon, icon_pixmap
 from ...common.row_previews import RowPreviews
+from ...common.widgets import OptionsMenu
 from ..file_groups import FileGroup, groups_of
 from .columns import COLUMNS, Column, fit_widths
 from .delegate import MediaDelegate
@@ -217,29 +218,32 @@ class MediaTable(QTableView):
         self._fit_columns()
 
     def open_view_menu(self, position: QPoint) -> None:
-        """Offer at a place on the screen to change columns and previews; the last column has to stay."""
-        shown = [column for column in Column if self._is_shown(column)]
-        menu = QMenu(self)
-        for column, spec in COLUMNS.items():
-            action = menu.addAction(tr(spec.title))
-            action.setCheckable(True)
-            action.setChecked(column in shown)
-            action.setEnabled(shown != [column])
-            action.toggled.connect(partial(self._show_column, column))
+        """Offer at a place on the screen to change columns and previews."""
+        settings = self._settings
+        menu = OptionsMenu(self)
+        columns = {
+            column: menu.add_option(tr(spec.title), self._is_shown(column), partial(self._show_column, column))
+            for column, spec in COLUMNS.items()
+        }
         menu.addSeparator()
-        previews_action = menu.addAction(tr("Vorschaubilder"))
-        previews_action.setCheckable(True)
-        previews_action.setChecked(self._settings.table_previews)
-        previews_action.toggled.connect(self._show_previews)
-        whole_action = menu.addAction(tr("Hoch- und Querformat zeigen"))
-        whole_action.setCheckable(True)
-        whole_action.setChecked(self._settings.table_previews_whole)
-        whole_action.setEnabled(self._settings.table_previews)
-        whole_action.toggled.connect(self._show_whole_previews)
+        menu.add_option(tr("Vorschaubilder"), settings.table_previews, self._show_previews)
+        whole_action = menu.add_option(
+            tr("Hoch- und Querformat zeigen"), settings.table_previews_whole, self._show_whole_previews
+        )
         menu.addSeparator()
         reset_action = menu.addAction(tr("Alle Breiten automatisch anpassen"))
-        reset_action.setEnabled(bool(self._settings.table_column_widths))
         reset_action.triggered.connect(self._fit_all_automatically)
+
+        def update_availability() -> None:
+            """Disable what has no effect at the moment, and hiding the last column."""
+            shown = [column for column in Column if self._is_shown(column)]
+            for column, action in columns.items():
+                action.setEnabled(shown != [column])
+            whole_action.setEnabled(settings.table_previews)
+            reset_action.setEnabled(bool(settings.table_column_widths))
+
+        update_availability()
+        menu.triggered.connect(lambda _action: update_availability())
         menu.exec(position)
         menu.deleteLater()
 
