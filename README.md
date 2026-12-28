@@ -76,7 +76,7 @@ Open the **Trip Lasso**: draw a polygon on a **map** (photos plotted by GPS), an
 → **[See the Trip Lasso in action ↓](#trip-lasso)**
 
 ### 📍 "Some photos and videos have no location"
-Open the **Missing GPS Locations — Interpolation Tool** to recover coordinates from surrounding geotagged media and reliable capture times. It recognizes stationary clusters, selects what is safe, and shows for the rest why it needs a look: the files taken before and after, how long before and how far away. Accept or leave out with one key, or fine-tune with a draggable map pin and assign one location to several files at once.
+Open the **Missing GPS Locations — Interpolation Tool** to recover coordinates from surrounding geotagged media and reliable capture times. It recognizes stationary clusters, selects what is safe, and shows for the rest why it needs a look: the files taken before and after, how long before and how far away. Accept or leave out with one key, or fine-tune with a draggable map pin and assign one location to several files at once. An empty `0/0` position that a phone without GPS reception left in the file gives way to the real one.
 
 Only missing latitude and longitude are added; existing valid locations stay untouched, and every write can be backed up and is verified through ExifTool.
 
@@ -158,7 +158,7 @@ _Click any image to open it full size._
 
 <p align="center">
 <a href="docs/images/gps-repair.jpg"><img src="docs/images/gps-repair.jpg" width="100%" alt="Missing GPS repair — list of files with ratings next to a map with the suggested position"></a>
-<br><sub><b>Suggestions you can check on the map.</b> Files taken close to geotagged neighbors are rated <b>Safe</b> and already selected; the rest is up for review between its neighbors in time. Enter accepts, Del leaves out. Drag the pin or assign one position to several files.</sub>
+<br><sub><b>Suggestions you can check on the map.</b> Files taken close to geotagged neighbors are rated <b>Safe</b> and already selected; the rest is up for review between its neighbors in time, with the reason in one sentence. Enter accepts, Del leaves out. Drag the pin or assign one position to several files.</sub>
 </p>
 
 <a id="pair-cleanup"></a>
@@ -231,11 +231,12 @@ _Click any image to open it full size._
 ## At a glance
 
 - 🎯 **Confidence rating per file** — every resolved capture time is scored high/medium/low, and conflicts are flagged.
-- 📆 **Trip date-span check** — warns when your dates span more weeks than expected, so a wrong-year outlier can't scatter your library.
+- 📆 **Trip date-span check** — says in the status line when your dates span more weeks than expected, so a wrong-year outlier can't scatter your library.
 - ♻️ **Safe to re-run** — already-processed files are marked **Done** and never re-converted or re-transcoded on the next scan.
 - 🗺️ **Trip Lasso** — carve trips out of one huge folder via map polygon + date histogram, then move/copy them into subfolders.
 - 👯 **Pair Cleanup** — finds iPhone/burst `IMG_/IMG_E` duplicates by capture time, pixel‑verifies crops as contained in the original, and clears the redundant copy to a backup folder.
-- 📍 **Missing GPS repair** — proposes locations from nearby timed GPS anchors and stationary clusters, with batch review and precise manual pin placement.
+- 📍 **Missing GPS repair** — proposes locations from the files taken just before and after, says why each one is safe or needs a look, and lets you accept or leave out with one key or place the pin yourself. The position is stored where phones, photo apps and players look for it.
+- 🔔 **Reminder before the run** — tells you if pairs, missing dates or missing positions still need you, and opens the right tool.
 - ⏱️ **Correct wrong clocks** — set, shift or align capture times with a reference picture, by menu or drag & drop.
 - 🔍 **Dry-run first, backups always** — inspect the full plan with previews before anything changes.
 - 🌗 **Light and dark design** — follows Windows or your own choice, switchable with one click while files are open.
