@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.1 · 2026-12-28
+
+The app can write city and country into your pictures and videos, cropped Samsung pictures no longer fail, and a rare freeze is gone. Settings from 0.6.0 keep working.
 
 - New switch **Write city and country**: the app writes city, state, country and country code as text into every file with a position, for programs such as Lightroom or digiKam. A new column shows in advance what will be written. A place that is already in a file stays, and finished files can get theirs without being encoded again. The names come from OpenStreetMap. The switch is off by default, because rounded positions are sent there.
 - Places in file names are more exact and in the language of the app, such as `Florence` instead of `Firenze`. The app now asks once per 100 metres instead of once per two kilometres, which takes longer the first time.
