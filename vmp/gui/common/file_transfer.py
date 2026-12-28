@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ...core.file_access import replacing
 from ...core.file_ops import copy_no_replace, move_no_replace
 from ...core.logging_config import get_logger
 
@@ -31,7 +32,8 @@ def transfer_file(source: Path, folder: Path, copy: bool) -> str | None:
         if copy:
             copy_no_replace(source, target)
         else:
-            move_no_replace(source, target)
+            with replacing(source):
+                move_no_replace(source, target)
     except OSError as exc:
         LOGGER.warning("Transfer failed for %s: %s", source, exc)
         return str(exc)

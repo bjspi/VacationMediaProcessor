@@ -600,5 +600,8 @@
   "Größe": "Size",
   "Mapy.com Satellit": "Mapy.com Satellite",
   "Hoch- und Querformat zeigen": "Show portrait and landscape",
-  "Vorschaubilder in Hoch- und Querformat statt zugeschnitten": "Previews in portrait and landscape instead of cropped"
+  "Vorschaubilder in Hoch- und Querformat statt zugeschnitten": "Previews in portrait and landscape instead of cropped",
+  "ExifTool kann die Datei nicht ändern: {reason}": "ExifTool cannot change the file: {reason}",
+  "Abbruch mit Code {code}": "stopped with code {code}",
+  "{tool} ist fehlgeschlagen (Code {code}): {reason}": "{tool} failed (code {code}): {reason}"
 }

@@ -173,7 +173,7 @@ class ReferencePage(ChangePage):
             self._list.scroll_to(self._lead.resolved.local_dt)
 
     def stop_previews(self) -> None:
-        """Close all files, so that they can be written."""
+        """Close all files, as the dialog is about to go."""
         self._list.stop_previews()
         self._lead_controller.wait_until_idle()
         self._reference_controller.wait_until_idle()

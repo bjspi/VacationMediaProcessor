@@ -36,7 +36,9 @@ QDockWidget::title { background: $window; padding: 6px 12px; }
     background: $accent_soft; color: $accent_dark; border-radius: 9px;
     padding: 4px 10px; font-size: 12px; font-weight: 600;
 }
-#statusLabel, #hint { color: $text_muted; font-size: 12px; }
+#hint { color: $text_muted; font-size: 12px; }
+#statusLabel { color: $text_muted; font-size: 13px; }
+#statusLabel[busy="true"] { color: $text_strong; font-weight: 600; }
 #sectionTitle { color: $text_strong; font-size: 14px; font-weight: 700; padding-bottom: 2px; }
 #sectionHint { color: $text_faint; font-size: 12px; padding-bottom: 2px; }
 #fieldLabel { color: $text_faint; font-size: 11px; }

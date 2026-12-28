@@ -33,6 +33,9 @@ _SW_SHOWNORMAL = 1
 _QUICK_EXIT_SECONDS = 2.0
 _QUICK_EXIT_LOG_CHARS = 4000
 
+# Enough for the reason, short enough for a message; the log has more of it.
+_REPORTED_STDERR_CHARS = 600
+
 _UTF8_FILE_NAMES = ("-charset", "filename=utf8")
 
 
@@ -102,16 +105,29 @@ def resolve_executable(value: str) -> str | None:
     return found
 
 
-def run_process(args: list[str], *, check: bool = True, stdin_lines: Sequence[str] = ()) -> ProcessResult:
+def tool_failure(executable: str, code: int, stderr: str) -> ExternalToolError:
+    """Return the error for a failed tool in its own words; the whole command is only in the log."""
+    return ExternalToolError(
+        tr("{tool} ist fehlgeschlagen (Code {code}): {reason}").format(
+            tool=Path(executable).stem, code=code, reason=stderr.strip()[-_REPORTED_STDERR_CHARS:]
+        )
+    )
+
+
+def run_process(
+    args: list[str], *, check: bool = True, stdin_lines: Sequence[str] = (), folder: Path | None = None
+) -> ProcessResult:
     """Run a process and capture text output.
 
     ``stdin_lines`` are sent as UTF-8 text, one per line, and logged with the command.
+    ``folder`` is where the process starts.
     """
     command = shlex.join((*args, *stdin_lines))
     LOGGER.info("Running external process: %s", command)
     try:
         proc = subprocess.Popen(
             args,
+            cwd=folder,
             stdin=subprocess.PIPE if stdin_lines else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -139,15 +155,19 @@ def run_process(args: list[str], *, check: bool = True, stdin_lines: Sequence[st
     )
     if check and proc.returncode != 0:
         LOGGER.error("External process failed (%s): %s", proc.returncode, command)
-        raise ExternalToolError(f"Command failed ({proc.returncode}): {command}\n{stderr.strip()}")
+        raise tool_failure(args[0], proc.returncode, stderr)
     return result
 
 
-def run_exiftool(args: list[str], *next_commands: list[str], check: bool = True) -> ProcessResult:
+def run_exiftool(
+    args: list[str], *next_commands: list[str], check: bool = True, config: Path | None = None
+) -> ProcessResult:
     """Run ExifTool (``args[0]``) with the remaining arguments as a UTF-8 argfile.
 
     ``next_commands`` run one after the other in the same process, as starting ExifTool
-    takes longer than most edits.
+    takes longer than most edits. ``config`` defines more tags. ExifTool only accepts it on
+    the command line, so it starts in the folder of that file and gets just the name; all
+    other paths have to be absolute then.
 
     Windows hands ExifTool its command line in the ANSI code page, so folders such as
     "Český Krumlov" cannot be opened and "Österreich" is reported back garbled. An
@@ -157,7 +177,9 @@ def run_exiftool(args: list[str], *next_commands: list[str], check: bool = True)
     lines = [*_UTF8_FILE_NAMES, *arguments]
     for command in next_commands:
         lines.extend(["-execute", *_UTF8_FILE_NAMES, *command])
-    return run_process([executable, "-@", "-"], check=check, stdin_lines=lines)
+    configuration = ["-config", config.name] if config is not None else []
+    folder = config.parent if config is not None else None
+    return run_process([executable, *configuration, "-@", "-"], check=check, stdin_lines=lines, folder=folder)
 
 
 def _visible_window_startupinfo() -> subprocess.STARTUPINFO | None:  # type: ignore[name-defined]

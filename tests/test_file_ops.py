@@ -2,17 +2,94 @@
 
 import errno
 import tempfile
+import threading
+import time
 import unittest
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image
 
-from vmp.core import file_ops
-from vmp.core.models import ApplyMode, AppSettings, MediaItem, MediaKind, RawMetadata
+from vmp.core import file_access, file_ops
+from vmp.core.file_access import reading
+from vmp.core.models import ApplyMode, AppSettings, MediaItem, MediaKind, MediaPlan, RawMetadata
 from vmp.metadata import analyze_item
-from vmp.pipeline.apply_item import ApplyRun, apply_one_plan
+from vmp.pipeline.apply_item import ApplyOutcome, ApplyRun, apply_one_plan
 from vmp.planner import build_plans
+
+
+class ReplacingWhileReadingTests(unittest.TestCase):
+    """Windows neither replaces nor renames a file that a preview has open."""
+
+    def _outcome_after_waiting(self, plan: MediaPlan, run: ApplyRun, meanwhile: Callable[[], None]) -> ApplyOutcome:
+        """Apply a plan while its source is being read, and do something as soon as the run waits for that."""
+        source = plan.analysis.item.path
+        with ThreadPoolExecutor(1) as pool:
+            with reading(source):
+                future = pool.submit(apply_one_plan, plan, run)
+                deadline = time.monotonic() + 5
+                while source not in file_access._REPLACED:
+                    self.assertFalse(future.done() or time.monotonic() > deadline, "The run did not wait.")
+                    time.sleep(0.001)
+                meanwhile()
+            return future.result(timeout=10)
+
+    def _outcomes(self, meanwhile: Callable[[Path], None], is_cancelled: Callable[[], bool] = lambda: False):
+        """Yield the outcome of a renamed and of a rewritten file, with the contents of the source before."""
+        for mode in (ApplyMode.RENAME_ONLY, ApplyMode.FULL_NORMALIZE):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                source = Path(tmp) / "20240712_141516_x.jpg"
+                Image.new("RGB", (16, 16)).save(source)
+                item = MediaItem(source, Path(tmp), MediaKind.IMAGE)
+                settings = AppSettings(skip_backup=True)
+                settings.metadata.apply_mode = mode
+                tags = {"ExifIFD:DateTimeOriginal": "2024:07:12 14:15:16"}
+                analysis = analyze_item(item, RawMetadata(str(source), tags), settings.metadata)
+                plan = build_plans([analysis], settings)[0]
+                self.assertNotEqual(plan.final_path, source)
+                run = ApplyRun("run", settings, is_cancelled)
+                with (
+                    patch("vmp.pipeline.apply_item.encode_media", return_value=False),
+                    patch("vmp.pipeline.apply_item.write_metadata"),
+                ):
+                    yield source, self._outcome_after_waiting(plan, run, lambda source=source: meanwhile(source))
+
+    def test_a_file_is_replaced_once_its_preview_is_read(self) -> None:
+        for source, outcome in self._outcomes(lambda _source: None):
+            self.assertEqual(outcome.errors, [])
+            self.assertTrue(outcome.changed)
+            self.assertTrue(outcome.final_path.is_file())
+            self.assertFalse(source.exists())
+
+    def test_an_external_edit_during_the_wait_survives(self) -> None:
+        for source, outcome in self._outcomes(lambda source: source.write_bytes(b"external edit")):
+            self.assertIn("Source changed", outcome.errors[0])
+            self.assertEqual(source.read_bytes(), b"external edit")
+
+    def test_nothing_is_replaced_after_an_abort_during_the_wait(self) -> None:
+        aborted = threading.Event()
+        for source, outcome in self._outcomes(lambda _source: aborted.set(), aborted.is_set):
+            self.assertFalse(outcome.changed)
+            self.assertEqual([path for path in source.parent.rglob("*") if path.is_file()], [source])
+            aborted.clear()
+
+    def test_two_writers_never_have_the_same_file_at_once(self) -> None:
+        path, inside, most = Path("photo.jpg"), [], []
+
+        def write() -> None:
+            with file_access.replacing(path):
+                inside.append(1)
+                most.append(len(inside))
+                time.sleep(0.005)
+                inside.pop()
+
+        with ThreadPoolExecutor(4) as pool:
+            for future in [pool.submit(write) for _ in range(8)]:
+                future.result(timeout=5)
+        self.assertEqual(max(most), 1)
+        self.assertFalse(file_access._REPLACED)
 
 
 class NoReplaceTests(unittest.TestCase):
@@ -52,6 +129,23 @@ class NoReplaceTests(unittest.TestCase):
                 self.assertEqual(source.read_bytes(), b"original")
                 self.assertEqual(target.read_bytes(), b"arrived during transfer")
                 self.assertEqual(len(list(Path(tmp).iterdir())), 2)
+
+    def test_cross_volume_move_keeps_a_source_that_was_edited_while_it_was_copied(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source, target = Path(tmp) / "source.jpg", Path(tmp) / "target.jpg"
+            source.write_bytes(b"original")
+
+            def copy_and_edit(copied: Path, destination: Path) -> None:
+                destination.write_bytes(copied.read_bytes())
+                copied.write_bytes(b"a newer version")
+
+            with (
+                patch.object(file_ops, "_rename_no_replace", side_effect=OSError(errno.EXDEV, "other volume")),
+                patch.object(file_ops, "copy_no_replace", side_effect=copy_and_edit),
+                self.assertRaisesRegex(OSError, "Source changed"),
+            ):
+                file_ops.move_no_replace(source, target)
+            self.assertEqual(source.read_bytes(), b"a newer version")
 
     def test_cross_volume_move_copies_before_removing_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

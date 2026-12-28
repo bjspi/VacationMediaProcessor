@@ -16,6 +16,7 @@ from ..core.heif import enable_heif_support
 from ..core.logging_config import get_logger
 from ..core.models import HEIF_EXTENSIONS, JPEG_EXTENSIONS, AppSettings
 from ..core.processes import run_exiftool, run_process
+from .tag_writing import replace_thumbnail, write_tags
 
 LOGGER = get_logger(__name__)
 
@@ -35,9 +36,6 @@ _BAKE_ORIENTATION_OPTIONS: dict[int, tuple[str, ...]] = {
     8: ("-rotate", "270"),
 }
 
-# The EXIF/DCF convention for embedded previews.
-_EXIF_THUMBNAIL_SIZE = (160, 160)
-_EXIF_THUMBNAIL_QUALITY = 80
 
 # Where Pillow keeps a JPEG's index of further pictures (Multi-Picture Format).
 _PICTURE_INDEX_KEY = "mp"
@@ -169,7 +167,7 @@ def maintain_jpeg(source: Path, target: Path, settings: AppSettings) -> bool:
     if not rotated:
         shutil.copy2(source, target)
     if settings.images.jpeg_rebuild_exif_thumbnail:
-        _rebuild_thumbnail(target, settings)
+        replace_thumbnail(target, settings)
     return rotated or not needs_rotation
 
 
@@ -190,27 +188,8 @@ def _rotate_losslessly(source: Path, target: Path, settings: AppSettings) -> boo
             return False
     # NConvert only writes the picture. Restore what phones store behind it, on its own and
     # first: EXIF may point there, and ExifTool cannot move such data while it is missing.
-    _write_tags(target, ["-tagsFromFile", str(source), "-Trailer"], settings)
+    write_tags(target, settings, ["-tagsFromFile", str(source), "-Trailer"])
     return True
-
-
-def _rebuild_thumbnail(picture: Path, settings: AppSettings) -> None:
-    """Replace the EXIF thumbnail by one of the current pixels.
-
-    NConvert's ``-buildexifthumb`` is no alternative: next to ``-jpegtrans`` it keeps the
-    old preview, and on its own it re-encodes the whole picture.
-    """
-    with tempfile.TemporaryDirectory(prefix="vmp_thumbnail_") as folder:
-        thumbnail = Path(folder) / "thumbnail.jpg"
-        with Image.open(picture) as image:
-            image.thumbnail(_EXIF_THUMBNAIL_SIZE)
-            image.convert("RGB").save(thumbnail, "JPEG", quality=_EXIF_THUMBNAIL_QUALITY)
-        _write_tags(picture, [f"-ThumbnailImage<={thumbnail}"], settings)
-
-
-def _write_tags(picture: Path, changes: list[str], settings: AppSettings) -> None:
-    """Let ExifTool change a working copy, tolerating the minor errors many cameras write."""
-    run_exiftool([settings.tools.exiftool, "-m", "-P", "-overwrite_original", *changes, str(picture)])
 
 
 def embed_gdepth(source: Path, target_jpg: Path, settings: AppSettings) -> bool:

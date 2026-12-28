@@ -56,10 +56,13 @@ def copy_no_replace(source: Path, target: Path) -> None:
 def move_no_replace(source: Path, target: Path) -> None:
     """Move without clobbering; cross-volume moves publish a full copy first."""
     target.parent.mkdir(parents=True, exist_ok=True)
+    original = source.stat()
     try:
         _rename_no_replace(source, target)
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
         copy_no_replace(source, target)
+        # Copying takes long enough for another program to save a new version.
+        require_unchanged_source(source, original)
         source.unlink()

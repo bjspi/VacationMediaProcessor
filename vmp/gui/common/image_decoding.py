@@ -12,6 +12,7 @@ from PIL import Image
 from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QImage, QImageReader
 
+from ...core.file_access import reading
 from ...core.heif import enable_heif_support
 from ...core.logging_config import get_logger
 from ...core.models import HEIF_EXTENSIONS, VIDEO_EXTENSIONS
@@ -27,11 +28,12 @@ _FFMPEG_TIMEOUT_SECONDS = 15
 def decode_image(path: Path, ffmpeg: str | None, size: int) -> QImage | None:
     """Return an upright preview with a long edge of at most ``size``, or None if that fails."""
     suffix = path.suffix.lower()
-    if suffix in VIDEO_EXTENSIONS:
-        return _decode_video_frame(path, ffmpeg, size)
-    if suffix in HEIF_EXTENSIONS:
-        return _decode_heif(path, size)
-    return _decode_with_qt(path, size)
+    with reading(path):
+        if suffix in VIDEO_EXTENSIONS:
+            return _decode_video_frame(path, ffmpeg, size)
+        if suffix in HEIF_EXTENSIONS:
+            return _decode_heif(path, size)
+        return _decode_with_qt(path, size)
 
 
 def _decode_with_qt(path: Path, size: int) -> QImage | None:

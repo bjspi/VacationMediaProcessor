@@ -41,7 +41,7 @@ _WINDOW_MARGIN = 16
 _MIN_SIDE_WIDTH = 350
 _MIN_PREVIEW_HEIGHT = 200
 _MIN_DETAILS_HEIGHT = 150
-_PROGRESS_WIDTH = 240
+_STATUS_INDENT = 14  # in line with the contents of the panels above and below
 _VIEW_ICON_SIZE = QSize(18, 18)
 
 
@@ -114,7 +114,7 @@ def _action(window: MainWindow, text: str, icon: Icon, triggered: Callable[[], N
 
 
 def _work_panel(window: MainWindow) -> QWidget:
-    """Build the left side: header, and below it the start page or everything about the open folders."""
+    """Build the left side: header, status, and below them the start page or everything about the open folders."""
     start_page = StartPage(window.settings_model.recent_folders)
     start_page.browseRequested.connect(window.choose_folder)
     start_page.folderChosen.connect(window.open_folder)
@@ -126,8 +126,29 @@ def _work_panel(window: MainWindow) -> QWidget:
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(_SPACING)
     layout.addWidget(build_header(window))
+    layout.addWidget(_status_line(window))
     layout.addWidget(window.pages, 1)
     return panel
+
+
+def _status_line(window: MainWindow) -> QWidget:
+    """Build the line below the buttons that says what the app is doing, with its progress during work."""
+    window.status_label = ElidedLabel(tr("Bereit. Settings rechts kannst du schon vorbereiten."))
+    window.status_label.setObjectName("statusLabel")
+    window.progress = QProgressBar()
+    window.progress.setRange(0, 100)
+    window.progress.setTextVisible(False)
+    size_policy = window.progress.sizePolicy()
+    size_policy.setRetainSizeWhenHidden(True)  # Otherwise the table would jump whenever work starts or ends.
+    window.progress.setSizePolicy(size_policy)
+    window.progress.hide()
+    line = QWidget()
+    layout = QVBoxLayout(line)
+    layout.setContentsMargins(_STATUS_INDENT, 0, _STATUS_INDENT, 0)
+    layout.setSpacing(5)
+    layout.addWidget(window.status_label)
+    layout.addWidget(window.progress)
+    return line
 
 
 def _files_panel(window: MainWindow) -> QWidget:
@@ -204,19 +225,10 @@ def _side_panel(window: MainWindow) -> QWidget:
 
 
 def _status_bar(window: MainWindow) -> QStatusBar:
-    """Build the bottom bar: what the app is doing, its progress during work, and counts and sizes of the files."""
-    window.status_label = ElidedLabel(tr("Bereit. Settings rechts kannst du schon vorbereiten."))
-    window.status_label.setObjectName("statusLabel")
-    window.progress = QProgressBar()
-    window.progress.setRange(0, 100)
-    window.progress.setTextVisible(False)
-    window.progress.setFixedWidth(_PROGRESS_WIDTH)
-    window.progress.hide()
+    """Build the bottom bar with counts and sizes of the files."""
     window.stats_label = QLabel()
-    window.stats_label.setObjectName("statusLabel")
+    window.stats_label.setObjectName("hint")
     bar = QStatusBar(window)
     bar.setContentsMargins(_WINDOW_MARGIN, 0, 0, 0)
-    bar.addWidget(window.status_label, 1)
-    bar.addPermanentWidget(window.progress)
     bar.addPermanentWidget(window.stats_label)
     return bar

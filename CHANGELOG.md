@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- What the app is doing is easy to see again: the status and a wide progress bar are between the buttons and the table, and the text stands out while files are processed. Since 0.6.0 they were at the bottom of the window, where they were easy to miss.
+- Previews also load while files are processed. So far, files that had not been on the screen before the start only showed an icon until the end.
+- Pictures whose EXIF data refers to a missing thumbnail no longer fail. Samsung's gallery can leave such a reference when it crops a picture, and ExifTool then refuses to change the file. The app now removes the reference and writes a new thumbnail, also when it adds a position. If anything else would be lost, the original stays as it is.
+- If a tool fails, the message names the file and the reason. The whole command is only in the log.
+- Moving files to another drive no longer deletes the original if another program saves a new version of it during the copy.
+
 ## 0.6.0 · 2026-12-28
 
 Missing GPS positions are faster to review and reach every program, the app reminds you of open steps before it starts, and the main window is calmer. Settings from 0.5.0 keep working.

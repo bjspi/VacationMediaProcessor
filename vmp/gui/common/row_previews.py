@@ -22,11 +22,7 @@ _WORKERS = 3
 
 
 class RowPreviews(QObject):
-    """Decodes the previews of the rows on the screen.
-
-    While files are being written, nothing is decoded: Windows does not replace a file that
-    somebody is reading.
-    """
+    """Decodes the previews of the rows on the screen, also while files are being written."""
 
     changed = pyqtSignal()
 
@@ -38,7 +34,7 @@ class RowPreviews(QObject):
         self._pictures: dict[Path, QPixmap] = {}
         self._requested: set[Path] = set()
         self._token = 0
-        self._is_paused = False
+        self._is_stopped = False
         self._service: ThumbnailService | None = None
         # Has no parent, because a preview may be finished after the window is gone.
         self._relay = ThumbRelay()
@@ -76,23 +72,18 @@ class RowPreviews(QObject):
         if self._service is not None:
             self._service.invalidate_before(self._token)
 
-    def pause(self) -> None:
-        """Stop decoding and wait until no file is open anymore."""
-        self._is_paused = True
+    def stop(self) -> None:
+        """End decoding for good and wait until no file is open anymore."""
+        self._is_stopped = True
         self._requested.clear()
         if self._service is not None:
             self._service.stop()
             self._service.wait()
             self._service = None
 
-    def resume(self) -> None:
-        """Decode again."""
-        self._is_paused = False
-        self.changed.emit()
-
     def _request(self, path: Path) -> None:
         """Let a background thread decode a file, once."""
-        if self._is_paused or path in self._requested:
+        if self._is_stopped or path in self._requested:
             return
         if self._service is None:
             self._service = ThumbnailService(

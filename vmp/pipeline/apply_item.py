@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 
+from ..core.file_access import replacing
 from ..core.file_ops import copy_no_replace, move_no_replace, require_unchanged_source
 from ..core.file_times import restore_file_times, set_file_times
 from ..core.logging_config import get_logger
@@ -92,6 +93,7 @@ class ApplyOutcome:
 def apply_one_plan(plan: MediaPlan, run: ApplyRun, progress: TranscodeProgress | None = None) -> ApplyOutcome:
     """Apply one plan. Failures are returned in the outcome so one file cannot stop the run."""
     source = plan.analysis.item.path
+    name = plan.analysis.item.display_path
     outcome = ApplyOutcome(plan=plan, source=source)
     LOGGER.info(
         "Apply item source=%s final=%s actions=%s",
@@ -106,10 +108,10 @@ def apply_one_plan(plan: MediaPlan, run: ApplyRun, progress: TranscodeProgress |
         LOGGER.info("Apply item cancelled: %s", source)
     except VideoNotSmallerError as exc:
         LOGGER.info("Apply item kept original: %s (%s)", source, exc)
-        outcome.warnings.append(f"{source}: {exc}")
+        outcome.warnings.append(f"{name}: {exc}")
     except Exception as exc:
         LOGGER.exception("Apply item failed: %s", source)
-        outcome.errors.append(f"{source}: {exc}")
+        outcome.errors.append(f"{name}: {exc}")
     return outcome
 
 
@@ -125,8 +127,10 @@ def _process(outcome: ApplyOutcome, run: ApplyRun, progress: TranscodeProgress |
     if run.mode == ApplyMode.RENAME_ONLY:
         # A rename keeps contents, metadata and dates, so there is nothing to validate.
         _back_up(outcome, run)
-        require_unchanged_source(source, original)
-        move_no_replace(source, final_path)
+        with replacing(source):
+            run.raise_if_cancelled()
+            require_unchanged_source(source, original)
+            move_no_replace(source, final_path)
     else:
         final_path = _rewrite_or_keep_encoding(outcome, final_path, original, run, progress)
     outcome.final_path = final_path
@@ -166,7 +170,7 @@ def _rewrite_or_keep_encoding(
         if not outcome.plan.analysis.has_corrected_time:
             raise
         LOGGER.info("Apply item keeps its encoding: %s (%s)", outcome.source, exc)
-        outcome.warnings.append(f"{outcome.source}: {exc}")
+        outcome.warnings.append(f"{outcome.plan.analysis.item.display_path}: {exc}")
     else:
         return final_path
     final_path = final_path.with_suffix(outcome.plan.analysis.item.suffix)
@@ -209,8 +213,9 @@ def _rewrite(
         _preserve_depth(plan, working_copy, run.settings)
         validate_media_output(outcome.source, working_copy, run.settings, plan.analysis.item.kind)
         _set_file_dates(plan, working_copy, original, run.settings)
-        run.raise_if_cancelled()
-        _publish(outcome, working_copy, final_path, original)
+        with replacing(outcome.source):
+            run.raise_if_cancelled()
+            _publish(outcome, working_copy, final_path, original)
         published = True
     finally:
         if not published:

@@ -274,7 +274,7 @@ class GpsMetadataTests(unittest.TestCase):
             with (
                 patch("vmp.pipeline.gps_repair._read_one", return_value=empty),
                 patch(
-                    "vmp.pipeline.gps_repair.run_exiftool",
+                    "vmp.tools.tag_writing.run_exiftool",
                     return_value=exiftool_result(REFUSED_STDOUT),
                 ),
             ):
@@ -302,7 +302,7 @@ class GpsMetadataTests(unittest.TestCase):
             assignment = GpsAssignment(target, Position(48.0, 200.0), GpsSuggestionMethod.MANUAL)
             with (
                 patch("vmp.pipeline.gps_repair._read_one") as read_one,
-                patch("vmp.pipeline.gps_repair.run_exiftool") as process,
+                patch("vmp.tools.tag_writing.run_exiftool") as process,
             ):
                 report = apply_gps_assignments([assignment], settings_from_payload({}), create_backups=False)
         self.assertEqual(report.failed, 1)
@@ -347,7 +347,7 @@ class GpsMetadataTests(unittest.TestCase):
             )
             with (
                 patch("vmp.pipeline.gps_repair._read_one", side_effect=[before, after]),
-                patch("vmp.pipeline.gps_repair.run_exiftool", return_value=exiftool_result()),
+                patch("vmp.tools.tag_writing.run_exiftool", return_value=exiftool_result()),
             ):
                 report = apply_gps_assignments(
                     [assignment],
@@ -372,7 +372,7 @@ class GpsMetadataTests(unittest.TestCase):
                 readings = [RawMetadata(str(path), tags), RawMetadata(str(path), after)]
                 with (
                     patch("vmp.pipeline.gps_repair._read_one", side_effect=readings),
-                    patch("vmp.pipeline.gps_repair.run_exiftool", return_value=exiftool_result()) as writer,
+                    patch("vmp.tools.tag_writing.run_exiftool", return_value=exiftool_result()) as writer,
                 ):
                     apply_gps_assignments([assignment], settings_from_payload({}), create_backups=False)
                 arguments = writer.call_args.args[0]
@@ -388,13 +388,13 @@ class GpsMetadataTests(unittest.TestCase):
                 assignment = GpsAssignment(target, Position(1, 2), GpsSuggestionMethod.MANUAL)
                 empty = RawMetadata(str(path), {})
 
-                def partial_write(args: list[str]) -> ProcessResult:
+                def partial_write(args: list[str], **_options: object) -> ProcessResult:
                     Path(args[-1]).write_bytes(b"unverified")
                     return exiftool_result()
 
                 with (
                     patch("vmp.pipeline.gps_repair._read_one", return_value=empty),
-                    patch("vmp.pipeline.gps_repair.run_exiftool", side_effect=partial_write) as writer,
+                    patch("vmp.tools.tag_writing.run_exiftool", side_effect=partial_write) as writer,
                 ):
                     report = apply_gps_assignments(
                         [assignment],
@@ -417,7 +417,7 @@ class GpsMetadataTests(unittest.TestCase):
             current = RawMetadata(str(path), {"GPS:GPSLatitude": "52", "GPS:GPSLongitude": "13"})
             with (
                 patch("vmp.pipeline.gps_repair._read_one", return_value=current),
-                patch("vmp.pipeline.gps_repair.run_exiftool", return_value=exiftool_result()) as process,
+                patch("vmp.tools.tag_writing.run_exiftool", return_value=exiftool_result()) as process,
             ):
                 report = apply_gps_assignments([assignment], settings_from_payload({}), create_backups=False)
             self.assertEqual(report.changed, 0)
@@ -450,7 +450,7 @@ class GpsMetadataTests(unittest.TestCase):
                     "vmp.pipeline.gps_repair._read_one",
                     side_effect=[RuntimeError("broken"), before, after],
                 ),
-                patch("vmp.pipeline.gps_repair.run_exiftool", return_value=exiftool_result()),
+                patch("vmp.tools.tag_writing.run_exiftool", return_value=exiftool_result()),
             ):
                 report = apply_gps_assignments(assignments, settings_from_payload({}), create_backups=False)
             self.assertEqual(report.changed, 1)

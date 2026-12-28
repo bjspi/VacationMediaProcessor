@@ -44,6 +44,7 @@ from vmp.core.models import (
     ResolvedTimestamp,
 )
 from vmp.core.processes import (
+    ProcessResult,
     command_template_error,
     expand_command_template,
     launch_command_template,
@@ -96,6 +97,8 @@ from vmp.video_rules import (
     video_downscale_target,
     video_fps_limit,
 )
+
+_WRITTEN = ProcessResult(args=[], returncode=0, stdout="", stderr="")
 
 
 class TimestampResolutionTests(unittest.TestCase):
@@ -2291,7 +2294,10 @@ class ImageConversionOrientationTests(unittest.TestCase):
         for name, kind in (("a.jpg", MediaKind.IMAGE), ("a.mov", MediaKind.VIDEO)):
             item = MediaItem(Path(name), Path(), kind)
             result = analyze_item(item, RawMetadata(name, {"IFD0:Orientation": "Rotate 90 CW"}), MetadataSettings())
-            with self.subTest(name=name), patch("vmp.tools.run_exiftool") as run_exiftool:
+            with (
+                self.subTest(name=name),
+                patch("vmp.tools.tag_writing.run_exiftool", return_value=_WRITTEN) as run_exiftool,
+            ):
                 write_metadata(result, Path("out"), AppSettings(), copy_from=item.path)
             args = [arg for command in run_exiftool.call_args.args for arg in command]
             for expected in ("-IFD0:Orientation=", "-IFD1:All=", "-ICC_Profile", "-EXIF"):
@@ -2309,7 +2315,10 @@ class ImageConversionOrientationTests(unittest.TestCase):
         ):
             item = MediaItem(Path("a.mp4"), Path(), MediaKind.VIDEO)
             result = analyze_item(item, RawMetadata("a.mp4", tags), MetadataSettings())
-            with self.subTest(tags=tags), patch("vmp.tools.run_exiftool") as run_exiftool:
+            with (
+                self.subTest(tags=tags),
+                patch("vmp.tools.tag_writing.run_exiftool", return_value=_WRITTEN) as run_exiftool,
+            ):
                 write_metadata(result, Path("out"), AppSettings(), copy_from=item.path)
                 camera = [arg for arg in run_exiftool.call_args.args[0] if arg.startswith("-Keys:M")]
                 self.assertEqual(camera, expected)
@@ -2486,7 +2495,6 @@ class MetadataBatchRobustnessTests(unittest.TestCase):
     """A failed ExifTool batch must degrade to SKIP, not crash the scan."""
 
     def _run(self, returncode: int, stdout: str) -> dict:
-        from vmp.core.processes import ProcessResult
         from vmp.metadata import read_metadata_batch
 
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()

@@ -163,21 +163,30 @@ class PreviewPaneTests(unittest.TestCase):
 
 
 class RowPreviewTests(unittest.TestCase):
-    """Windows cannot replace a file that a preview is being read from."""
+    def test_a_seen_preview_stays_when_its_file_is_replaced_or_renamed(self) -> None:
+        qt_application()
+        parent = QWidget()
+        previews = RowPreviews(AppSettings(), parent)
+        previews.set_look(QSize(56, 40))
+        old, new = (MediaItem(Path(name), Path.cwd(), MediaKind.IMAGE) for name in ("old.heic", "new.jpg"))
+        with patch("vmp.gui.common.row_previews.ThumbnailService") as service:
+            previews.picture(old)
+            previews._decoded(str(old.path), QImage(30, 20, QImage.Format.Format_RGB32), 0)
+            seen = previews.picture(old).cacheKey()
+            previews.move(old.path, new.path)
+            self.assertEqual(previews.picture(new).cacheKey(), seen)
+            service.return_value.submit.assert_called_once()
 
-    def test_nothing_is_decoded_while_files_are_written(self) -> None:
+    def test_nothing_is_decoded_after_the_end(self) -> None:
         qt_application()
         parent = QWidget()
         previews = RowPreviews(AppSettings(), parent)
         previews.set_look(QSize(56, 40))
         item = MediaItem(Path("photo.jpg"), Path.cwd(), MediaKind.IMAGE)
         with patch("vmp.gui.common.row_previews.ThumbnailService") as service:
-            previews.pause()
+            previews.stop()
             self.assertFalse(previews.picture(item).isNull())
             service.assert_not_called()
-            previews.resume()
-            previews.picture(item)
-            service.return_value.submit.assert_called_once()
 
     def test_whole_previews_keep_the_shape_of_the_picture_in_the_same_outline(self) -> None:
         qt_application()

@@ -34,7 +34,7 @@ vmp = "vmp.main:main"
 include = ["vmp*"]
 
 [tool.setuptools.package-data]
-vmp = ["assets/*.svg", "assets/*.png", "assets/i18n/*.json", "assets/icons/*", "assets/maps/*.html", "assets/maps/*.js", "assets/styles/*.qss"]
+vmp = ["assets/*.svg", "assets/exiftool/*.config", "assets/*.png", "assets/i18n/*.json", "assets/icons/*", "assets/maps/*.html", "assets/maps/*.js", "assets/styles/*.qss"]
 
 [tool.ruff]
 target-version = "py311"

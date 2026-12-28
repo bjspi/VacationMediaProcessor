@@ -110,7 +110,7 @@ class PreviewController(QObject):
         self._pool.submit(self._decode, self._latest_request, path, key)
 
     def wait_until_idle(self) -> None:
-        """Return once no file is open anymore: Windows does not replace a file that somebody is reading."""
+        """Return once no file is open anymore."""
         self._pool.submit(lambda: None).result()
 
     def _decode(self, request: int, path: Path, key: ThumbKey) -> None:

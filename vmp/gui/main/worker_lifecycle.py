@@ -9,7 +9,7 @@ from ...core.i18n import tr
 from ...core.logging_config import get_logger
 from ...core.models import PipelineProgress
 from ...core.processes import active_process_count, kill_active_processes
-from ..workers import PlaceWorker, ScanWorker
+from ..workers import ScanWorker
 
 LOGGER = get_logger(__name__)
 
@@ -19,9 +19,6 @@ class WorkerLifecycleMixin:
 
     def _start_worker(self, worker, finished_slot) -> None:
         """Move a worker onto a fresh QThread with the standard signal wiring."""
-        if not isinstance(worker, ScanWorker | PlaceWorker):
-            self.table.previews.pause()
-            self._preview_controller.wait_until_idle()
         thread = QThread(self)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
@@ -45,7 +42,6 @@ class WorkerLifecycleMixin:
         LOGGER.info("Worker thread finished, clearing refs")
         self.worker_thread = None
         self.worker = None
-        self.table.previews.resume()
         self._load_waiting_folders()
         self._look_up_missing_places()
 
@@ -136,6 +132,8 @@ class WorkerLifecycleMixin:
         """Enable or disable controls during long-running work."""
         self.progress.setValue(0)
         self.progress.setVisible(busy)
+        self.status_label.setProperty("busy", busy)
+        self.status_label.style().polish(self.status_label)  # Style sheets do not notice changed properties.
         self.workflow.setEnabled(not busy)
         self.open_action.setEnabled(not busy)
         self.scan_button.setEnabled(not busy)

@@ -19,6 +19,7 @@ from ..core.processes import (
     ExternalToolError,
     register_process,
     run_process,
+    tool_failure,
     unregister_process,
 )
 
@@ -275,7 +276,7 @@ def _run_with_progress(args: list[str], total_seconds: float, progress_fn: Trans
         LOGGER.info("External process stderr: %s", stderr_tail)
     if proc.returncode != 0:
         LOGGER.error("External process failed (%s): %s", proc.returncode, command)
-        raise ExternalToolError(f"Command failed ({proc.returncode}): {command}\n{stderr_tail}")
+        raise tool_failure(args[0], proc.returncode, stderr_tail)
 
 
 def _report_progress(lines: Iterable[str], total_seconds: float, progress_fn: TranscodeProgress) -> None:

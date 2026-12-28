@@ -254,6 +254,11 @@ class MediaItem:
         """Return the path relative to the selected root."""
         return self.path.relative_to(self.root)
 
+    @property
+    def display_path(self) -> Path:
+        """Return a short path for messages; it begins with the folder, as several may be open."""
+        return Path(self.root.name, self.relative_path)
+
 
 @dataclass(slots=True)
 class RawMetadata:

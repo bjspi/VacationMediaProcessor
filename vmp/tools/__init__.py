@@ -12,11 +12,11 @@ from pathlib import Path
 
 from ..core.logging_config import get_logger
 from ..core.models import AnalysisResult, AppSettings, MediaKind
-from ..core.processes import run_exiftool
 from ..metadata import metadata_write_tags
 from ..metadata.camera import camera_make, camera_model
 from ..metadata.writing import LOST_BY_CONVERSION_TAGS
 from .image import convert_image, embed_gdepth, maintain_jpeg
+from .tag_writing import write_tags
 from .video import transcode_video
 
 __all__ = ["convert_image", "embed_gdepth", "maintain_jpeg", "transcode_video", "write_metadata"]
@@ -56,8 +56,7 @@ def write_metadata(
             sorted(set_tags),
             sorted(delete_tags),
         )
-        first, *others = (["-m", "-overwrite_original", *command, str(path)] for command in commands)
-        run_exiftool([settings.tools.exiftool, *first], *others)
+        write_tags(path, settings, *commands)
 
 
 def _exif_block_copy_args(source: Path) -> list[str]:

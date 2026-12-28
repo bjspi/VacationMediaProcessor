@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..core.discovery import discover_media, normalize_root
+from ..core.file_access import replacing
 from ..core.file_ops import require_unchanged_source
 from ..core.file_times import restore_file_times
 from ..core.generated_dirs import manifest_dir
@@ -119,16 +120,19 @@ def _maintain_one(
         validate_media_output(source, working_copy, settings, MediaKind.IMAGE)
         if not settings.skip_backup:
             back_up_source(source, item.root, run_id)
-        raise_if_cancelled(cancel_callback)
         restore_file_times(working_copy, original)
-        require_unchanged_source(source, original)
-        working_copy.replace(source)
+        with replacing(source):
+            raise_if_cancelled(cancel_callback)
+            require_unchanged_source(source, original)
+            working_copy.replace(source)
     except PipelineCancelled:
         return _JpegOutcome(source)
     except Exception as exc:
         LOGGER.exception("JPEG maintenance item failed: %s", source)
-        return _JpegOutcome(source, error=f"{source}: {exc}")
+        return _JpegOutcome(source, error=f"{item.display_path}: {exc}")
     finally:
         discard_working_copy(working_copy)
-    warning = "" if upright else f"{source}: not rotated, as that would lose picture data; EXIF orientation kept."
+    warning = (
+        "" if upright else f"{item.display_path}: not rotated, as that would lose picture data; EXIF orientation kept."
+    )
     return _JpegOutcome(source, changed=True, warning=warning)

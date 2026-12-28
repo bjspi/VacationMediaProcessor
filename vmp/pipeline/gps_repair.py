@@ -13,19 +13,20 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from ..core.file_access import replacing
 from ..core.file_ops import require_unchanged_source
 from ..core.file_times import restore_file_times
 from ..core.generated_dirs import GENERATED_PREFIX, manifest_dir
 from ..core.i18n import tr
 from ..core.logging_config import get_logger
 from ..core.models import AppSettings, MediaItem, MediaKind, Phase, RawMetadata
-from ..core.processes import run_exiftool
 from ..gps.positions import Position, distance_km
 from ..gps.records import GpsAssignment, GpsRepairEntryResult, GpsRepairReport
 from ..manifest import json_default
 from ..metadata import gps_coordinates, read_metadata_batch
 from ..metadata.gps import position_edits
 from ..timestamps.candidates import gps_utc
+from ..tools.tag_writing import write_tags
 from .apply_item import back_up_source
 from .shared import (
     CancelCallback,
@@ -152,8 +153,7 @@ def _write_verified_copy(
         staged = Path(folder) / path.name
         shutil.copy2(path, staged)
         raise_if_cancelled(cancel_callback)
-        arguments = [settings.tools.exiftool, "-m", "-P", "-overwrite_original", *changes, str(staged)]
-        _require_exiftool_update(run_exiftool(arguments).stdout, path)
+        _require_exiftool_update(write_tags(staged, settings, changes).stdout, path)
         raise_if_cancelled(cancel_callback)
         restore_file_times(staged, original)
         readback = _read_one(MediaItem(staged, staged.parent, assignment.target.kind), settings)
@@ -162,9 +162,10 @@ def _write_verified_copy(
             raise PipelineError(
                 tr("Die gespeicherte Position weicht von der gewünschten ab; die Datei bleibt unverändert.")
             )
-        require_unchanged_source(path, original)
-        raise_if_cancelled(cancel_callback)
-        staged.replace(path)
+        with replacing(path):
+            raise_if_cancelled(cancel_callback)
+            require_unchanged_source(path, original)
+            staged.replace(path)
     # The metadata was read from the copy, but from now on describes the original path.
     readback.source_file = str(path)
     readback.tags["SourceFile"] = str(path)

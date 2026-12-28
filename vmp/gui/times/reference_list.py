@@ -98,8 +98,8 @@ class ReferenceList(QWidget):
             self._view.scrollTo(nearest, QListView.ScrollHint.PositionAtCenter)
 
     def stop_previews(self) -> None:
-        """Close all files, so that they can be written."""
-        self._previews.pause()
+        """Close all files, as the dialog is about to go."""
+        self._previews.stop()
 
     def _filter(self, text: str) -> None:
         """Show only files that contain all words."""
