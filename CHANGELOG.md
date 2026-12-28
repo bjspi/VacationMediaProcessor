@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Menus stand out from the table: they have a stronger frame, and the entries of the right-click menu have icons, such as the clock for the capture time.
+- The dialog for capture times shows at a glance what happens: on the left the files with the wrong time, each with a preview, its old and its new time, on the right the picture with the right time, and in between by how much the files move. The files are already listed before you choose a reference.
 
 ## 0.6.1 · 2026-12-28
 

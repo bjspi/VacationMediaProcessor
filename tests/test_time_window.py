@@ -32,6 +32,7 @@ from vmp.gui.main.table.view import _FILES_MIME_TYPE
 from vmp.gui.main.window import MainWindow
 from vmp.gui.times import ChangeKind, TimeCorrectionDialog
 from vmp.gui.times.dialog import _ZONES
+from vmp.gui.times.moved_files import shift_text
 from vmp.metadata import analyze_item
 from vmp.reports import lacks_capture_date
 
@@ -130,10 +131,38 @@ class TimeDialogTests(unittest.TestCase):
         self.assertEqual(self._times(dialog), {"DJI_0001": at("17:00:30"), "DJI_0002": at("17:05:30")})
         self.assertEqual({result.resolved.offset for result in dialog.corrected}, {_NINE_HOURS})
 
+    def test_files_are_listed_before_there_is_a_reference_and_keep_what_does_not_change(self) -> None:
+        dialog = self._dialog(ChangeKind.REFERENCE, slice(3, 5))
+        files = dialog._moved_files
+        self.assertEqual([result.item.path.stem for result in files._model.results], ["IMG_0001", "scan"])
+        self.assertEqual(files._model.new_times, [None, None])
+        dialog._reference_page.choose(self.files[0])
+        self.assertEqual(files._model.new_times, [at("10:00:00"), None])
+        self.assertEqual(files._shift_label.text(), "7 h 30 s früher")
+
+    def test_difference_is_only_named_if_all_files_move_alike(self) -> None:
+        dialog = self._dialog(ChangeKind.SET, slice(0, 2))
+        page, label = dialog._page(), dialog._moved_files._shift_label
+        self.assertEqual(label.text(), "")
+        page._field.setDateTime(QDateTime(at("12:00:00").date(), at("12:00:00").time(), QTimeZone.utc()))
+        self.assertEqual(label.text(), "2 h später")
+        page._distance_switch.setChecked(False)
+        self.assertEqual(label.text(), "")
+
+    def test_difference_is_written_out_in_all_units_it_needs(self) -> None:
+        for shift, text in (
+            (timedelta(days=3, hours=20, minutes=56, seconds=37), "3 Tage 20 h 56 min 37 s später"),
+            (-timedelta(days=1, seconds=5), "1 Tag 5 s früher"),
+            (timedelta(minutes=59, seconds=59, milliseconds=700), "1 h später"),
+            (timedelta(milliseconds=300), ""),
+        ):
+            with self.subTest(shift=shift):
+                self.assertEqual(shift_text(shift), text)
+
     def test_scope_can_be_widened_to_the_whole_camera(self) -> None:
         dialog = self._dialog(ChangeKind.REFERENCE, slice(0, 1), self.files[3])
         self.assertEqual(self._times(dialog), {"DJI_0001": at("17:00:30")})
-        dialog._scope_combo.setCurrentIndex(1)
+        dialog._moved_files._scope_combo.setCurrentIndex(1)
         self.assertEqual(
             self._times(dialog),
             {"DJI_0001": at("17:00:30"), "DJI_0002": at("17:05:30"), "DJI_0003": at("18:00:30")},

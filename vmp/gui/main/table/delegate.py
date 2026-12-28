@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QModelIndex, QPoint, QPointF, QRect, QRectF, QSize, Qt
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPolygonF
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PyQt6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from ....core.models import AppSettings, MediaKind, MediaPlan
 from ....metadata import has_gps
 from ...common.colors import Color
 from ...common.icons import Icon, icon_pixmap
+from ...common.painting import ALIGN_LEFT, paint_play_mark, write_line
 from ...common.row_previews import RowPreviews
 from .cells import CONFIDENCE_DOTS, CellText, Pill, action_pills, status_pill
 from .columns import Column
@@ -36,11 +37,6 @@ _DOT_COUNT = 3
 _DOT_RADIUS = 3.4
 _DOT_DISTANCE = 10
 
-_PLAY_CIRCLE_RADIUS = 9
-_PLAY_CIRCLE_OPACITY = 0.55
-_PLAY_TRIANGLE = QPolygonF([QPointF(-2.6, -4.2), QPointF(4.4, 0), QPointF(-2.6, 4.2)])
-
-_LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
 _RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 
 
@@ -162,24 +158,24 @@ class MediaDelegate(QStyledItemDelegate):
         text: CellText,
         *,
         is_strong: bool = False,
-        alignment: Qt.AlignmentFlag = _LEFT,
+        alignment: Qt.AlignmentFlag = ALIGN_LEFT,
     ) -> None:
         """Write a text with its detail below it, or beside it in rows with one line."""
         font, color = (self._strong_font, Color.TEXT_STRONG) if is_strong else (self._font, Color.TEXT)
         if not text.detail:
-            _write(painter, area, text.main, font, color, alignment)
+            write_line(painter, area, text.main, font, color, alignment)
             return
         if not self._settings.table_previews:
             detail_width = _advance(self._small_metrics, text.detail)
-            _write(painter, area.adjusted(0, 0, -detail_width - CELL_MARGIN, 0), text.main, font, color, alignment)
-            _write(painter, area, text.detail, self._small_font, Color.TEXT_MUTED, _RIGHT)
+            write_line(painter, area.adjusted(0, 0, -detail_width - CELL_MARGIN, 0), text.main, font, color, alignment)
+            write_line(painter, area, text.detail, self._small_font, Color.TEXT_MUTED, _RIGHT)
             return
         main_height, detail_height = self._strong_metrics.height(), self._small_metrics.height()
         top = area.top() + (area.height() - main_height - _LINE_GAP - detail_height) // 2
         main_line = QRect(area.left(), top, area.width(), main_height)
         detail_line = QRect(area.left(), top + main_height + _LINE_GAP, area.width(), detail_height)
-        _write(painter, main_line, text.main, font, color, alignment)
-        _write(painter, detail_line, text.detail, self._small_font, Color.TEXT_MUTED, alignment)
+        write_line(painter, main_line, text.main, font, color, alignment)
+        write_line(painter, detail_line, text.detail, self._small_font, Color.TEXT_MUTED, alignment)
 
     def _paint_pills(self, painter: QPainter, area: QRect, pills: list[Pill]) -> None:
         """Paint pills side by side; a number says how many did not fit."""
@@ -188,7 +184,7 @@ class MediaDelegate(QStyledItemDelegate):
             width = min(self._pill_width(pill), area.width())
             if position and left + width > area.right():
                 rest = QRect(left, area.top(), area.right() - left, area.height())
-                _write(painter, rest, f"+{len(pills) - position}", self._pill_font, Color.TEXT_MUTED)
+                write_line(painter, rest, f"+{len(pills) - position}", self._pill_font, Color.TEXT_MUTED)
                 return
             self._paint_pill(painter, QRect(left, area.top(), width, area.height()), pill)
             left += width + _PILL_GAP
@@ -206,7 +202,7 @@ class MediaDelegate(QStyledItemDelegate):
         if pill.icon is not None:
             _paint_icon(painter, text_area, pill.icon, pill.color, _PILL_ICON_SIZE)
             text_area.adjust(_PILL_ICON_SIZE + _PILL_ICON_GAP, 0, 0, 0)
-        _write(painter, text_area, pill.text, self._pill_font, pill.color)
+        write_line(painter, text_area, pill.text, self._pill_font, pill.color)
 
     def _paint_preview(self, painter: QPainter, area: QRect, plan: MediaPlan) -> QRect:
         """Paint the preview at the left and return the area that is left for the text."""
@@ -214,7 +210,7 @@ class MediaDelegate(QStyledItemDelegate):
         place = QRect(area.topLeft() + QPoint(0, _PREVIEW_MARGIN), self._preview_size)
         painter.drawPixmap(place, self._previews.picture(item))
         if item.kind == MediaKind.VIDEO:
-            _paint_play_mark(painter, QRectF(place).center())
+            paint_play_mark(painter, QRectF(place).center())
         return area.adjusted(place.width() + _PREVIEW_GAP, 0, 0, 0)
 
     @staticmethod
@@ -237,28 +233,7 @@ def _advance(metrics: QFontMetrics, text: str) -> int:
     return metrics.horizontalAdvance(text) + 1
 
 
-def _write(
-    painter: QPainter, area: QRect, text: str, font: QFont, color: Color, alignment: Qt.AlignmentFlag = _LEFT
-) -> None:
-    """Write as much of a line as fits."""
-    painter.setFont(font)
-    painter.setPen(QColor(color.css))
-    shortened = painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, area.width())
-    painter.drawText(area, alignment, shortened)
-
-
 def _paint_icon(painter: QPainter, area: QRect, icon: Icon, color: Color, size: int) -> None:
     """Paint an icon at the left of an area, vertically centered."""
     picture = icon_pixmap(icon, color, size, painter.device().devicePixelRatioF())
     painter.drawPixmap(QRect(area.left(), area.top() + (area.height() - size) // 2, size, size), picture)
-
-
-def _paint_play_mark(painter: QPainter, center: QPointF) -> None:
-    """Paint the mark that tells videos from pictures."""
-    shade = QColor(Color.PHOTO_BACKGROUND.css)
-    shade.setAlphaF(_PLAY_CIRCLE_OPACITY)
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(shade)
-    painter.drawEllipse(center, _PLAY_CIRCLE_RADIUS, _PLAY_CIRCLE_RADIUS)
-    painter.setBrush(QColor(Color.ON_COLOR.css))
-    painter.drawPolygon(_PLAY_TRIANGLE.translated(center))

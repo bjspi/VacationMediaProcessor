@@ -24,6 +24,7 @@ class Icon(StrEnum):
     """File names in ``assets/icons`` by what the icons stand for."""
 
     ADJUST = "sliders-horizontal"
+    ARROW = "arrow-right"
     CLOCK = "clock"
     CLOSED = "chevron-right"
     COLUMNS = "columns-3"

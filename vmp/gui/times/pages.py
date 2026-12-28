@@ -10,17 +10,16 @@ from PyQt6.QtWidgets import QAbstractSpinBox, QDateTimeEdit, QHBoxLayout, QLabel
 
 from ...core.i18n import tr
 from ...core.models import AnalysisResult, AppSettings
-from ...metadata.camera import camera_model
 from ...timestamps.correction import has_capture_time
 from ..common.form_rows import choice_combo, option_row, stepper
-from ..common.preview_pane import PreviewController, PreviewLabel
 from ..common.switch import Switch
+from .moved_files import section_title
+from .picture import CapturedPicture
 from .reference_list import ReferenceList
 
 _DATE_TIME_FORMAT = "yyyy-MM-dd HH:mm:ss"
 _FIELD_WIDTH = 200
 _STEPPER_WIDTH = 120
-_MIN_PREVIEW_HEIGHT = 90
 # A camera that lost its clock starts over in the year 2000 or even 1980.
 _MAX_DAYS = 20_000
 _LATER, _EARLIER = "later", "earlier"
@@ -59,6 +58,7 @@ class SetPage(ChangePage):
         self._distance_switch = Switch(self._has_lead_time)
         self._distance_switch.toggled.connect(self.changed)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(option_row(tr("Aufnahmezeit von {name}").format(name=lead.item.path.name), self._field))
         self._distance_row = option_row(
             tr("Weitere Dateien um dieselbe Zeitspanne verschieben"),
@@ -102,6 +102,7 @@ class ShiftPage(ChangePage):
         row.addWidget(self._direction)
         row.addStretch(1)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(row)
         layout.addStretch(1)
 
@@ -139,25 +140,14 @@ class ReferencePage(ChangePage):
         self._reference: AnalysisResult | None = None
         self._list = ReferenceList(candidates, settings)
         self._list.chosen.connect(self._show_reference)
-        lead_preview, self._reference_preview = PreviewLabel(), PreviewLabel()
-        self._reference_controller = PreviewController(self._reference_preview, settings)
-        self._reference_preview.show_text(tr("Wähle unten ein Bild mit der richtigen Zeit."))
-        self._lead_controller = PreviewController(lead_preview, settings)
-        self._lead_controller.request(lead.item.path)
-        self._reference_label = QLabel(tr("Referenz"))
-        previews = QHBoxLayout()
-        previews.addLayout(_labeled_preview(QLabel(_describe(lead)), lead_preview))
-        previews.addLayout(_labeled_preview(self._reference_label, self._reference_preview))
-        hint = QLabel(
-            tr(
-                "Welches Bild entstand im selben Moment wie {name}? Alle Dateien werden um den Unterschied verschoben."
-            ).format(name=lead.item.path.name)
+        self._picture = CapturedPicture(settings)
+        self._picture.show_text(
+            tr("Wähle unten ein Bild, das im selben Moment wie {name} entstand.").format(name=lead.item.path.name)
         )
-        hint.setObjectName("hint")
-        hint.setWordWrap(True)
         layout = QVBoxLayout(self)
-        layout.addWidget(hint)
-        layout.addLayout(previews, 1)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(section_title(tr("Bild mit der richtigen Zeit")))
+        layout.addWidget(self._picture, 1)
         layout.addWidget(self._list, 1)
 
     def choose(self, reference: AnalysisResult) -> None:
@@ -175,8 +165,7 @@ class ReferencePage(ChangePage):
     def stop_previews(self) -> None:
         """Close all files, as the dialog is about to go."""
         self._list.stop_previews()
-        self._lead_controller.wait_until_idle()
-        self._reference_controller.wait_until_idle()
+        self._picture.stop()
 
     def new_time(self, result: AnalysisResult) -> datetime | None:
         """Return the time shifted by the difference between the two pictures."""
@@ -196,26 +185,8 @@ class ReferencePage(ChangePage):
     def _show_reference(self, reference: AnalysisResult) -> None:
         """Take over the picture the user chose."""
         self._reference = reference
-        self._reference_label.setText(_describe(reference))
-        self._reference_controller.request(reference.item.path)
+        self._picture.show_file(reference)
         self.referenceChosen.emit()
-
-
-def _labeled_preview(label: QLabel, preview: PreviewLabel) -> QVBoxLayout:
-    """Put a description above a preview."""
-    label.setObjectName("result")
-    preview.setMinimumHeight(_MIN_PREVIEW_HEIGHT)
-    column = QVBoxLayout()
-    column.addWidget(label)
-    column.addWidget(preview, 1)
-    return column
-
-
-def _describe(result: AnalysisResult) -> str:
-    """Return name, camera and time of a file."""
-    moment = result.resolved.local_dt
-    time_text = f"{moment:%Y-%m-%d %H:%M:%S}" if has_capture_time(result) else tr("ohne Uhrzeit")
-    return " · ".join(filter(None, (result.item.path.name, camera_model(result.metadata.tags), time_text)))
 
 
 def _as_qt(moment: datetime) -> QDateTime:

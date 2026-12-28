@@ -45,7 +45,8 @@ vmp/
    │  │                     # filter · view
    │  └─ workflow/          # right sidebar: section (foldable) · options (rows of a group) · one module per group
    ├─ lasso/                # Trip Lasso: map, histogram, thumbnail strip, destination, transfer
-   ├─ times/                # correcting capture times: dialog · pages (set, shift, reference) · reference list · scope
+   ├─ times/                # correcting capture times: dialog · pages (set, shift, reference) · moved files
+   │                        # (old and new times) · picture · reference list · scope
    ├─ gps/                  # missing-GPS review: media list, surroundings (which neighbours to show), timeline, map,
    │                        # limits, review state
    ├─ pairs/                # Pair Cleanup: rows, comparison, viewer, worker

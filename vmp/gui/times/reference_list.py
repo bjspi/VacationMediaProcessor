@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from PyQt6.QtCore import QAbstractListModel, QModelIndex, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QLineEdit, QListView, QVBoxLayout, QWidget
 
 from ...core.i18n import tr
@@ -12,8 +13,8 @@ from ...core.models import AnalysisResult, AppSettings
 from ...metadata.camera import camera_model
 from ..common.row_previews import RowPreviews
 
-_PREVIEW_SIZE = QSize(120, 82)
-_CELL_SIZE = QSize(148, 128)
+_PREVIEW_SIZE = QSize(108, 76)
+_CELL_SIZE = QSize(124, 122)
 _ROOT = QModelIndex()
 
 
@@ -41,7 +42,11 @@ class _ReferenceModel(QAbstractListModel):
         if role == Qt.ItemDataRole.DisplayRole:
             return f"{result.item.path.name}\n{result.resolved.local_dt:%Y-%m-%d %H:%M:%S}"
         if role == Qt.ItemDataRole.DecorationRole:
-            return self._previews.picture(result.item)
+            picture = self._previews.picture(result.item)
+            icon = QIcon(picture)
+            # Otherwise Qt tints the chosen picture, which should stand out and not look faded.
+            icon.addPixmap(picture, QIcon.Mode.Selected)
+            return icon
         if role == Qt.ItemDataRole.ToolTipRole:
             return "\n".join(filter(None, (str(result.item.relative_path), camera_model(result.metadata.tags))))
         return None
@@ -59,6 +64,7 @@ class ReferenceList(QWidget):
         self._previews.set_look(_PREVIEW_SIZE)
         self._model = _ReferenceModel(self._previews, self)
         self._view = QListView()
+        self._view.setObjectName("referenceList")
         self._view.setModel(self._model)
         self._view.setViewMode(QListView.ViewMode.IconMode)
         self._view.setMovement(QListView.Movement.Static)

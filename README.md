@@ -131,7 +131,7 @@ _Click any image to open it full size._
 <table>
 <tr>
 <td width="54%" align="center" valign="top">
-<a href="docs/images/time-reference.jpg"><img src="docs/images/time-reference.jpg" width="100%" alt="Capture time dialog — drone picture next to a phone picture taken at the same moment, old and new times below"></a>
+<a href="docs/images/time-reference.jpg"><img src="docs/images/time-reference.jpg" width="100%" alt="Capture time dialog — drone files with old and new times on the left, the phone picture with the right time on the right, the difference in between"></a>
 <br><sub><b>Align with a reference.</b> The drone was 1 h 58 min 2 s behind. Pick the phone picture taken at the same moment: the drone picture gets its time and time zone, all other drone files move along.</sub>
 </td>
 <td width="46%" align="center" valign="top">
@@ -295,6 +295,8 @@ Select one or more files, right‑click and choose **Capture time**, or drag the
 | **Align with a reference picture** | The file you clicked gets the time of the reference; all others move by the same difference. The time zone of the reference comes along if it is known. | A drone, GoPro or camera with a wrong clock |
 | **Shift by** | All times move by days, hours, minutes and seconds, earlier or later. | A forgotten change to summer time or local time |
 | **Set date and time** | The file you clicked gets the time you enter. The others keep their distance to it, or all get exactly this time. | Scans, pictures from messengers, files without a date |
+
+The dialog shows the files with the wrong time, each with its old and new time, and by how much they move. With a reference, the picture with the right time is next to them.
 
 **Example:** The drone picture says 12:14:03, your phone took the same bay at 14:12:05. Drag the drone files onto the phone picture, and all of them move by 1 h 58 min 2 s. A clip from 12:31:07 becomes 14:29:09.
 

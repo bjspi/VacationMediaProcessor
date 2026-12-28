@@ -39,6 +39,10 @@ QDockWidget::title { background: $window; padding: 6px 12px; }
     background: $accent_soft; color: $accent_dark; border-radius: 9px;
     padding: 4px 10px; font-size: 12px; font-weight: 600;
 }
+#shiftLabel {
+    background: $accent_soft; color: $accent_dark; border-radius: 9px;
+    padding: 4px 10px; font-weight: 700;
+}
 #hint { color: $text_muted; font-size: 12px; }
 #statusLabel { color: $text_muted; font-size: 13px; }
 #statusLabel[busy="true"] { color: $text_strong; font-weight: 600; }
@@ -173,7 +177,10 @@ QAbstractItemView {
 }
 QTableWidget::item { padding: 0 10px; }
 QTreeWidget::item { border: 0; padding: 4px 0; }
-#timeList::item, #gpsList::item { padding: 4px 10px; }
+#gpsList::item { padding: 4px 10px; }
+#referenceList { font-size: 12px; }
+#referenceList::item { border: 2px solid transparent; border-radius: 10px; padding: 2px 0; }
+#referenceList::item:selected { background: $selection; border-color: $accent; }
 #gpsList { border: 0; }
 #timelineCard, #timelineAnchor, #timelineTarget {
     background: $surface_soft; border: 1px solid $border_soft; border-radius: 10px; padding: 0;
