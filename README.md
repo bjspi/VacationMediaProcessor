@@ -29,7 +29,7 @@ Drop a folder in, preview exactly what will happen, and apply it. Originals are 
 
 ## The problem
 
-You get home from a trip with **thousands of photos and videos** from two phones, a camera, and a GoPro. The filenames are gibberish (`IMG_0042`, `20240712_...`, `VID-xyz`), the capture dates are missing, wrong, or in three different timezones, the HEIC/4K files are eating your disk, and half of them carry weird Samsung/Android junk metadata.
+You get home from a trip with **thousands of photos and videos** from two phones, a camera, and a GoPro. The filenames are gibberish (`IMG_0042`, `20240712_...`, `VID-xyz`), the capture dates are missing, wrong, or in three different timezones, the HEIC/4K files are eating your disk, and half of them carry junk that only the phone maker's own gallery understands.
 
 **VacationMediaProcessor fixes all of that in one guided pass — without ever silently touching an original.**
 
@@ -68,7 +68,13 @@ The correction can cover **everything from the same camera**, videos included, e
 → **[See it in action ↓](#time-correction)** · **[How it works in detail ↓](#capture-times)**
 
 ### 🧹 "There's junk metadata everywhere"
-Removes Samsung motion‑photo trailers, depth‑map cruft, empty `0/0` GPS positions and other unwanted tags — with dedicated **Samsung cleanup** and **Samsung + GPS cleanup** modes when you *only* want a cleanup and nothing else.
+Every phone maker leaves something behind, and every editor adds to it. **Full normalize** clears it out of pictures and videos **of all brands**:
+
+- **Hidden extras** — when a picture is compressed or converted, the short clip of a motion photo, attached depth maps (those of HEICs can be kept) and data for the maker's own gallery go, together with the tags that still point to them.
+- **Empty positions** — `0/0`, which phones store without a GPS fix, a point in the sea off Africa.
+- **Contradicting dates** — copies that editors leave next to the capture time, and the GPS clock, which can lag behind it.
+
+Date, camera and real position stay. If you *only* want a cleanup, without compressing or renaming anything, **Samsung cleanup** and **Samsung + GPS cleanup** do just that. They leave the hidden extras of other brands alone, because those keep their HDR and depth data in the same places.
 
 ### 🗺️ "One giant folder — I want to split it into separate trips"
 Open the **Trip Lasso**: draw a polygon on a **map** (photos plotted by GPS), and/or pick days on an interactive **date histogram** (click‑and‑drag to select date ranges). Review the matches as a **thumbnail strip**, then **move or copy** just those files into a new subfolder — whose name is even suggested via reverse geocoding. Perfect for untangling a year‑end dump into per‑trip folders.
