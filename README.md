@@ -333,6 +333,8 @@ A position is only a pair of numbers. Switch on **Write city and country** in th
 | `XMP-photoshop:Country` | Italy |
 | `XMP-iptcCore:CountryCode` | IT |
 
+<a href="docs/images/place-column.jpg"><img src="docs/images/place-column.jpg" width="100%" alt="The table with the column Place: city, state and country of each file before anything is written"></a>
+
 - **See it first** — the column **Place** shows what will be written to each file, and its tooltip lists the tags.
 - **Your entries stay** — a city or country that is already in a file is never replaced.
 - **Finished files too** — **Process everything** adds the place to files that were processed without it, without encoding them again.
