@@ -241,10 +241,13 @@ class ScanFlowMixin:
             )
             return
         self._set_busy(False)
-        self.status_label.setText(tr("Plan bereit: {count} Dateien.").format(count=len(self.results)))
+        self._show_plan_ready()
+
+    def _show_plan_ready(self) -> None:
+        """Say in the status line that the plan is ready, and whether the capture dates look too far apart."""
+        ready = tr("Plan bereit: {count} Dateien.").format(count=len(self.results))
         warning = vacation_span_warning(self.results, self.settings_model.metadata.vacation_span_weeks)
-        if warning is not None:
-            QMessageBox.information(self, tr("Aufnahmezeitraum"), warning)
+        self.status_label.setText(ready if warning is None else f"{ready} {warning}")
 
 
 def _usable_folders(paths: list[Path]) -> list[Path]:

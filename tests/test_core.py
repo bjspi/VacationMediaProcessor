@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import os
@@ -48,6 +49,7 @@ from vmp.core.processes import (
     launch_command_template,
 )
 from vmp.core.settings import load_settings, save_settings
+from vmp.gps.positions import Position, distance_km
 from vmp.gui.common.plan_display import action_label, codec_text
 from vmp.gui.common.preview_pane import PreviewLabel
 from vmp.gui.common.theme import apply_design
@@ -63,8 +65,10 @@ from vmp.manifest import write_before_after_manifests, write_manifest
 from vmp.metadata import (
     analyze_item,
     carry_over_probe_fields,
+    gps_coordinates,
     metadata_write_tags,
 )
+from vmp.metadata.gps import placeholder_tags, position_edits
 from vmp.pipeline import (
     PipelineCancelled,
     apply_plans,
@@ -1274,6 +1278,51 @@ class MainWindowPostApplyTests(WindowTestCase):
         window.populate_table()
         self.assertFalse(window.table.isRowHidden(0) or window.table.isRowHidden(1))
 
+    def test_card_without_files_cannot_be_clicked(self) -> None:
+        window = self._window_with_two_files()
+        cards = window.overview._cards
+        self.assertEqual(
+            {group for group, card in cards.items() if card.isEnabled()},
+            {FileGroup.IMAGES, FileGroup.READY, FileGroup.REVIEW, FileGroup.WITHOUT_GPS, FileGroup.ALL},
+        )
+        cards[FileGroup.WITHOUT_GPS].click()
+        for result in window.results:
+            result.metadata.tags["Composite:GPSPosition"] = "47.02, 8.3"
+        window.populate_table()
+        self.assertFalse(cards[FileGroup.WITHOUT_GPS].isEnabled())
+        self.assertEqual(window.overview.chosen, FileGroup.ALL)
+
+    def test_position_beside_a_placeholder_is_corrected_in_finished_files_too(self) -> None:
+        """Earlier versions added a position to a video and left 0/0 beside it."""
+        window = self._window_with_two_files()
+        [_picture, video] = window.plans
+        video.analysis.status = window.plans[0].analysis.status = PlanStatus.DONE
+        video.analysis.item = MediaItem(Path("a.mp4").resolve(), Path.cwd(), MediaKind.VIDEO)
+        video.analysis.metadata.tags.update({"Keys:GPSCoordinates": "47.02 8.3", "UserData:GPSCoordinates": "0 0"})
+        self.assertEqual(window._open_plans(), [video])
+        mode = window.workflow.run.apply_mode_combo
+        mode.setCurrentIndex(mode.findData(ApplyMode.RENAME_ONLY.value))
+        self.assertEqual(window._open_plans(), [])
+        mode.setCurrentIndex(mode.findData(ApplyMode.FULL_NORMALIZE.value))
+        self.assertEqual(window._open_plans(), [video])
+        window._mark_applied(1, ApplyItemUpdate("run", video.analysis.item.path))
+        self.assertEqual(window._open_plans(), [])
+
+    def test_removed_position_without_a_hemisphere_does_not_disturb_a_run(self) -> None:
+        window = self._window_with_two_files()
+        tags = window.plans[0].analysis.metadata.tags
+        tags.update({"GPS:GPSLatitude": "", "GPS:GPSLongitude": ""})
+        window._mark_applied(0, ApplyItemUpdate("run", window.plans[0].analysis.item.path))
+        self.assertNotIn("GPS:GPSLatitude", tags)
+
+    def test_choice_survives_while_the_files_are_read_again(self) -> None:
+        window = self._window_with_two_files()
+        window.overview.choose(FileGroup.WITHOUT_GPS)
+        plans = window.plans
+        window.overview.count([])
+        window.overview.count(plans)
+        self.assertEqual(window.overview.chosen, FileGroup.WITHOUT_GPS)
+
     def test_other_design_keeps_the_open_files_and_what_is_shown_of_them(self) -> None:
         self.addCleanup(apply_design, qt_application(), "light")
         self.addCleanup(init_language, DEFAULT_LANGUAGE)  # The new window loads the language of the system.
@@ -2119,6 +2168,78 @@ class MetadataCleanupTests(unittest.TestCase):
             tags = {"GPS:GPSLatitude": latitude, "GPS:GPSLongitude": longitude}
             _set_tags, delete_tags = self._picture_edits(tags, timedelta(hours=2))
             self.assertEqual("GPS:All" in delete_tags, is_removed, latitude)
+
+    def test_placeholder_for_a_missing_position_never_stays(self) -> None:
+        """No matter where it is: other programs may read it before the real position."""
+        zero = "0 deg 0' 0.00\" N, 0 deg 0' 0.00\" E"
+        placeholders = (
+            {"GPS:GPSLatitude": "", "GPS:GPSLongitude": ""},
+            {"XMP-exif:GPSLatitude": "0 deg 0' 0.00\" N", "XMP-exif:GPSLongitude": "0 deg 0' 0.00\" E"},
+            {"Keys:GPSCoordinates": zero},
+            {"UserData:GPSCoordinates": zero, "Composite:GPSPosition": zero},
+            {"ItemList:GPSCoordinates": ", "},
+            {"UserData:LocationInformation": "(none) Role=shooting Lat=0.00000 Lon=0.00000 Alt=0.00 Body=earth Notes="},
+        )
+        real_positions = (
+            {},
+            {"XMP:GPSLatitude": "47 deg 1' 25.34\" N", "XMP:GPSLongitude": "8 deg 17' 58.93\" E"},
+            {"QuickTime:GPSCoordinates": "47 deg 1' 25.34\" N, 8 deg 17' 58.93\" E, 430 m Above Sea Level"},
+        )
+        for placeholder, real in itertools.product(placeholders, real_positions):
+            is_picture = any(tag.endswith("GPSLatitude") for tag in placeholder)
+            path = Path("20261227_112808.jpg" if is_picture else "20261227_112808.mp4").resolve()
+            item = MediaItem(path, path.parent, MediaKind.IMAGE if is_picture else MediaKind.VIDEO)
+            with self.subTest(placeholder=placeholder, real=real):
+                tags = placeholder | real
+                result = analyze_item(item, RawMetadata(str(path), tags), MetadataSettings())
+                set_tags, delete_tags = metadata_write_tags(result, MetadataSettings())
+                stored = {tag: value for tag, value in tags.items() if tag not in delete_tags} | set_tags
+                self.assertEqual(placeholder_tags(stored), [])
+                self.assertEqual(stored | real, stored, "What was real stays as it was")
+                position = gps_coordinates({tag: value for tag, value in stored.items() if tag not in real})
+                self.assertEqual(position is not None, bool(real))
+                if position is not None:
+                    self.assertLess(distance_km(position, Position(47.023706, 8.299703)), 0.001)
+
+    def test_two_real_positions_stay_as_they_are(self) -> None:
+        real = {"Keys:GPSCoordinates": "47.0237 8.2997 430", "UserData:GPSCoordinates": "-33.4489 -70.6693 570"}
+        set_tags, delete_tags = position_edits(
+            MediaKind.VIDEO, real | {"ItemList:GPSCoordinates": "0 0"}, gps_coordinates(real)
+        )
+        self.assertEqual(set_tags, {})
+        self.assertTrue(real.keys().isdisjoint(delete_tags))
+
+    def test_placeholder_in_xmp_costs_no_other_gps_data(self) -> None:
+        tags = {"XMP-exif:GPSLatitude": "0", "XMP-exif:GPSLongitude": "0", "GPS:GPSImgDirection": "155"}
+        _set_tags, delete_tags = self._picture_edits(tags, timedelta(hours=2))
+        self.assertIn("XMP-exif:GPSLatitude", delete_tags)
+        self.assertNotIn("GPS:All", delete_tags)
+
+    def test_position_is_only_written_against_a_placeholder(self) -> None:
+        path = Path("20261227_112808.mp4").resolve()
+        item = MediaItem(path, path.parent, MediaKind.VIDEO)
+        real, empty = {"Keys:GPSCoordinates": "47.0237 8.2997"}, {"UserData:GPSCoordinates": "0 0"}
+        settings = MetadataSettings(cleanup_enabled=False)
+        for tags, is_written in ((real, False), (empty, False), (empty | real, True)):
+            result = analyze_item(item, RawMetadata(str(path), tags), settings)
+            set_tags, delete_tags = metadata_write_tags(result, settings)
+            self.assertEqual("UserData:GPSCoordinates" in set_tags, is_written, tags)
+            self.assertNotIn("Keys:GPSCoordinates", set_tags)
+            self.assertFalse(any("GPS" in tag for tag in delete_tags), tags)
+
+    def test_what_is_no_placeholder_is_never_deleted(self) -> None:
+        half = {"GPS:GPSLatitude": "47 deg 54' 0.00\"", "GPS:GPSAltitude": "250 m"}
+        self.assertEqual(self._picture_edits(half, timedelta(hours=2))[1], [])
+        other = {
+            "UserData:LocationInformation": "(none) Role=shooting Lat=-33.44890 Lon=-70.66930 Alt=570.00 Body=earth"
+        }
+        empty, real = {"ItemList:GPSCoordinates": "0 0"}, {"Keys:GPSCoordinates": "47.0237 8.2997"}
+        self.assertEqual(position_edits(MediaKind.VIDEO, empty | real | other, None)[1], ["ItemList:GPSCoordinates"])
+
+    def test_encoding_does_not_leave_a_copy_of_the_placeholder(self) -> None:
+        for tag in ("UserData:GPSCoordinates", "ItemList:GPSCoordinates"):
+            _set_tags, delete_tags = position_edits(MediaKind.VIDEO, {tag: "0 0"}, None)
+            self.assertEqual(delete_tags, [tag, "UserData:LocationInformation"])
 
     def test_iptc_time_never_gets_the_zone_of_this_computer(self) -> None:
         for date_tag, time_tag in (

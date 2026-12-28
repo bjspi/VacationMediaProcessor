@@ -12,7 +12,7 @@ from ...core.i18n import tr
 from ...core.models import MediaPlan
 from ..common.colors import Color
 from ..common.icons import Icon, icon_pixmap
-from ..common.plan_display import human_size
+from ..common.plan_display import human_size, is_waiting
 from ..common.widgets import CardButton
 from .file_groups import FileGroup, groups_of
 
@@ -44,9 +44,10 @@ class OverviewCard(CardButton):
         row.addWidget(picture)
         row.addLayout(texts, 1)
 
-    def show_number(self, number: str) -> None:
-        """Show another number."""
+    def show_number(self, number: str, has_files: bool) -> None:
+        """Show another number; without files, the card is faded and cannot be clicked."""
         self._number.setText(number)
+        self.setEnabled(has_files)
 
 
 class Overview(QWidget):
@@ -80,12 +81,13 @@ class Overview(QWidget):
         """Count the files of every group and add up their sizes."""
         counts = Counter(group for plan in plans for group in groups_of(plan))
         for group, card in self._cards.items():
-            card.show_number(f"{counts[group]}")
-        self._cards[FileGroup.ALL].show_number(human_size(sum(plan.analysis.item.size for plan in plans)))
-        has_finished_files = counts[FileGroup.DONE] > 0
-        self._cards[FileGroup.DONE].setVisible(has_finished_files)
-        if self.chosen == FileGroup.DONE and not has_finished_files:
-            # Nobody could see or undo a choice whose card is hidden.
+            card.show_number(f"{counts[group]}", counts[group] > 0)
+        total_size = human_size(sum(plan.analysis.item.size for plan in plans))
+        self._cards[FileGroup.ALL].show_number(total_size, bool(plans))
+        self._cards[FileGroup.DONE].setVisible(counts[FileGroup.DONE] > 0)
+        is_everything_read = bool(plans) and not any(map(is_waiting, plans))
+        if is_everything_read and counts[self.chosen] == 0:
+            # The table would be empty, and the card that could undo the choice does not react.
             self.choose(FileGroup.ALL)
 
     def choose(self, group: FileGroup) -> None:

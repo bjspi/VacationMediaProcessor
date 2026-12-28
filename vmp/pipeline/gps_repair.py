@@ -18,12 +18,13 @@ from ..core.file_times import restore_file_times
 from ..core.generated_dirs import GENERATED_PREFIX, manifest_dir
 from ..core.i18n import tr
 from ..core.logging_config import get_logger
-from ..core.models import AppSettings, MediaItem, Phase, RawMetadata
+from ..core.models import AppSettings, MediaItem, MediaKind, Phase, RawMetadata
 from ..core.processes import run_exiftool
 from ..gps.positions import Position, distance_km
 from ..gps.records import GpsAssignment, GpsRepairEntryResult, GpsRepairReport
 from ..manifest import json_default
 from ..metadata import gps_coordinates, read_metadata_batch
+from ..metadata.gps import position_edits
 from ..timestamps.candidates import gps_utc
 from .apply_item import back_up_source
 from .shared import (
@@ -39,40 +40,20 @@ from .shared import (
 LOGGER = get_logger(__name__)
 _READBACK_TOLERANCE_KM = 0.002
 
-# ExifTool writes the QuickTime ``Keys`` location atom only in real QuickTime
-# containers. HEIC/HEIF are ISO-BMFF based too, but ExifTool refuses the Keys
-# group for them: it prints "0 image files updated" and still exits 0, so the
-# write looks successful and only the readback would notice. Those still images
-# therefore go through the EXIF GPS tags, which is also what every photo viewer
-# reads from a HEIC.
-_QUICKTIME_LOCATION_SUFFIXES = {".mp4", ".mov", ".m4v"}
-
 # ExifTool reports a refused write on stdout instead of via its exit status.
 _EXIFTOOL_NO_UPDATE_RE = re.compile(r"^\s*0 image files updated", re.MULTILINE)
 
 
-def gps_write_arguments(path: Path, position: Position) -> list[str]:
-    """Return format-appropriate ExifTool assignments for one position."""
-    latitude, longitude = position
-    if path.suffix.lower() in _QUICKTIME_LOCATION_SUFFIXES:
-        # Signed ISO 6709 without an invented altitude.
-        return [f"-Keys:GPSCoordinates={latitude:+010.6f}{longitude:+011.6f}/"]
-    return [
-        f"-EXIF:GPSLatitude={abs(latitude):.8f}",
-        f"-EXIF:GPSLatitudeRef={'N' if latitude >= 0 else 'S'}",
-        f"-EXIF:GPSLongitude={abs(longitude):.8f}",
-        f"-EXIF:GPSLongitudeRef={'E' if longitude >= 0 else 'W'}",
-    ]
+def gps_write_arguments(kind: MediaKind, tags: dict[str, Any], position: Position) -> list[str]:
+    """Return ExifTool assignments for a position and against what a phone without a fix made up.
 
-
-def _placeholder_stamp_arguments(tags: dict[str, Any]) -> list[str]:
-    """Return assignments that delete the GPS time a phone without a fix makes up, such as 1970-01-01.
-
-    Next to a real position it would claim that the picture was taken back then.
+    That is a placeholder for the position and a time such as 1970-01-01. Next to the real
+    position, they would claim another place and time.
     """
-    if gps_utc(tags) is not None:
-        return []
-    return [f"-{tag}=" for tag in ("GPS:GPSDateStamp", "GPS:GPSTimeStamp") if tag in tags]
+    set_tags, delete_tags = position_edits(kind, tags, position)
+    if gps_utc(tags) is None:
+        delete_tags += [tag for tag in ("GPS:GPSDateStamp", "GPS:GPSTimeStamp") if tag in tags]
+    return [*(f"-{tag}={value}" for tag, value in set_tags.items()), *(f"-{tag}=" for tag in delete_tags)]
 
 
 def _require_exiftool_update(stdout: str, path: Path) -> None:
@@ -147,7 +128,7 @@ def _repair_file(
     raise_if_cancelled(cancel_callback)
     if backup_run_id is not None:
         entry.backup_path = back_up_source(target.path, target.root, backup_run_id)
-    arguments = [*gps_write_arguments(target.path, assignment.position), *_placeholder_stamp_arguments(current.tags)]
+    arguments = gps_write_arguments(target.kind, current.tags, assignment.position)
     entry.readback = _write_verified_copy(assignment, arguments, settings, original, cancel_callback)
     entry.success = True
 

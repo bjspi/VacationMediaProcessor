@@ -39,7 +39,6 @@
   "<p>Format der Tonspur beim Konvertieren:</p><ul><li><b>AAC:</b> effizient und sehr breit kompatibel</li><li><b>AC3:</b> vor allem für 5.1-Ton am Fernseher</li><li><b>Original behalten:</b> kopiert die Tonspur unverändert</li></ul>": "<p>Format of the audio track when converting:</p><ul><li><b>AAC:</b> efficient and very widely compatible</li><li><b>AC3:</b> mainly for 5.1 sound on a TV</li><li><b>Keep original:</b> copies the audio track unchanged</li></ul>",
   "Audio-Kopie, falls MP4-kompatibel": "Audio copy if MP4-compatible",
   "Aufnahmedatum aus dem Dateinamen in EXIF/Container-Metadaten schreiben": "Write capture date from filename into EXIF/container metadata",
-  "Aufnahmezeitraum": "Capture period",
   "Aus": "Off",
   "Aus Tabelle entfernen": "Remove from table",
   "Ausgewählte löschen → Backup": "Delete selected → backup",

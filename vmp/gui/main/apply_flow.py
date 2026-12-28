@@ -17,6 +17,7 @@ from ...core.models import (
     PlanStatus,
 )
 from ...metadata import metadata_write_tags
+from ...metadata.gps import contradicts_itself, placeholder_tags
 from ...planner import build_plans
 from ..workers import ApplyWorker, JpegMaintenanceWorker
 from .run_confirmation import RunConfirmation, open_steps
@@ -38,12 +39,26 @@ class ApplyFlowMixin:
             )
         return title, tr("{question}\nOriginale werden vorher in den Backup-Ordner kopiert.").format(question=question)
 
+    def _open_plans(self) -> list[MediaPlan]:
+        """Return the plans of all files that are not finished.
+
+        Earlier versions left a placeholder beside some positions, which only Full normalize corrects.
+        """
+        self._sync_settings_from_ui()  # The mode may have been changed a moment ago.
+        corrects_positions = self.settings_model.metadata.apply_mode == ApplyMode.FULL_NORMALIZE
+        return [
+            plan
+            for plan in self.plans
+            if plan.analysis.status != PlanStatus.DONE
+            or (corrects_positions and contradicts_itself(plan.analysis.metadata.tags))
+        ]
+
     def run_all(self) -> None:
         """Apply the full prepared plan, skipping already-processed (DONE) files."""
         if self.root is None or not self.plans:
             LOGGER.warning("Run all ignored root=%s plans=%s", self.root, len(self.plans))
             return
-        plans = [plan for plan in self.plans if plan.analysis.status != PlanStatus.DONE]
+        plans = self._open_plans()
         LOGGER.info("Run all requested plans=%s (filtered %s DONE)", len(plans), len(self.plans) - len(plans))
         if not plans:
             QMessageBox.information(self, tr("Nichts zu tun"), tr("Alle Dateien wurden bereits verarbeitet (DONE)."))
@@ -52,11 +67,7 @@ class ApplyFlowMixin:
 
     def run_images(self) -> None:
         """Apply prepared plans for image files, skipping already-processed (DONE) files."""
-        plans = [
-            plan
-            for plan in self.plans
-            if plan.analysis.item.kind == MediaKind.IMAGE and plan.analysis.status != PlanStatus.DONE
-        ]
+        plans = [plan for plan in self._open_plans() if plan.analysis.item.kind == MediaKind.IMAGE]
         LOGGER.info("Run images requested image_plans=%s total_plans=%s", len(plans), len(self.plans))
         if not plans:
             QMessageBox.information(
@@ -67,11 +78,7 @@ class ApplyFlowMixin:
 
     def run_videos(self) -> None:
         """Apply prepared plans for video files, skipping already-processed (DONE) files."""
-        plans = [
-            plan
-            for plan in self.plans
-            if plan.analysis.item.kind == MediaKind.VIDEO and plan.analysis.status != PlanStatus.DONE
-        ]
+        plans = [plan for plan in self._open_plans() if plan.analysis.item.kind == MediaKind.VIDEO]
         LOGGER.info("Run videos requested video_plans=%s total_plans=%s", len(plans), len(self.plans))
         if not plans:
             QMessageBox.information(
@@ -212,7 +219,10 @@ class ApplyFlowMixin:
         old_path = analysis.item.path
         final_path = update.final_path or old_path
         plan.final_path = final_path
-        written_tags, _deleted_tags = metadata_write_tags(analysis, self.settings_model.metadata)
+        written_tags, deleted_tags = metadata_write_tags(analysis, self.settings_model.metadata)
+        # Other deleted tags stay: a later correction of the time still needs them as evidence.
+        for tag in set(placeholder_tags(analysis.metadata.tags)).intersection(deleted_tags):
+            analysis.metadata.tags.pop(tag, None)
         analysis.metadata.tags.update(written_tags)
         analysis.was_processed |= self.settings_model.metadata.apply_mode == ApplyMode.FULL_NORMALIZE
         is_correction_waiting = analysis.has_corrected_time and not any(

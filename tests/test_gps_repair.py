@@ -213,29 +213,55 @@ class GpsMetadataTests(unittest.TestCase):
             (52.520008, 13.404954),
         )
 
-    def test_writer_uses_exif_for_png_and_iso6709_for_mp4(self) -> None:
-        png = gps_write_arguments(Path("photo.png"), Position(-33.5, -70.6))
-        video = gps_write_arguments(Path("clip.mp4"), Position(52.52, 13.405))
-        self.assertIn("-EXIF:GPSLatitudeRef=S", png)
-        self.assertIn("-EXIF:GPSLongitudeRef=W", png)
-        self.assertEqual(video, ["-Keys:GPSCoordinates=+52.520000+013.405000/"])
+    def test_position_is_found_next_to_the_empty_one_of_a_phone(self) -> None:
+        empty = "0 deg 0' 0.00\" N, 0 deg 0' 0.00\" E"
+        tags = {
+            "Composite:GPSLatitude": "0 deg 0' 0.00\" N",
+            "Composite:GPSLongitude": "0 deg 0' 0.00\" E",
+            "Composite:GPSPosition": empty,
+            "UserData:GPSCoordinates": empty,
+        }
+        self.assertIsNone(gps_coordinates(tags))
+        self.assertEqual(gps_coordinates(tags | {"Keys:GPSCoordinates": "47.0237 8.2997"}), (47.0237, 8.2997))
 
-    def test_writer_uses_exif_for_heic_because_exiftool_refuses_keys(self) -> None:
-        # ExifTool silently declines "-Keys:GPSCoordinates" on HEIC/HEIF
-        # ("0 image files updated", exit 0), and photo viewers read EXIF GPS
-        # from a HEIC anyway.
-        for name in ("shot.heic", "shot.HEIF"):
-            with self.subTest(name=name):
-                args = gps_write_arguments(Path(name), Position(52.52, 13.405))
-                self.assertEqual(
-                    args,
-                    [
-                        "-EXIF:GPSLatitude=52.52000000",
-                        "-EXIF:GPSLatitudeRef=N",
-                        "-EXIF:GPSLongitude=13.40500000",
-                        "-EXIF:GPSLongitudeRef=E",
-                    ],
-                )
+    def test_writer_uses_exif_for_png_and_iso6709_for_mp4(self) -> None:
+        png = gps_write_arguments(MediaKind.IMAGE, {}, Position(-33.5, -70.6))
+        video = gps_write_arguments(MediaKind.VIDEO, {}, Position(52.52, 13.405))
+        self.assertIn("-GPS:GPSLatitudeRef=S", png)
+        self.assertIn("-GPS:GPSLongitudeRef=W", png)
+        coordinates = "+52.520000+013.405000/"
+        self.assertEqual(video, [f"-Keys:GPSCoordinates={coordinates}", f"-UserData:GPSCoordinates={coordinates}"])
+
+    def test_hemisphere_left_by_a_phone_without_a_fix_is_overwritten(self) -> None:
+        tags = {"GPS:GPSLatitudeRef": "North", "GPS:GPSLongitudeRef": "East"}
+        for empty in (
+            {},
+            {"GPS:GPSLatitude": "", "GPS:GPSLongitude": ""},
+            {"GPS:GPSLatitude": "99 deg 0' 0.00\"", "GPS:GPSLongitude": "181 deg 0' 0.00\""},
+        ):
+            arguments = gps_write_arguments(MediaKind.IMAGE, tags | empty, Position(-33.5, -70.6))
+            self.assertLessEqual({"-GPS:GPSLatitudeRef=S", "-GPS:GPSLongitudeRef=W"}, set(arguments))
+
+    def test_added_position_replaces_every_placeholder(self) -> None:
+        position = Position(52.52, 13.405)
+        information = "(none) Role=shooting Lat=0.00000 Lon=0.00000 Alt=0.00 Body=earth Notes="
+        video = {"UserData:GPSCoordinates": "0 0", "UserData:LocationInformation": information}
+        arguments = gps_write_arguments(MediaKind.VIDEO, video, position)
+        self.assertIn("-UserData:GPSCoordinates=+52.520000+013.405000/", arguments)
+        self.assertEqual(
+            [argument for argument in arguments if argument.endswith("=")], ["-UserData:LocationInformation="]
+        )
+        picture = {
+            "GPS:GPSLatitude": "",
+            "GPS:GPSLongitude": "",
+            "XMP-exif:GPSLatitude": "0",
+            "XMP-exif:GPSLongitude": "0",
+        }
+        arguments = gps_write_arguments(MediaKind.IMAGE, picture, position)
+        self.assertEqual(
+            [argument for argument in arguments if argument.endswith("=")],
+            ["-XMP-exif:GPSLatitude=", "-XMP-exif:GPSLongitude="],
+        )
 
     def test_refused_exiftool_write_fails_with_the_actual_reason(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -25,6 +25,11 @@ class Position(NamedTuple):
         # NaN and infinity fail both comparisons.
         return abs(self.latitude) <= _MAX_LATITUDE and abs(self.longitude) <= _MAX_LONGITUDE
 
+    @property
+    def iso6709(self) -> str:
+        """Return the position as videos store it, without an invented altitude."""
+        return f"{self.latitude:+010.6f}{self.longitude:+011.6f}/"
+
 
 def normalize_position(latitude: float, longitude: float) -> Position | None:
     """Return a valid position, or None when the input is unusable.

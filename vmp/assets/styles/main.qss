@@ -107,6 +107,8 @@ QToolButton::menu-indicator { image: none; width: 0; }
 #overviewCard:checked { background: $accent_soft; border-color: $accent_border_hover; }
 #overviewNumber { font-size: 17px; font-weight: 700; color: $text_strong; }
 #overviewText { font-size: 11px; color: $text_muted; }
+#overviewCard:disabled { background: transparent; }
+#overviewNumber:disabled, #overviewText:disabled { color: $text_disabled; }
 
 /* Start page */
 #dropZone { background: $surface; border: 2px dashed $accent_border; border-radius: 16px; }

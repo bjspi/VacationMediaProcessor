@@ -50,7 +50,7 @@ class PlaceFlowMixin:
         if self._are_places_unavailable:
             self.status_label.setText(tr("Ortsnamen sind gerade nicht abrufbar. Die Dateinamen bleiben ohne Ort."))
             return
-        self.status_label.setText(tr("Plan bereit: {count} Dateien.").format(count=len(self.results)))
+        self._show_plan_ready()
 
     def _stop_asking_for_places(self) -> None:
         """Do without places until the next scan, instead of asking again after every change."""

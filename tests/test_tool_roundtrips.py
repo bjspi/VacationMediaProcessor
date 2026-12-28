@@ -1,5 +1,6 @@
 """Small real-tool roundtrips, skipped when the media CLIs are not installed."""
 
+import json
 import shutil
 import tempfile
 import unittest
@@ -11,7 +12,12 @@ from PIL import ExifTags, Image
 from vmp.core.discovery import discover_media
 from vmp.core.models import ActionKind, AppSettings, PlanStatus
 from vmp.core.processes import run_process
+from vmp.gps.positions import Position
+from vmp.gps.records import GpsAssignment, GpsSuggestionMethod, record_from_result
+from vmp.metadata import gps_coordinates
+from vmp.metadata.gps import placeholder_tags
 from vmp.pipeline import apply_plans, scan_files
+from vmp.pipeline.gps_repair import apply_gps_assignments
 from vmp.tools import maintain_jpeg
 from vmp.tools.video import probe_video
 
@@ -147,6 +153,41 @@ class MediaToolRoundtripTests(unittest.TestCase):
             report = apply_plans(root, scan_files(discover_media(root), settings), settings)
             self.assertEqual((report.changed, report.errors), (1, []))
             self.assertEqual(tags_for_players(clip), expected)
+
+    def test_added_position_is_the_only_one_before_and_after_encoding(self) -> None:
+        """Samsung phones store 0/0 without a fix, and everything but this program read that first."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clip = root / "20240712_141517.mp4"
+            source = ["-f", "lavfi", "-i", "testsrc2=size=96x64:rate=25", "-t", "0.4", "-c:v", "libx264"]
+            created = ["-metadata", "creation_time=2024-07-12T12:15:17Z"]
+            run_process(["ffmpeg", "-hide_banner", "-loglevel", "error", *source, *created, str(clip)])
+            run_process(["exiftool", "-overwrite_original", "-UserData:GPSCoordinates=0, 0", str(clip)])
+            settings = AppSettings()
+
+            def positions() -> dict[str, Position | None]:
+                """Return what the usual tags say, and what players read."""
+                places = ("Keys:GPSCoordinates", "UserData:GPSCoordinates")
+                tags = run_process(["exiftool", "-j", "-n", "-G1", *(f"-{tag}" for tag in places), str(clip)]).stdout
+                stored = json.loads(tags)[0]
+                probe_tags = probe_video(clip, settings)["format"]["tags"]
+                player = {"Keys:GPSCoordinates": probe_tags.get("location", "")}
+                return {tag: gps_coordinates({tag: stored.get(tag)}) for tag in places} | {
+                    "player": gps_coordinates(player)
+                }
+
+            self.assertEqual(set(positions().values()), {None})
+            [plan] = scan_files(discover_media(root), settings)
+            place = Position(-33.448912, -70.669265)
+            assignment = GpsAssignment(record_from_result(plan.analysis), place, GpsSuggestionMethod.MANUAL)
+            self.assertEqual(apply_gps_assignments([assignment], settings, create_backups=False).changed, 1)
+            self.assertEqual(set(positions().values()), {place})
+            report = apply_plans(root, scan_files(discover_media(root), settings), settings)
+            self.assertEqual((report.changed, report.errors), (1, []))
+            self.assertEqual(set(positions().values()), {place})
+            [plan] = scan_files(discover_media(root), settings)
+            self.assertEqual(plan.analysis.status, PlanStatus.DONE)
+            self.assertEqual(placeholder_tags(plan.analysis.metadata.tags), [])
 
     def test_lossless_rotation_keeps_what_follows_the_picture(self) -> None:
         """Samsung stores its time stamp and depth map after the end of the JPEG."""

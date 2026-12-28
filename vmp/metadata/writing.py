@@ -23,7 +23,7 @@ from ..timestamps.parsing import (
     has_any_tag,
 )
 from .camera import is_from_samsung
-from .gps import has_gps
+from .gps import contradicts_itself, gps_coordinates, placeholder_tags, position_edits
 
 # Creation and digitization; a digital camera does both at once.
 _IPTC_DATE_AND_TIME_TAGS = (
@@ -110,11 +110,21 @@ def _full_cleanup_tags(result: AnalysisResult) -> list[str]:
     """Return the leftovers Full normalize removes from this file."""
     tags = result.metadata.tags
     candidates = _IMAGE_CLEANUP_TAGS if result.item.kind == MediaKind.IMAGE else _VIDEO_CLEANUP_TAGS
-    cleanup_tags = _present_cleanup_tags(tags, candidates)
-    if "GPS:GPSLatitude" in tags and not has_gps(tags):
-        # Without a GPS fix, phones store an empty position or 0/0, which maps show off Africa.
-        cleanup_tags.append("GPS:All")
-    return cleanup_tags
+    return _present_cleanup_tags(tags, candidates)
+
+
+def _placeholder_edits(result: AnalysisResult, settings: MetadataSettings) -> tuple[dict[str, str], list[str]]:
+    """Return the edits that put the real position in the place of a placeholder, or clean it up if there is none."""
+    tags = result.metadata.tags
+    if contradicts_itself(tags):
+        return position_edits(result.item.kind, tags, gps_coordinates(tags))
+    if not settings.cleanup_enabled or not placeholder_tags(tags):
+        return {}, []
+    set_tags, delete_tags = position_edits(result.item.kind, tags, None)
+    if "GPS:GPSLatitude" in delete_tags:
+        # Whatever else the phone noted about the missing fix is worth nothing either.
+        delete_tags.append("GPS:All")
+    return set_tags, delete_tags
 
 
 def metadata_write_tags(result: AnalysisResult, settings: MetadataSettings) -> tuple[dict[str, str], list[str]]:
@@ -126,12 +136,14 @@ def metadata_write_tags(result: AnalysisResult, settings: MetadataSettings) -> t
         return {}, _samsung_cleanup_tags(result)
     if mode == ApplyMode.GPS_CLEANUP:
         return _zone_known_from_gps(result), [*_samsung_cleanup_tags(result), *_GPS_STAMP_TAGS]
-    delete_tags = _full_cleanup_tags(result) if settings.cleanup_enabled else []
+    set_tags, delete_tags = _placeholder_edits(result, settings)
+    if settings.cleanup_enabled:
+        delete_tags.extend(_full_cleanup_tags(result))
     if result.resolved.local_dt is None or result.resolved.local_date_only:
-        return {}, delete_tags
+        return set_tags, delete_tags
     tags = result.metadata.tags
     is_image = result.item.kind == MediaKind.IMAGE
-    set_tags = _image_date_tags(result.resolved) if is_image else _video_date_tags(result)
+    set_tags.update(_image_date_tags(result.resolved) if is_image else _video_date_tags(result))
     if not is_image and result.resolved.utc_dt is None:
         # FFmpeg repeats the header date here and calls it UTC, although nobody knows its zone.
         delete_tags.append("Keys:CreationTime")

@@ -112,7 +112,7 @@ class SettingsFlowMixin:
             # Rebuild plans from the existing scan results (pure CPU, no rescan)
             # so the planner-generated action texts translate immediately too.
             self._refresh_plans_from_results()
-            self.status_label.setText(tr("Plan bereit: {count} Dateien.").format(count=len(self.results)))
+            self._show_plan_ready()
         self.populate_table()
         self._set_busy(False)
 
