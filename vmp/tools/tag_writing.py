@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import tempfile
 from collections import Counter
 from pathlib import Path
@@ -26,10 +27,12 @@ _WRITE_ARGS = ("-m", "-a", "-P", "-overwrite_original")
 _EXIF_THUMBNAIL_SIZE = (160, 160)
 _EXIF_THUMBNAIL_QUALITY = 80
 
-_ERROR_PREFIX = "Error: "
-# In HEIC files, ExifTool only warns if it could not write EXIF, and still reports success. Videos
-# get the same warning for blocks of the camera that nobody wanted to change.
-_HIDDEN_ERROR_PREFIX = "Warning: [error] "
+# Lines that say that something could not be written:
+# - In HEIC files, ExifTool only warns if it could not write EXIF, and may still report success.
+#   Videos get the same warning for blocks of the camera that nobody wanted to change.
+# - With ``-m``, ExifTool 13.72 and newer edit a JPEG with a wrong reference and leave it in there.
+#   Similar warnings about pictures in the data of the camera maker are common and harmless.
+_FAILURE_RE = re.compile(r"^(?:Error: |Warning: \[error\] |Warning: (?=Error reading OtherImageStart data in IFD\d))")
 # How ExifTool says that EXIF refers to an embedded picture that is not there.
 _MISSING_PICTURE_RE = re.compile(r"\bError reading \w+ data in \w+")
 # Only with this configuration, ExifTool knows the names of the tags below.
@@ -47,17 +50,23 @@ _JPEG_IN_BASE64 = "base64:/9j/"
 def write_tags(path: Path, settings: AppSettings, *commands: list[str]) -> ProcessResult:
     """Run ExifTool commands on a working copy; all but the last one may only copy tags to it.
 
-    ExifTool edits EXIF data only if the pictures it refers to are there. Samsung's gallery
-    leaves a reference to a thumbnail it has removed. Such a picture gets a new thumbnail
-    before the last command. If that does not help or would lose anything else, this fails,
-    and the caller still has the original.
+    ExifTool edits EXIF data only if the pictures it refers to are there, or leaves a wrong
+    reference in the file. Samsung's gallery causes this when it removes a thumbnail. Such a
+    picture gets a new thumbnail before the last command. If that does not help or would lose
+    anything else, this fails, and the caller still has the original.
     """
-    try:
+    if path.suffix.lower() not in IMAGE_EXTENSIONS:
         return _run(path, settings, *commands)
-    except ExternalToolError as exc:
-        if path.suffix.lower() not in IMAGE_EXTENSIONS or not _MISSING_PICTURE_RE.search(str(exc)):
-            raise
-        refusal = exc
+    with tempfile.TemporaryDirectory(prefix="vmp_tags_") as folder:
+        # ExifTool may have changed the file already when it reports the damage.
+        untouched = Path(shutil.copy2(path, Path(folder) / "untouched"))
+        try:
+            return _run(path, settings, *commands)
+        except ExternalToolError as exc:
+            if not _MISSING_PICTURE_RE.search(str(exc)):
+                raise
+            refusal = exc
+        shutil.copy2(untouched, path)
     LOGGER.warning("Replacing the missing thumbnail of %s", path)
     *copies, edit = commands
     if copies:
@@ -99,7 +108,7 @@ def _run(path: Path, settings: AppSettings, *commands: list[str], config: Path |
     first, *others = ([*_WRITE_ARGS, *command, str(path)] for command in commands)
     result = run_exiftool([settings.tools.exiftool, *first], *others, check=False, config=config)
     lines = result.stderr.splitlines()
-    errors = [line for line in lines if line.startswith((_ERROR_PREFIX, _HIDDEN_ERROR_PREFIX))]
+    errors = [line for line in lines if _FAILURE_RE.match(line)]
     if result.returncode == 0 and not (errors and path.suffix.lower() in IMAGE_EXTENSIONS):
         return result
     reasons = [_reason(line, path) for line in errors or lines if line.strip()]
@@ -109,8 +118,7 @@ def _run(path: Path, settings: AppSettings, *commands: list[str], config: Path |
 
 def _reason(line: str, path: Path) -> str:
     """Return a message of ExifTool without its kind and the working copy it names at the end."""
-    message = line.removeprefix(_ERROR_PREFIX).removeprefix(_HIDDEN_ERROR_PREFIX)
-    return message.removesuffix(f" - {path.as_posix()}")
+    return _FAILURE_RE.sub("", line).removesuffix(f" - {path.as_posix()}")
 
 
 def _exif_values(path: Path, settings: AppSettings) -> Counter[tuple[str, str]]:

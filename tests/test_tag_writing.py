@@ -4,6 +4,9 @@ import shutil
 import struct
 import tempfile
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,9 +22,10 @@ from vmp.metadata import gps_coordinates
 from vmp.pipeline import apply_plans, scan_files
 from vmp.pipeline.gps_repair import apply_gps_assignments
 from vmp.tools import tag_writing
-from vmp.tools.tag_writing import write_tags
+from vmp.tools.tag_writing import replace_thumbnail, write_tags
 
 _EDIT = ["-EXIF:Artist=x"]
+_EXIF_HEADER = b"Exif\0\0"
 
 
 def _save_with_missing_thumbnail(path: Path, **more_tags: str) -> None:
@@ -42,6 +46,27 @@ def _save_with_missing_thumbnail(path: Path, **more_tags: str) -> None:
     Image.effect_noise((640, 480), 50).convert("RGB").save(path, quality=100, exif=exif)
 
 
+def _save_with_wrong_length(path: Path) -> None:
+    """Save a picture with an embedded one whose length in the EXIF data is one byte too high."""
+    embedded = BytesIO()
+    Image.effect_noise((32, 24), 50).save(embedded, "JPEG")
+    exif = Image.Exif()
+    exif[ExifTags.Base.Compression] = 6
+    exif[ExifTags.Base.JpegIFByteCount] = len(embedded.getvalue()) + 1
+    exif[ExifTags.Base.JpegIFOffset] = 0
+    exif[ExifTags.Base.JpegIFOffset] = len(exif.tobytes().removeprefix(_EXIF_HEADER))
+    Image.new("RGB", (64, 48)).save(path, exif=exif.tobytes() + embedded.getvalue())
+
+
+@contextmanager
+def _empty_file(name: str) -> Iterator[Path]:
+    """Provide a file for tests in which ExifTool does not really run."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / name
+        path.touch()
+        yield path
+
+
 class RefusedWriteTests(unittest.TestCase):
     """EXIF data is only touched if it is the reason why ExifTool refuses to write."""
 
@@ -49,10 +74,11 @@ class RefusedWriteTests(unittest.TestCase):
         """Return how often ExifTool runs before the write fails."""
         refused = ProcessResult(args=[], returncode=returncode, stdout="[{}]", stderr=stderr)
         with (
+            _empty_file(name) as path,
             patch("vmp.tools.tag_writing.run_exiftool", return_value=refused) as run,
             self.assertRaises(ExternalToolError),
         ):
-            write_tags(Path(name), AppSettings(), _EDIT)
+            write_tags(path, AppSettings(), _EDIT)
         return run.call_count
 
     def test_only_a_missing_embedded_picture_starts_a_repair(self) -> None:
@@ -62,6 +88,11 @@ class RefusedWriteTests(unittest.TestCase):
             # ExifTool 13.71 claims success for such a HEIC file.
             warning = "Warning: [error] Error reading ThumbnailImage data in IFD0 - a.heic"
             self.assertGreater(self._calls("a.heic", warning, returncode=0), 1)
+            # ExifTool 13.72 edits such a JPEG, but leaves the wrong reference in it.
+            # It names IFD1 if there is a thumbnail already or one is added.
+            for directory in ("IFD0", "IFD1"):
+                warning = f"Warning: Error reading OtherImageStart data in {directory} - a.jpg"
+                self.assertGreater(self._calls("a.jpg", warning, returncode=0), 1)
         for name, stderr in (
             ("a.mp4", f"{damage}a.mp4"),
             ("a.jpg", "Error: Error opening file - a.jpg"),
@@ -70,12 +101,19 @@ class RefusedWriteTests(unittest.TestCase):
             with self.subTest(name=name, stderr=stderr):
                 self.assertEqual(self._calls(name, stderr), 1)
 
-    def test_a_warning_about_a_camera_block_does_not_reject_a_written_video(self) -> None:
-        warning = "Warning: [error] Error reading ThumbnailImage data in IFD1 - a.mov"
-        written = ProcessResult(args=[], returncode=0, stdout="    1 image files updated", stderr=warning)
-        with patch("vmp.tools.tag_writing.run_exiftool", return_value=written) as run:
-            self.assertIs(write_tags(Path("a.mov"), AppSettings(), _EDIT), written)
-        run.assert_called_once()
+    def test_a_warning_about_data_of_the_camera_does_not_reject_a_written_file(self) -> None:
+        for name, warning in (
+            ("a.mov", "Warning: [error] Error reading ThumbnailImage data in IFD1 - a.mov"),
+            ("a.jpg", "Warning: Error reading PreviewImageStart data in MakerNotes - a.jpg"),
+        ):
+            written = ProcessResult(args=[], returncode=0, stdout="    1 image files updated", stderr=warning)
+            with (
+                self.subTest(name=name),
+                _empty_file(name) as path,
+                patch("vmp.tools.tag_writing.run_exiftool", return_value=written) as run,
+            ):
+                self.assertIs(write_tags(path, AppSettings(), _EDIT), written)
+                run.assert_called_once()
 
 
 @unittest.skipUnless(all(shutil.which(tool) for tool in ("exiftool", "nconvert")), "Media CLIs are required")
@@ -103,6 +141,22 @@ class DamagedExifTests(unittest.TestCase):
                 self.assertEqual(self._values(picture, "OtherImageStart", "OtherImageLength"), [])
                 self.assertEqual(self._thumbnail_size(picture), (160, 120))
                 self.assertEqual(Image.open(picture).tobytes(), pixels)
+
+    def test_a_new_thumbnail_takes_the_place_of_a_missing_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            picture = Path(tmp) / "photo.jpg"
+            _save_with_missing_thumbnail(picture)
+            replace_thumbnail(picture, AppSettings())
+            self.assertEqual(self._values(picture, "OtherImageStart", "OtherImageLength"), [])
+            self.assertEqual(self._thumbnail_size(picture), (160, 120))
+
+    def test_an_embedded_picture_that_can_be_read_is_not_given_up(self) -> None:
+        """Its length is wrong by one byte; ExifTool reads it, but drops it when it writes."""
+        with tempfile.TemporaryDirectory() as tmp:
+            picture = Path(tmp) / "photo.jpg"
+            _save_with_wrong_length(picture)
+            with self.assertRaisesRegex(ExternalToolError, "OtherImageStart"):
+                write_tags(picture, AppSettings(), _EDIT)
 
     def test_a_second_warning_does_not_hide_the_missing_thumbnail(self) -> None:
         """ExifTool only shows the first warning of a file by default."""
@@ -159,13 +213,12 @@ class DamagedExifTests(unittest.TestCase):
                 write_tags(picture, AppSettings(), _EDIT)
 
     def test_a_picture_whose_exif_points_to_a_missing_thumbnail_can_be_encoded(self) -> None:
-        """Samsung's gallery leaves such a pointer in cropped pictures; ExifTool refuses to edit them."""
+        """Samsung's gallery leaves such a pointer in cropped pictures."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             picture = root / "20240712_141516.jpg"
             _save_with_missing_thumbnail(picture)
-            with self.assertRaises(ExternalToolError):
-                run_process(["exiftool", "-m", "-EXIF:Artist=x", str(picture)])
+            self.assertEqual(self._values(picture, "OtherImageLength"), ["44215"])
             settings = AppSettings()
             plans = scan_files(discover_media(root), settings)
             self.assertIn(ActionKind.IMAGE_CONVERT, {action.kind for action in plans[0].actions})
