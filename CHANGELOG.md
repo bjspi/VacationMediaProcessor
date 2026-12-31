@@ -1,9 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.6.2 · 2026-12-31
+
+Correcting capture times is much clearer, menus stand out, and the app is ready for ExifTool 13.72. Settings from 0.6.1 keep working.
 
 - Menus stand out from the table: they have a stronger frame, and the entries of the right-click menu have icons, such as the clock for the capture time.
 - The dialog for capture times shows at a glance what happens: on the left the files with the wrong time, each with a preview, its old and its new time, on the right the picture with the right time, and in between by how much the files move. The files are already listed before you choose a reference.
+- Cropped Samsung pictures also get a new thumbnail with ExifTool 13.72. That version edits such a picture, but leaves the reference to the missing thumbnail in it. Please update the app before ExifTool.
 
 ## 0.6.1 · 2026-12-28
 
